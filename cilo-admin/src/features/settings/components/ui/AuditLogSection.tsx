@@ -1,0 +1,200 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Input } from "@/components/ui/Input";
+import { Pagination } from "@/components/ui/Pagination";
+import { Select, type SelectOption } from "@/components/ui/Select";
+import { Spinner } from "@/components/ui/Spinner";
+import { StatusBadge } from "@/components/ui/Badge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+} from "@/components/ui/Table";
+import { getErrorMessage } from "@/lib/http";
+import { listAuditLogs } from "@/services/auditLogs";
+import type { AuditLog, PaginationMeta } from "@/types";
+import { PAGE_SIZE } from "@/utils/config/variables";
+import { formatTanggal } from "@/utils/helpers";
+
+const MODULE_OPTIONS: SelectOption[] = [
+  { value: "documents", label: "Dokumen" },
+  { value: "faqs", label: "FAQ" },
+  { value: "categories", label: "Kategori" },
+  { value: "quick_chats", label: "Chat Cepat" },
+  { value: "settings", label: "Pengaturan" },
+  { value: "auth", label: "Autentikasi" },
+];
+
+const RESULT_OPTIONS: SelectOption[] = [
+  { value: "success", label: "Berhasil" },
+  { value: "failed", label: "Gagal" },
+];
+
+const moduleLabels = new Map(
+  MODULE_OPTIONS.map((option) => [option.value, option.label])
+);
+
+function auditUser(log: AuditLog): string {
+  return log.admin?.name ?? log.user?.name ?? "-";
+}
+
+export function AuditLogSection() {
+  const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [meta, setMeta] = useState<PaginationMeta | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [query, setQuery] = useState({
+    module: "",
+    status: "",
+    start: "",
+    end: "",
+    page: 1,
+  });
+
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    listAuditLogs({
+      module: query.module || undefined,
+      status: query.status || undefined,
+      start: query.start || undefined,
+      end: query.end || undefined,
+      page: query.page,
+      page_size: PAGE_SIZE,
+    })
+      .then((result) => {
+        if (!active) return;
+        setLogs(result.items);
+        setMeta(result.meta);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(getErrorMessage(err));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [query, reloadKey]);
+
+  function refresh() {
+    setError(null);
+    setLoading(true);
+    setReloadKey((key) => key + 1);
+  }
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-100 p-4">
+        <div className="mb-4">
+          <h2 className="text-sm font-semibold text-slate-900">Audit Log</h2>
+          <p className="text-xs text-slate-500">
+            Jejak aktivitas admin pada sistem
+          </p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Select
+            name="audit-module"
+            placeholder="Semua Modul"
+            options={MODULE_OPTIONS}
+            value={query.module}
+            onChange={(event) =>
+              setQuery((prev) => ({ ...prev, module: event.target.value, page: 1 }))
+            }
+          />
+          <Select
+            name="audit-status"
+            placeholder="Semua Hasil"
+            options={RESULT_OPTIONS}
+            value={query.status}
+            onChange={(event) =>
+              setQuery((prev) => ({ ...prev, status: event.target.value, page: 1 }))
+            }
+          />
+          <Input
+            label="Dari Tanggal"
+            name="audit-start"
+            type="date"
+            value={query.start}
+            onChange={(event) =>
+              setQuery((prev) => ({ ...prev, start: event.target.value, page: 1 }))
+            }
+          />
+          <Input
+            label="Sampai Tanggal"
+            name="audit-end"
+            type="date"
+            value={query.end}
+            onChange={(event) =>
+              setQuery((prev) => ({ ...prev, end: event.target.value, page: 1 }))
+            }
+          />
+        </div>
+      </div>
+
+      {error ? (
+        <div className="flex flex-col items-center gap-3 px-4 py-12 text-center">
+          <p className="text-sm text-rose-600">{error}</p>
+          <Button variant="secondary" size="sm" onClick={refresh}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            Coba Lagi
+          </Button>
+        </div>
+      ) : loading ? (
+        <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-500">
+          <Spinner />
+          Memuat audit log...
+        </div>
+      ) : logs.length === 0 ? (
+        <EmptyState
+          title="Belum ada aktivitas"
+          description="Aktivitas admin akan tercatat di sini."
+        />
+      ) : (
+        <>
+          <Table>
+            <TableHead
+              columns={["Waktu", "Pengguna", "Aktivitas", "Modul", "Hasil"]}
+            />
+            <TableBody>
+              {logs.map((log) => (
+                <TableRow key={log.id}>
+                  <TableCell className="whitespace-nowrap text-slate-500">
+                    {formatTanggal(log.created_at)}
+                  </TableCell>
+                  <TableCell className="font-medium text-slate-800">
+                    {auditUser(log)}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-slate-600">
+                    {log.action}
+                  </TableCell>
+                  <TableCell className="text-slate-500">
+                    {moduleLabels.get(log.module) ?? log.module}
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge status={log.status} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Pagination
+            meta={meta}
+            disabled={loading}
+            onPageChange={(page) => setQuery((prev) => ({ ...prev, page }))}
+          />
+        </>
+      )}
+    </div>
+  );
+}

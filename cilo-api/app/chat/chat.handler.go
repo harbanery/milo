@@ -1,0 +1,38 @@
+package chat
+
+import (
+	"github.com/gofiber/fiber/v2"
+)
+
+type ChatHandler interface {
+	SendMessage(c *fiber.Ctx) error
+	ListConversations(c *fiber.Ctx) error
+	GetConversation(c *fiber.Ctx) error
+	Feedback(c *fiber.Ctx) error
+}
+
+type chatHandler struct {
+	UseCase ChatUseCase
+}
+
+func NewChatHandler(useCase ChatUseCase) ChatHandler {
+	return &chatHandler{
+		UseCase: useCase,
+	}
+}
+
+func (h *chatHandler) SendMessage(c *fiber.Ctx) error {
+	return h.UseCase.SendMessage(c)
+}
+
+func (h *chatHandler) ListConversations(c *fiber.Ctx) error {
+	return h.UseCase.ListConversations(c)
+}
+
+func (h *chatHandler) GetConversation(c *fiber.Ctx) error {
+	return h.UseCase.GetConversation(c)
+}
+
+func (h *chatHandler) Feedback(c *fiber.Ctx) error {
+	return h.UseCase.Feedback(c)
+}

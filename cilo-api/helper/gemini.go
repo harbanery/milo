@@ -1,0 +1,228 @@
+package helper
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const geminiBaseURL = "https://generativelanguage.googleapis.com/v1beta"
+
+// GeminiClient is a thin typed REST client for the Gemini API, wired for the
+// two-LLM architecture (DROID.md):
+//
+//	LLM-1 (generative/NLP) -> GenerateAnswer: builds the final answer from the
+//	                         context retrieved by LLM-2. Key: GEMINI_API_KEY,
+//	                         model: GEMINI_MODEL.
+//	LLM-2 (embedding)      -> EmbedQuery: embeds the question so pgvector can
+//	                         search for relevant chunks. Key:
+//	                         GEMINI_EMBEDDING_API_KEY (falls back to
+//	                         GEMINI_API_KEY), model: GEMINI_EMBEDDING_MODEL.
+type GeminiClient struct {
+	// APIKey serves LLM-1 (generative model).
+	APIKey string
+	// EmbeddingAPIKey serves LLM-2 (embedding model).
+	EmbeddingAPIKey string
+	Model           string
+	EmbeddingModel  string
+	HTTP            *http.Client
+}
+
+// NewGeminiClient builds the two-LLM client. Pass an empty embeddingAPIKey to
+// reuse the generative key for both models.
+func NewGeminiClient(apiKey string, embeddingAPIKey string, model string, embeddingModel string) *GeminiClient {
+	if strings.TrimSpace(embeddingAPIKey) == "" {
+		embeddingAPIKey = apiKey
+	}
+	return &GeminiClient{
+		APIKey:          apiKey,
+		EmbeddingAPIKey: embeddingAPIKey,
+		Model:           model,
+		EmbeddingModel:  embeddingModel,
+		HTTP:            &http.Client{Timeout: 90 * time.Second},
+	}
+}
+
+type GeminiPart struct {
+	Text string `json:"text,omitempty"`
+}
+
+type GeminiContent struct {
+	Role  string       `json:"role,omitempty"`
+	Parts []GeminiPart `json:"parts"`
+}
+
+type GeminiGenerationConfig struct {
+	Temperature     float32 `json:"temperature,omitempty"`
+	MaxOutputTokens int     `json:"maxOutputTokens,omitempty"`
+}
+
+type GeminiGenerateRequest struct {
+	SystemInstruction *GeminiContent         `json:"systemInstruction,omitempty"`
+	Contents          []GeminiContent        `json:"contents"`
+	GenerationConfig  GeminiGenerationConfig `json:"generationConfig"`
+}
+
+type GeminiGenerateResponse struct {
+	Candidates []struct {
+		Content struct {
+			Parts []struct {
+				Text string `json:"text"`
+			} `json:"parts"`
+		} `json:"content"`
+	} `json:"candidates"`
+	PromptFeedback *struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback,omitempty"`
+	Error *GeminiError `json:"error,omitempty"`
+}
+
+type GeminiEmbedRequest struct {
+	Content  GeminiContent `json:"content"`
+	TaskType string        `json:"taskType,omitempty"`
+}
+
+type GeminiEmbedResponse struct {
+	Embedding struct {
+		Values []float32 `json:"values"`
+	} `json:"embedding"`
+	Error *GeminiError `json:"error,omitempty"`
+}
+
+type GeminiError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Status  string `json:"status"`
+}
+
+func (e *GeminiError) Error() string {
+	return fmt.Sprintf("gemini error %d %s: %s", e.Code, e.Status, e.Message)
+}
+
+func (g *GeminiClient) endpoint(model string, method string) string {
+	if !strings.HasPrefix(model, "models/") {
+		model = "models/" + model
+	}
+	return fmt.Sprintf("%s/%s:%s", geminiBaseURL, model, method)
+}
+
+func (g *GeminiClient) postJSON(ctx context.Context, url string, apiKey string, payload any, result any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("failed to build request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	q := req.URL.Query()
+	q.Set("key", apiKey)
+	req.URL.RawQuery = q.Encode()
+
+	res, err := g.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("gemini request failed: %w", err)
+	}
+	defer func() {
+		_ = res.Body.Close()
+	}()
+
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+	if err != nil {
+		return fmt.Errorf("failed to read gemini response: %w", err)
+	}
+
+	if err := json.Unmarshal(raw, result); err != nil {
+		return fmt.Errorf("failed to decode gemini response (status %d): %w", res.StatusCode, err)
+	}
+
+	if res.StatusCode != http.StatusOK {
+		if apiErr := extractGeminiError(result); apiErr != nil {
+			return apiErr
+		}
+		return fmt.Errorf("gemini returned status %d", res.StatusCode)
+	}
+
+	return nil
+}
+
+// extractGeminiError pulls an embedded error object out of a decoded response
+// struct (works via a minimal dynamic probe on the tail of the struct).
+func extractGeminiError(result any) *GeminiError {
+	switch v := result.(type) {
+	case *GeminiGenerateResponse:
+		return v.Error
+	case *GeminiEmbedResponse:
+		return v.Error
+	}
+	return nil
+}
+
+// EmbedQuery embeds a user question using the configured embedding model
+// (LLM-2) with taskType RETRIEVAL_QUERY.
+func (g *GeminiClient) EmbedQuery(ctx context.Context, text string) ([]float32, error) {
+	if g.EmbeddingAPIKey == "" {
+		return nil, fmt.Errorf("GEMINI_EMBEDDING_API_KEY (or GEMINI_API_KEY) is not configured")
+	}
+
+	request := GeminiEmbedRequest{
+		Content:  GeminiContent{Parts: []GeminiPart{{Text: text}}},
+		TaskType: "RETRIEVAL_QUERY",
+	}
+
+	var response GeminiEmbedResponse
+	if err := g.postJSON(ctx, g.endpoint(g.EmbeddingModel, "embedContent"), g.EmbeddingAPIKey, &request, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Embedding.Values) == 0 {
+		return nil, fmt.Errorf("gemini returned an empty embedding")
+	}
+
+	return response.Embedding.Values, nil
+}
+
+// GenerateAnswer calls generateContent with a system instruction and a
+// single user turn (LLM-1), returning the concatenated candidate text.
+func (g *GeminiClient) GenerateAnswer(ctx context.Context, systemInstruction string, userText string, temperature float32, maxOutputTokens int) (string, error) {
+	if g.APIKey == "" {
+		return "", fmt.Errorf("GEMINI_API_KEY is not configured")
+	}
+
+	request := GeminiGenerateRequest{
+		SystemInstruction: &GeminiContent{Parts: []GeminiPart{{Text: systemInstruction}}},
+		Contents: []GeminiContent{
+			{Role: "user", Parts: []GeminiPart{{Text: userText}}},
+		},
+		GenerationConfig: GeminiGenerationConfig{
+			Temperature:     temperature,
+			MaxOutputTokens: maxOutputTokens,
+		},
+	}
+
+	var response GeminiGenerateResponse
+	if err := g.postJSON(ctx, g.endpoint(g.Model, "generateContent"), g.APIKey, &request, &response); err != nil {
+		return "", err
+	}
+
+	var builder strings.Builder
+	for _, candidate := range response.Candidates {
+		for _, part := range candidate.Content.Parts {
+			builder.WriteString(part.Text)
+		}
+	}
+
+	answer := strings.TrimSpace(builder.String())
+	if answer == "" {
+		return "", fmt.Errorf("gemini returned an empty answer")
+	}
+
+	return answer, nil
+}

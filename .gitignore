@@ -1,0 +1,36 @@
+# Monorepo Cilo — .gitignore root (melengkapi .gitignore di tiap app)
+
+# environment & secrets (per-app punya .env.example yang TIDAK diabaikan)
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+config.json
+**/config.json
+*.private.key
+*.service-account.json
+
+# artifacts go (binary, air, tmp)
+*.exe
+**/tmp/
+**/.air/
+
+# artifacts node (node_modules & .next di-handle .gitignore tiap app FE)
+**/node_modules/
+**/.next/
+**/out/
+**/dist/
+**/coverage/
+
+# logs
+*.log
+**/logs/
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+DROID*.md

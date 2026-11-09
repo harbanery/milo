@@ -1,0 +1,200 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { ArrowLeft, ExternalLink } from "lucide-react";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Notice } from "@/components/ui/Notice";
+import { Spinner } from "@/components/ui/Spinner";
+import { getErrorMessage } from "@/lib/http";
+import { getConversationDetail } from "@/services/conversations";
+import type { Citation, ConversationDetail } from "@/types";
+import { formatTanggal } from "@/utils/helpers";
+
+const sourceTypeLabels: Record<string, string> = {
+  document: "Dokumen",
+  faq: "FAQ",
+  contact: "Kontak",
+};
+
+function CitationList({ citations }: { citations: Citation[] }) {
+  if (citations.length === 0) return null;
+  return (
+    <div className="mt-2 space-y-2 border-l-2 border-indigo-200 pl-3">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+        Sumber Jawaban
+      </p>
+      {citations.map((citation, index) => (
+        <div key={citation.id} className="text-xs">
+          <p className="font-medium text-slate-700">
+            [{index + 1}] {citation.title}
+            <span className="ml-2 font-normal text-slate-400">
+              {sourceTypeLabels[citation.source_type] ?? citation.source_type}
+              {citation.score ? ` · ${Math.round(citation.score * 100)}%` : ""}
+            </span>
+          </p>
+          {citation.snippet ? (
+            <p className="mt-0.5 line-clamp-2 text-slate-500">{citation.snippet}</p>
+          ) : null}
+          {citation.url ? (
+            <a
+              href={citation.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-0.5 inline-flex items-center gap-1 text-indigo-600 hover:underline"
+            >
+              <ExternalLink className="h-3 w-3" />
+              Lihat sumber
+            </a>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ConversationDetailView() {
+  const router = useRouter();
+  const params = useParams<{ id: string }>();
+  const id = params?.id;
+  const [detail, setDetail] = useState<ConversationDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    getConversationDetail(id)
+      .then((result) => {
+        if (!active) return;
+        setDetail(result);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(getErrorMessage(err));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, reloadKey]);
+
+  function refresh() {
+    setError(null);
+    setLoading(true);
+    setReloadKey((key) => key + 1);
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-slate-900">
+            Detail Percakapan
+          </h1>
+          <p className="text-sm text-slate-500">Transkrip percakapan lengkap</p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={() => router.push("/conversations")}>
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Kembali
+        </Button>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center rounded-2xl border border-slate-200 bg-white py-24 shadow-sm">
+          <Spinner className="h-8 w-8" />
+        </div>
+      ) : error ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <Notice type="error" message={error} />
+          <div className="flex justify-center">
+            <Button variant="secondary" size="sm" onClick={refresh}>
+              Coba Lagi
+            </Button>
+          </div>
+        </div>
+      ) : detail ? (
+        <>
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="text-base font-semibold text-slate-900">
+              {detail.conversation.title || "Tanpa Judul"}
+            </h2>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <Badge tone="indigo">
+                {detail.conversation.user?.name ??
+                  detail.conversation.user_name ??
+                  "Pengguna"}
+              </Badge>
+              <StatusBadge status={detail.conversation.status} />
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
+                {detail.conversation.message_count} pesan
+              </span>
+              {detail.conversation.category ? (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
+                  {detail.conversation.category}
+                </span>
+              ) : null}
+              <span>Dibuat {formatTanggal(detail.conversation.created_at)}</span>
+              <span>&middot;</span>
+              <span>
+                Terakhir aktif {formatTanggal(detail.conversation.last_message_at)}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            {detail.messages.length === 0 ? (
+              <EmptyState
+                title="Belum ada pesan"
+                description="Transkrip percakapan masih kosong."
+              />
+            ) : (
+              <div className="space-y-5">
+                {detail.messages.map((message) => {
+                  const isUser = message.role === "user";
+                  return (
+                    <div
+                      key={message.id}
+                      className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
+                    >
+                      <div
+                        className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm leading-relaxed sm:max-w-[75%] ${
+                          isUser
+                            ? "rounded-br-md bg-indigo-500 text-white"
+                            : "rounded-bl-md border border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        {message.content}
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
+                        <span>{formatTanggal(message.created_at)}</span>
+                        {!isUser ? (
+                          message.answered ? (
+                            <span className="text-emerald-600">Jawaban terverifikasi</span>
+                          ) : (
+                            <span className="text-amber-600">Jawaban fallback</span>
+                          )
+                        ) : null}
+                      </div>
+                      {!isUser && message.citations && message.citations.length > 0 ? (
+                        <div className="w-full max-w-[85%] sm:max-w-[75%]">
+                          <CitationList citations={message.citations} />
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}

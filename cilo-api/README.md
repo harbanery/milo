@@ -1,0 +1,73 @@
+# cilo-api
+
+REST API for **Cilo**, an HR RAG chatbot. Golang + Fiber v2 + Gorm (PostgreSQL/pgvector) + Redis + Cloudinary + Gemini.
+
+## Run (development)
+
+```bash
+cp .env.example .env       # adjust values
+go mod tidy
+air                        # hot reload (bin: ./tmp/main)
+```
+
+Without air: `go run .` — the server listens on `:3081` (`APP_PORT`).
+
+On boot the service normalizes `DATABASE_URL`, runs `CREATE SCHEMA IF NOT EXISTS` +
+`CREATE EXTENSION IF NOT EXISTS vector` (warns and continues without vector if unavailable),
+AutoMigrates all 14 tables in schema `cilo`, and idempotently seeds admin, settings,
+4 categories, and 5 quick chats.
+
+## Environment
+
+| Variable | Default | Description |
+|---|---|---|
+| `APP_PORT` | `3081` | HTTP port |
+| `APP_ENV` | `development` | `development` / `production` |
+| `DATABASE_URL` | – | Prisma-style Postgres URL (`?schema=cilo&connection_limit=5` is normalized) |
+| `REDIS_URL` | `redis://localhost:6379/0` | Cache, rate limit, ingest queue |
+| `JWT_SECRET` | `change-me` | HS256 signing secret |
+| `JWT_TTL_HOURS` | `24` | Token TTL |
+| `SSO_DEV_MODE` | `true` | `true` = accept `{email,name,...}` payload; `false` = validate via `SSO_BASE_URL` |
+| `SSO_BASE_URL` / `SSO_API_KEY` | empty | External SSO validation endpoint |
+| `CLOUDINARY_URL` | – | `cloudinary://key:secret@cloud_name` |
+| `GEMINI_API_KEY` | – | Gemini API key |
+| `GEMINI_MODEL` | `gemini-2.0-flash` | Answer model |
+| `GEMINI_EMBEDDING_MODEL` | `text-embedding-004` | 768-dim embedding model |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@cilo.id` / `Admin#1234` | Seed admin |
+| `CORS_ORIGINS` | `http://localhost:3080,http://localhost:3082` | Allowed origins |
+
+## Endpoints (prefix `/v1`)
+
+Envelope: `{success, message, data, meta}`.
+
+**Public**
+
+- `GET /health`, `GET /version`
+- `POST /v1/auth/admin/login` — admin login (Redis rate limit 10 req / 15 min / IP)
+- `POST /v1/auth/sso` — portal login (dev-mode upsert or external SSO validation)
+- `GET /v1/portal/quick-chats`, `GET /v1/portal/contacts`, `GET /v1/portal/config`
+
+**Admin (Bearer JWT, role admin)**
+
+- `GET|POST /v1/admin/documents`, `GET|PUT|DELETE /v1/admin/documents/:id`, `POST /v1/admin/documents/:id/reindex`
+- `GET|POST /v1/admin/faqs`, `GET|PUT|DELETE /v1/admin/faqs/:id`
+- `GET /v1/admin/conversations`, `GET /v1/admin/conversations/:id`
+- `GET /v1/admin/audit-logs`
+- `GET|POST /v1/admin/categories`, `GET|PUT|DELETE /v1/admin/categories/:id`
+- `GET|POST /v1/admin/quick-chats`, `PUT|DELETE /v1/admin/quick-chats/:id`
+- `GET|PUT /v1/admin/settings`
+- `GET /v1/admin/dashboard` (Redis cache 60s)
+
+**User (Bearer JWT, role user)**
+
+- `GET /v1/auth/me`
+- `POST /v1/chat` — RAG flow (answer cache 600s, pgvector search, FAQ match, fallback contact card)
+- `GET /v1/chat/conversations`, `GET /v1/chat/conversations/:id`
+- `POST /v1/chat/feedback`
+
+## Docker
+
+```bash
+docker build -t cilo-api .
+docker run -p 3081:3081 --env-file .env cilo-api
+```

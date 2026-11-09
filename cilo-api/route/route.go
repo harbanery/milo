@@ -1,0 +1,134 @@
+package route
+
+import (
+	"github.com/gofiber/fiber/v2"
+
+	"github.com/cilo-chatbot/cilo-api/app/audit"
+	"github.com/cilo-chatbot/cilo-api/app/auth"
+	"github.com/cilo-chatbot/cilo-api/app/category"
+	"github.com/cilo-chatbot/cilo-api/app/chat"
+	"github.com/cilo-chatbot/cilo-api/app/conversation"
+	"github.com/cilo-chatbot/cilo-api/app/dashboard"
+	"github.com/cilo-chatbot/cilo-api/app/document"
+	"github.com/cilo-chatbot/cilo-api/app/faq"
+	"github.com/cilo-chatbot/cilo-api/app/quickchat"
+	"github.com/cilo-chatbot/cilo-api/app/setting"
+	"github.com/cilo-chatbot/cilo-api/middleware"
+)
+
+type RouteConfig struct {
+	App                 *fiber.App
+	AuthMiddleware      middleware.AuthMiddleware
+	AuthHandler         auth.AuthHandler
+	DocumentHandler     document.DocumentHandler
+	FaqHandler          faq.FaqHandler
+	ConversationHandler conversation.ConversationHandler
+	AuditHandler        audit.AuditHandler
+	CategoryHandler     category.CategoryHandler
+	QuickChatHandler    quickchat.QuickChatHandler
+	SettingHandler      setting.SettingHandler
+	DashboardHandler    dashboard.DashboardHandler
+	ChatHandler         chat.ChatHandler
+}
+
+func (c *RouteConfig) Setup() {
+	c.Public()
+	c.Auth()
+	c.Portal()
+	c.Admin()
+	c.Chat()
+}
+
+// Public registers health and version endpoints.
+func (c *RouteConfig) Public() {
+	c.App.Get("/health", func(ctx *fiber.Ctx) error {
+		return ctx.JSON(fiber.Map{"status": "ok"})
+	})
+
+	c.App.Get("/version", func(ctx *fiber.Ctx) error {
+		return ctx.JSON(fiber.Map{"version": "1.0.0", "service": "cilo-api"})
+	})
+}
+
+// Auth registers login/SSO endpoints (public) and /me endpoints (protected).
+func (c *RouteConfig) Auth() {
+	authRoute := c.App.Group("/v1/auth")
+
+	authRoute.Post("/admin/login", c.AuthHandler.AdminLogin)
+	authRoute.Post("/sso", c.AuthHandler.SSO)
+
+	authRoute.Get("/admin/me", c.AuthMiddleware.AdminAuth(), c.AuthHandler.AdminMe)
+	authRoute.Get("/me", c.AuthMiddleware.UserAuth(), c.AuthHandler.UserMe)
+}
+
+// Portal registers public portal endpoints (no auth).
+func (c *RouteConfig) Portal() {
+	portalRoute := c.App.Group("/v1/portal")
+
+	portalRoute.Get("/quick-chats", c.QuickChatHandler.PortalList)
+	portalRoute.Get("/contacts", c.CategoryHandler.PortalContacts)
+	portalRoute.Get("/config", c.SettingHandler.PortalConfig)
+}
+
+// Admin registers all admin endpoints behind AdminAuth.
+func (c *RouteConfig) Admin() {
+	adminRoute := c.App.Group("/v1/admin", c.AuthMiddleware.AdminAuth())
+
+	// Documents
+	documentRoute := adminRoute.Group("/documents")
+	documentRoute.Get("/", c.DocumentHandler.List)
+	documentRoute.Post("/", c.DocumentHandler.Create)
+	documentRoute.Get("/:id", c.DocumentHandler.GetByID)
+	documentRoute.Put("/:id", c.DocumentHandler.Update)
+	documentRoute.Delete("/:id", c.DocumentHandler.Delete)
+	documentRoute.Post("/:id/reindex", c.DocumentHandler.Reindex)
+
+	// FAQs
+	faqRoute := adminRoute.Group("/faqs")
+	faqRoute.Get("/", c.FaqHandler.List)
+	faqRoute.Post("/", c.FaqHandler.Create)
+	faqRoute.Get("/:id", c.FaqHandler.GetByID)
+	faqRoute.Put("/:id", c.FaqHandler.Update)
+	faqRoute.Delete("/:id", c.FaqHandler.Delete)
+
+	// Conversations
+	conversationRoute := adminRoute.Group("/conversations")
+	conversationRoute.Get("/", c.ConversationHandler.List)
+	conversationRoute.Get("/:id", c.ConversationHandler.GetDetail)
+
+	// Audit logs
+	adminRoute.Get("/audit-logs", c.AuditHandler.List)
+
+	// Categories
+	categoryRoute := adminRoute.Group("/categories")
+	categoryRoute.Get("/", c.CategoryHandler.List)
+	categoryRoute.Post("/", c.CategoryHandler.Create)
+	categoryRoute.Get("/:id", c.CategoryHandler.GetByID)
+	categoryRoute.Put("/:id", c.CategoryHandler.Update)
+	categoryRoute.Delete("/:id", c.CategoryHandler.Delete)
+
+	// Quick chats
+	quickChatRoute := adminRoute.Group("/quick-chats")
+	quickChatRoute.Get("/", c.QuickChatHandler.List)
+	quickChatRoute.Post("/", c.QuickChatHandler.Create)
+	quickChatRoute.Put("/:id", c.QuickChatHandler.Update)
+	quickChatRoute.Delete("/:id", c.QuickChatHandler.Delete)
+
+	// Settings
+	settingRoute := adminRoute.Group("/settings")
+	settingRoute.Get("/", c.SettingHandler.List)
+	settingRoute.Put("/", c.SettingHandler.Update)
+
+	// Dashboard
+	adminRoute.Get("/dashboard", c.DashboardHandler.GetMetrics)
+}
+
+// Chat registers user chat endpoints behind UserAuth.
+func (c *RouteConfig) Chat() {
+	chatRoute := c.App.Group("/v1/chat", c.AuthMiddleware.UserAuth())
+
+	chatRoute.Post("/", c.ChatHandler.SendMessage)
+	chatRoute.Get("/conversations", c.ChatHandler.ListConversations)
+	chatRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
+	chatRoute.Post("/feedback", c.ChatHandler.Feedback)
+}

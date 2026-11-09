@@ -1,0 +1,39 @@
+# Infrastruktur lokal untuk development Cilo (database + cache saja).
+# cilo-api / cilo-worker / cilo-admin / cilo-portal dijalankan terpisah
+# (go run / air / npm run dev) agar hot-reload tetap bekerja.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: cilo-postgres
+    environment:
+      POSTGRES_USER: cilo
+      POSTGRES_PASSWORD: cilo
+      POSTGRES_DB: postgredevdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - cilo-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cilo -d postgredevdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: cilo-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - cilo-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  cilo-pgdata:
+  cilo-redisdata:

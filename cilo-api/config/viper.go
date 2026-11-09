@@ -1,0 +1,33 @@
+package config
+
+import (
+	"github.com/spf13/viper"
+)
+
+// NewViper loads configuration from environment variables only.
+// Env var names match SPEC section 1 exactly (APP_PORT, DATABASE_URL, ...).
+func NewViper() *viper.Viper {
+	config := viper.New()
+
+	config.AutomaticEnv()
+
+	config.SetDefault("app_port", "3081")
+	config.SetDefault("app_env", "development")
+	config.SetDefault("database_url", "")
+	config.SetDefault("redis_url", "redis://localhost:6379/0")
+	config.SetDefault("jwt_secret", "change-me")
+	config.SetDefault("jwt_ttl_hours", 24)
+	config.SetDefault("sso_dev_mode", true)
+	config.SetDefault("sso_base_url", "")
+	config.SetDefault("sso_api_key", "")
+	config.SetDefault("cloudinary_url", "")
+	config.SetDefault("gemini_api_key", "")
+	config.SetDefault("gemini_embedding_api_key", "")
+	config.SetDefault("gemini_model", "gemini-2.0-flash")
+	config.SetDefault("gemini_embedding_model", "text-embedding-004")
+	config.SetDefault("admin_email", "admin@cilo.id")
+	config.SetDefault("admin_password", "Admin#1234")
+	config.SetDefault("cors_origins", "http://localhost:3080,http://localhost:3082")
+
+	return config
+}
