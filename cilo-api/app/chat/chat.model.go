@@ -29,6 +29,28 @@ type ChatResponse struct {
 	Answered       bool           `json:"answered"`
 	Source         string         `json:"source"`
 	Citations      []CitationData `json:"citations"`
+	Fallback       *FallbackData  `json:"fallback,omitempty"`
+}
+
+// FallbackData is the structured unanswered bubble served by the backend
+// (DROID.md): an apology quoting the question, a quick-chat hint, the active
+// quick chats, and the Human Capital ticket/contact hint. Rich clients
+// render these four parts as one bubble; plain-text clients use Answer
+// (the same parts joined by blank lines).
+type FallbackData struct {
+	Apology       string             `json:"apology"`
+	QuickChatHint string             `json:"quick_chat_hint"`
+	ContactHint   string             `json:"contact_hint"`
+	QuickChats    []entity.QuickChat `json:"quick_chats"`
+	Contact       *FallbackContact   `json:"contact,omitempty"`
+}
+
+// FallbackContact is the SDM/HR contact card of the fallback bubble.
+type FallbackContact struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Phone       string `json:"phone"`
 }
 
 // cachedAnswer is the Redis-cached answer payload (TTL 600s). Source keeps
@@ -39,6 +61,7 @@ type cachedAnswer struct {
 	Answered  bool           `json:"answered"`
 	Source    string         `json:"source"`
 	Citations []CitationData `json:"citations"`
+	Fallback  *FallbackData  `json:"fallback,omitempty"`
 }
 
 // VectorResult is one row of the pgvector similarity search.

@@ -7,10 +7,12 @@ import { TypingIndicator } from "./TypingIndicator";
 export function MessageList({
   messages,
   sending,
+  onPickPrompt,
   onOpenContacts,
 }: {
   messages: ChatMessage[];
   sending: boolean;
+  onPickPrompt: (prompt: string) => void;
   onOpenContacts: () => void;
 }) {
   return (
@@ -19,6 +21,7 @@ export function MessageList({
         <MessageBubble
           key={message.id}
           message={message}
+          onPickPrompt={onPickPrompt}
           onOpenContacts={onOpenContacts}
         />
       ))}

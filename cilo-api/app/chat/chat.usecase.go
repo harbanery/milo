@@ -301,6 +301,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		Answered:       answer.Answered,
 		Source:         answer.Source,
 		Citations:      withCitations(answer.Citations),
+		Fallback:       answer.Fallback,
 	})
 }
 
@@ -430,7 +431,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 	}
 
 	if len(matchedChunks) == 0 && len(faqs) == 0 {
-		return u.buildFallbackAnswer()
+		return u.buildFallbackAnswer(message)
 	}
 
 	prompt := buildPrompt(message, matchedChunks, faqs)
@@ -481,12 +482,56 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 	}, nil
 }
 
-func (u *chatUseCase) buildFallbackAnswer() (cachedAnswer, error) {
+// Fallback bubble copy (DROID.md): the apology quotes the user's question;
+// the quick-chat hint embeds the ACTUAL quick-chat labels via the
+// {quick_chats} placeholder (not the literal words "Quick Chat"); the last
+// part offers the SDM contact route.
+const (
+	fallbackApologyFormat = "Mohon maaf ya, Bpk. 🙏 Data atau informasi mengenai %q saat ini belum tersedia di sistem basis data Cilo."
+	fallbackQuickChatHint = "Kamu bisa coba tanyakan seputar {quick_chats}! 😊"
+	fallbackContactHint   = "Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM"
+)
+
+// renderQuickChatHint replaces the {quick_chats} placeholder with the actual
+// quick-chat labels ("data-data Quick Chat", DROID.md) for plain-text use.
+func renderQuickChatHint(template string, quickChats []entity.QuickChat) string {
+	if len(quickChats) == 0 {
+		return strings.ReplaceAll(template, "{quick_chats}", "Quick Chat")
+	}
+	labels := make([]string, 0, len(quickChats))
+	for _, quickChat := range quickChats {
+		labels = append(labels, quickChat.Label)
+	}
+	return strings.ReplaceAll(template, "{quick_chats}", strings.Join(labels, ", "))
+}
+
+// buildFallbackAnswer composes the unanswered reply (DROID.md flowchart step
+// A.5): AI does not guess below the threshold — the bubble apologizes
+// quoting the question, suggests the quick chats (their labels embedded in
+// the hint), and points to the SDM contact card. Answer carries all parts
+// as plain text (storage + simple clients); Fallback carries the same parts
+// structured for rich clients (quick_chat_hint keeps the {quick_chats}
+// placeholder for inline-link rendering).
+func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) {
+	apology := fmt.Sprintf(fallbackApologyFormat, strings.TrimSpace(message))
+	fallback := &FallbackData{
+		Apology:       apology,
+		QuickChatHint: fallbackQuickChatHint,
+		ContactHint:   fallbackContactHint,
+	}
+	if quickChats, err := u.Repo.ListActiveQuickChats(); err == nil {
+		fallback.QuickChats = quickChats
+	} else {
+		u.Log.Warnf("failed to list quick chats for fallback: %v", err)
+		fallback.QuickChats = []entity.QuickChat{}
+	}
+
 	answer := cachedAnswer{
-		Answer:    "Maaf, saya belum menemukan jawaban atas pertanyaan Anda. Silakan hubungi tim HR untuk bantuan lebih lanjut.",
+		Answer:    apology + "\n\n" + renderQuickChatHint(fallbackQuickChatHint, fallback.QuickChats) + "\n\n" + fallbackContactHint + ".",
 		Answered:  false,
 		Source:    "fallback",
 		Citations: []CitationData{},
+		Fallback:  fallback,
 	}
 
 	contact, err := u.Repo.FindContactCategory()
@@ -494,10 +539,12 @@ func (u *chatUseCase) buildFallbackAnswer() (cachedAnswer, error) {
 		return answer, nil
 	}
 
-	answer.Answer = fmt.Sprintf(
-		"Maaf, saya belum menemukan jawaban atas pertanyaan Anda. Silakan hubungi %s di nomor %s untuk bantuan lebih lanjut.",
-		contact.Name, contact.Phone,
-	)
+	fallback.Contact = &FallbackContact{
+		ID:          contact.ID.String(),
+		Name:        contact.Name,
+		Description: contact.Description,
+		Phone:       contact.Phone,
+	}
 	answer.Citations = append(answer.Citations, CitationData{
 		SourceType: "contact",
 		SourceID:   contact.ID.String(),

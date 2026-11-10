@@ -239,6 +239,38 @@
           "citations": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/Citation" }
+          },
+          "fallback": { "$ref": "#/components/schemas/FallbackData" }
+        }
+      },
+      "FallbackData": {
+        "type": "object",
+        "description": "Unanswered bubble payload (DROID.md): apology quoting the question, quick-chat hint (template with {quick_chats} placeholder — replace with the actual quick-chat labels as links, not the literal words 'Quick Chat'), the quick chats for the 'Fitur Quick Chat' block rendered outside the bubble, and the Human Capital contact hint.",
+        "properties": {
+          "apology": {
+            "type": "string",
+            "example": "Mohon maaf ya, Bpk. 🙏 Data atau informasi mengenai \"yaiya\" saat ini belum tersedia di sistem basis data Cilo."
+          },
+          "quick_chat_hint": {
+            "type": "string",
+            "example": "Kamu bisa coba tanyakan seputar {quick_chats}! 😊"
+          },
+          "contact_hint": {
+            "type": "string",
+            "example": "Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM"
+          },
+          "quick_chats": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/QuickChat" }
+          },
+          "contact": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "name": { "type": "string", "example": "HRD" },
+              "description": { "type": "string" },
+              "phone": { "type": "string", "example": "021-5551" }
+            }
           }
         }
       },

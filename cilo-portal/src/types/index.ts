@@ -68,8 +68,10 @@ export interface ChatMessage {
   role: MessageRole;
   content: string;
   answered?: boolean;
+  source?: string | null;
   citations?: Citation[];
   feedback?: FeedbackRating | null;
+  fallback?: FallbackData | null;
   created_at?: string;
 }
 
@@ -104,7 +106,28 @@ export interface ChatResponse {
   message_id: string;
   answer: string;
   answered: boolean;
+  source?: string;
   citations: Citation[];
+  fallback?: FallbackData | null;
+}
+
+/** Structured unanswered bubble served by the backend (DROID.md): apology
+ *  quoting the question, quick-chat hint, the quick chats, and the SDM
+ *  contact/ticket hint. */
+export interface FallbackData {
+  apology: string;
+  quick_chat_hint: string;
+  contact_hint: string;
+  quick_chats: QuickChat[];
+  contact?: FallbackContact | null;
+}
+
+/** SDM/HR contact card inside the fallback bubble. */
+export interface FallbackContact {
+  id: string;
+  name: string;
+  description?: string;
+  phone: string;
 }
 
 export interface FeedbackPayload {

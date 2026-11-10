@@ -54,6 +54,7 @@ export function ChatView() {
             <MessageList
               messages={messages}
               sending={sending}
+              onPickPrompt={(prompt) => void sendMessage(prompt)}
               onOpenContacts={() => setContactsOpen(true)}
             />
           )}
