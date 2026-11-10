@@ -11,6 +11,7 @@ type User struct {
 	ID         uuid.UUID  `gorm:"column:id;type:uuid;primaryKey" json:"id"`
 	SsoID      string     `gorm:"column:sso_id;type:varchar(255);uniqueIndex;not null" json:"sso_id"`
 	Email      string     `gorm:"column:email;type:varchar(255);uniqueIndex;not null" json:"email"`
+	NIK        string     `gorm:"column:nik;type:varchar(64);index" json:"nik"`
 	Name       string     `gorm:"column:name;type:varchar(255);not null" json:"name"`
 	Department string     `gorm:"column:department;type:varchar(255)" json:"department"`
 	Position   string     `gorm:"column:position;type:varchar(255)" json:"position"`

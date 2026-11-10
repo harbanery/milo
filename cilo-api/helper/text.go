@@ -28,3 +28,22 @@ func Sha256Hex(input string) string {
 	digest := sha256.Sum256([]byte(input))
 	return hex.EncodeToString(digest[:])
 }
+
+// FirstName returns the title-cased first word of a full name, so the
+// welcome greeting can address the user naturally (DROID.md):
+// "ARIF RACHMAN" -> "Arif", "budi santoso" -> "Budi".
+func FirstName(fullname string) string {
+	fields := strings.Fields(strings.TrimSpace(fullname))
+	if len(fields) == 0 {
+		return ""
+	}
+	first := []rune(fields[0])
+	if len(first) == 0 {
+		return ""
+	}
+	first[0] = []rune(strings.ToUpper(string(first[0])))[0]
+	for i := 1; i < len(first); i++ {
+		first[i] = []rune(strings.ToLower(string(first[i])))[0]
+	}
+	return string(first)
+}

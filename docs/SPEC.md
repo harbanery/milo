@@ -63,7 +63,7 @@ PORT=3082
 Nama tabel memakai prefix schema eksplisit di Gorm `TableName()` → `cilo.xxx`. Semua PK `id uuid default gen_random_uuid()` (aktifkan `pgcrypto` atau generate UUID di aplikasi). Timestamps `created_at`, `updated_at` timestamptz.
 
 1. **cilo.admins** — id, email (unique), name, password_hash, role (string, default `superadmin`), last_login_at, created_at, updated_at
-2. **cilo.users** — id, sso_id (unique), email (unique), name, department, position, is_active bool, last_seen_at, created_at, updated_at
+2. **cilo.users** — id, sso_id (unique), email (unique), nik varchar(64) index (identitas penanya dari token eksternal C-Office, DROID.md), name, department, position, is_active bool, last_seen_at, created_at, updated_at
 3. **cilo.categories** — id, name, description, phone, status (`active`/`inactive`), created_at, updated_at. (Kategori berlaku ganda: kategori dokumen/FAQ + kartu kontak dengan nomor telepon.)
 4. **cilo.documents** — id, category_id FK categories, title, description, version, file_name, file_url (secure_url Cloudinary), file_public_id, file_type (ekstensi), mime_type, file_size int64, chunk_count int, index_status (`pending`/`processing`/`indexed`/`failed`), indexed_at, created_by (uuid admin), created_at, updated_at
 5. **cilo.document_chunks** — id, document_id FK documents (ON DELETE CASCADE), chunk_index int, content text, token_count int, created_at
@@ -125,6 +125,17 @@ JWT HS256 claims: `sub` (uuid), `role` (`admin`/`user`), `email`, `name`, `exp`.
 - `GET /v1/portal/config` → `{app_name, app_description}` (tanpa auth)
 
 CORS allow origins dari `CORS_ORIGINS`.
+
+### Mobile (MobileAuth — path untuk aplikasi Flutter, DROID.md)
+Middleware `MobileAuth` mengikuti pola coffice-chatbot (smart JWT):
+1. **Token eksternal C-Office didahulukan, TANPA verifikasi signature** — payload body `{fullname, email, nik, userRole}` (juga menerima bentuk nested `{"data": {...}}` ala coffice-chatbot); `nik` wajib tidak kosong. Identitas dipetakan ke baris `cilo.users`: cari by `nik` → by `email` → buat baru saat pertama kali (sso_id `c-office:<nik>`), lalu refresh nama/email bila berubah.
+2. **Fallback token internal** (HS256 terverifikasi, role `user`) — token hasil `POST /v1/auth/sso`, sehingga portal web bisa memanggil endpoint yang sama.
+
+Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
+- `GET /v1/mobile/welcome` — **endpoint pertama** saat percakapan baru dimulai (DROID.md): `{greeting, intro, quick_chats}`. Nama disapa dari `fullname` token: nama depan title-case ("ARIF RACHMAN" → "Halo, Arif! 👋"), teks dari settings `welcome_greeting`/`welcome_intro`, disediakan oleh BE (bukan perintah `/salam`). Urutan tampil di klien: greeting → loading sedikit → intro → loading → quick chats.
+- `POST /v1/mobile/chat` `{conversation_id?, message}` → sama dengan `POST /v1/chat` (alur RAG bagian 4)
+- `GET /v1/mobile/conversations` / `GET /v1/mobile/conversations/:id` → riwayat + transkrip user
+- `POST /v1/mobile/feedback` `{message_id, rating}` (up/down)
 
 ### Dokumentasi API (Swagger & Postman, DROID.md)
 - `GET /swagger` — Swagger UI (HTML ringan, asset dari CDN unpkg)

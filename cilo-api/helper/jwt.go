@@ -1,7 +1,12 @@
 package helper
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -14,6 +19,72 @@ type JwtClaims struct {
 	Email string `json:"email"`
 	Name  string `json:"name"`
 	jwt.RegisteredClaims
+}
+
+// MobileClaims is the external C-Office token body per DROID.md:
+//
+//	{"fullname": "ARIF RACHMAN", "email": "arif.rachman@kci.id", "nik": "1990", "userRole": 2}
+//
+// The same fields are also accepted nested inside a "data" object, matching
+// the coffice-chatbot external-token shape.
+type MobileClaims struct {
+	Fullname string `json:"fullname"`
+	Email    string `json:"email"`
+	NIK      string `json:"nik"`
+	UserRole int    `json:"userRole"`
+}
+
+// DecodeMobileToken decodes the external token payload WITHOUT verification
+// (same contract as coffice-chatbot MobileAuthMiddleware: the mobile app
+// forwards the SSO-issued token and the backend trusts its body). A non-empty
+// nik is required, mirroring coffice-chatbot's "Missing or empty nik".
+func DecodeMobileToken(tokenString string) (*MobileClaims, error) {
+	parts := strings.Split(tokenString, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("invalid token format")
+	}
+
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, err
+	}
+
+	var raw map[string]any
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		return nil, err
+	}
+
+	// coffice-chatbot nests the identity under "data"; DROID.md also allows
+	// the flat shape, so merge both (flat fields win).
+	if data, ok := raw["data"].(map[string]any); ok {
+		for key, value := range data {
+			if _, exists := raw[key]; !exists {
+				raw[key] = value
+			}
+		}
+	}
+
+	claims := &MobileClaims{}
+	if v, ok := raw["fullname"].(string); ok {
+		claims.Fullname = strings.TrimSpace(v)
+	}
+	if v, ok := raw["email"].(string); ok {
+		claims.Email = strings.TrimSpace(v)
+	}
+	if v, ok := raw["nik"].(string); ok {
+		claims.NIK = strings.TrimSpace(v)
+	}
+	switch v := raw["userRole"].(type) {
+	case float64:
+		claims.UserRole = int(v)
+	case string:
+		claims.UserRole, _ = strconv.Atoi(v)
+	}
+
+	if claims.NIK == "" {
+		return nil, errors.New("missing or empty nik in token")
+	}
+	return claims, nil
 }
 
 // GenerateToken signs an HS256 JWT for the given identity.

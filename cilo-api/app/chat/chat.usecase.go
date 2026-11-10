@@ -80,15 +80,16 @@ func NewChatUseCase(
 	}
 }
 
-// Welcome handles GET /v1/portal/welcome (DROID.md): the opening messages of
-// a new conversation and the quick-chat chips, both served by the backend.
-// The greeting/intro texts come from settings (welcome_greeting,
-// welcome_intro) with {first_name}/{name} placeholders rendered from the
-// authenticated user's JWT claims.
+// Welcome handles GET /v1/portal/welcome and GET /v1/mobile/welcome
+// (DROID.md): the opening messages of a new conversation and the quick-chat
+// chips, both served by the backend (not a "/salam" command). The
+// greeting/intro texts come from settings (welcome_greeting, welcome_intro)
+// with {first_name}/{name} placeholders rendered from the requester's
+// identity: "ARIF RACHMAN" is addressed as "Halo, Arif! 👋".
 func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
-	claims := middleware.GetClaims(c)
-	if claims == nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
+	user, err := u.resolveRequester(c)
+	if err != nil {
+		return err
 	}
 
 	quickChats, err := u.Repo.ListActiveQuickChats()
@@ -97,14 +98,92 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 		quickChats = []entity.QuickChat{}
 	}
 
-	greeting := renderWelcomeTemplate(u.settingString("welcome_greeting", "Halo, {first_name}! 👋"), claims.Name)
-	intro := renderWelcomeTemplate(u.settingString("welcome_intro", "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊"), claims.Name)
+	greeting := renderWelcomeTemplate(u.settingString("welcome_greeting", "Halo, {first_name}! 👋"), user.Name)
+	intro := renderWelcomeTemplate(u.settingString("welcome_intro", "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊"), user.Name)
 
 	return helper.OK(c, "ok", WelcomeResponse{
 		Greeting:   greeting,
 		Intro:      intro,
 		QuickChats: quickChats,
 	})
+}
+
+// resolveRequester maps the request identity to a users row for both token
+// kinds (DROID.md): the mobile path sends the external C-Office token whose
+// body holds {fullname, email, nik, userRole} (unverified decode, users are
+// copied on first sight like an SSO login); portal requests carry the
+// internal verified token whose sub is the user uuid.
+func (u *chatUseCase) resolveRequester(c *fiber.Ctx) (*entity.User, error) {
+	if mobile := middleware.GetMobileClaims(c); mobile != nil {
+		user, err := u.Repo.FindUserByNIK(mobile.NIK)
+		if err == nil {
+			if mobile.Fullname != "" && mobile.Fullname != user.Name {
+				user.Name = mobile.Fullname
+			}
+			if mobile.Email != "" && mobile.Email != user.Email {
+				user.Email = mobile.Email
+			}
+			if err := u.Repo.SaveUser(user); err != nil {
+				u.Log.Warnf("failed to refresh mobile user profile: %v", err)
+			}
+			return user, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			u.Log.Errorf("failed to find user by nik: %v", err)
+			return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat profil pengguna")
+		}
+
+		email := strings.ToLower(mobile.Email)
+		if email != "" {
+			if user, err := u.Repo.FindUserByEmail(email); err == nil {
+				user.NIK = mobile.NIK
+				if mobile.Fullname != "" {
+					user.Name = mobile.Fullname
+				}
+				if err := u.Repo.SaveUser(user); err != nil {
+					u.Log.Warnf("failed to attach nik to existing user: %v", err)
+				}
+				return user, nil
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				u.Log.Errorf("failed to find user by email: %v", err)
+				return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat profil pengguna")
+			}
+		}
+
+		if email == "" {
+			email = mobile.NIK + "@mobile.cilo.local"
+		}
+		user = &entity.User{
+			SsoID:    "c-office:" + mobile.NIK,
+			Email:    email,
+			NIK:      mobile.NIK,
+			Name:     mobile.Fullname,
+			IsActive: true,
+		}
+		if err := u.Repo.SaveUser(user); err != nil {
+			u.Log.Errorf("failed to create mobile user: %v", err)
+			return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat profil pengguna")
+		}
+		return user, nil
+	}
+
+	claims := middleware.GetClaims(c)
+	if claims == nil {
+		return nil, fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
+	}
+	userID, err := uuid.Parse(claims.Sub)
+	if err != nil {
+		return nil, fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid")
+	}
+	user, err := u.Repo.FindUserByID(userID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fiber.NewError(fiber.StatusUnauthorized, "Pengguna tidak ditemukan")
+		}
+		u.Log.Errorf("failed to find user by id: %v", err)
+		return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat profil pengguna")
+	}
+	return user, nil
 }
 
 // settingString reads a string setting, falling back to def when missing.
@@ -116,26 +195,22 @@ func (u *chatUseCase) settingString(key string, def string) string {
 	return setting.Value
 }
 
-// renderWelcomeTemplate substitutes {first_name}/{name} placeholders.
+// renderWelcomeTemplate substitutes {first_name}/{name} placeholders; the
+// display first name is title-cased so "ARIF RACHMAN" greets as "Arif".
 func renderWelcomeTemplate(template string, name string) string {
-	firstName := strings.TrimSpace(name)
-	if parts := strings.Fields(firstName); len(parts) > 0 {
-		firstName = parts[0]
-	}
-	replacer := strings.NewReplacer("{first_name}", firstName, "{name}", strings.TrimSpace(name))
+	full := strings.TrimSpace(name)
+	replacer := strings.NewReplacer("{first_name}", helper.FirstName(full), "{name}", full)
 	return replacer.Replace(template)
 }
 
-// SendMessage handles POST /v1/chat (SPEC section 4 RAG flow).
+// SendMessage handles POST /v1/chat and POST /v1/mobile/chat (SPEC section
+// 4 RAG flow).
 func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
-	claims := middleware.GetClaims(c)
-	if claims == nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
-	}
-	userID, err := uuid.Parse(claims.Sub)
+	user, err := u.resolveRequester(c)
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid")
+		return err
 	}
+	userID := user.ID
 
 	request := new(ChatRequest)
 	if err := c.BodyParser(request); err != nil {
@@ -491,16 +566,14 @@ func withCitations(data []CitationData) []CitationData {
 	return data
 }
 
-// ListConversations handles GET /v1/chat/conversations.
+// ListConversations handles GET /v1/chat/conversations and
+// GET /v1/mobile/conversations.
 func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
-	claims := middleware.GetClaims(c)
-	if claims == nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
-	}
-	userID, err := uuid.Parse(claims.Sub)
+	user, err := u.resolveRequester(c)
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid")
+		return err
 	}
+	userID := user.ID
 
 	conversations, err := u.Repo.ListUserConversations(userID, historyLimit)
 	if err != nil {
@@ -521,16 +594,14 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	return helper.OK(c, "ok", items)
 }
 
-// GetConversation handles GET /v1/chat/conversations/:id.
+// GetConversation handles GET /v1/chat/conversations/:id and
+// GET /v1/mobile/conversations/:id.
 func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
-	claims := middleware.GetClaims(c)
-	if claims == nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
-	}
-	userID, err := uuid.Parse(claims.Sub)
+	user, err := u.resolveRequester(c)
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid")
+		return err
 	}
+	userID := user.ID
 
 	conversationID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
@@ -604,16 +675,13 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	})
 }
 
-// Feedback handles POST /v1/chat/feedback.
+// Feedback handles POST /v1/chat/feedback and POST /v1/mobile/feedback.
 func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
-	claims := middleware.GetClaims(c)
-	if claims == nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
-	}
-	userID, err := uuid.Parse(claims.Sub)
+	user, err := u.resolveRequester(c)
 	if err != nil {
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid")
+		return err
 	}
+	userID := user.ID
 
 	request := new(FeedbackRequest)
 	if err := c.BodyParser(request); err != nil {

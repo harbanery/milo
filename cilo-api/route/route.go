@@ -40,6 +40,7 @@ func (c *RouteConfig) Setup() {
 	c.Public()
 	c.Auth()
 	c.Portal()
+	c.Mobile()
 	c.Admin()
 	c.Chat()
 }
@@ -85,6 +86,21 @@ func (c *RouteConfig) Portal() {
 	portalRoute.Get("/contacts", c.CategoryHandler.PortalContacts)
 	portalRoute.Get("/config", c.SettingHandler.PortalConfig)
 	portalRoute.Get("/welcome", c.AuthMiddleware.UserAuth(), c.ChatHandler.Welcome)
+}
+
+// Mobile registers the /v1/mobile path for the Flutter app (DROID.md). The
+// first endpoint of a new conversation is welcome (greeting + intro + quick
+// chats served by the backend, name taken from the external token body
+// {fullname, email, nik, userRole}); chat/conversations/feedback reuse the
+// same handlers behind MobileAuth.
+func (c *RouteConfig) Mobile() {
+	mobileRoute := c.App.Group("/v1/mobile", c.AuthMiddleware.MobileAuth())
+
+	mobileRoute.Get("/welcome", c.ChatHandler.Welcome)
+	mobileRoute.Post("/chat", c.ChatHandler.SendMessage)
+	mobileRoute.Get("/conversations", c.ChatHandler.ListConversations)
+	mobileRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
+	mobileRoute.Post("/feedback", c.ChatHandler.Feedback)
 }
 
 // Admin registers all admin endpoints behind AdminAuth.

@@ -1,0 +1,85 @@
+package helper
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"testing"
+)
+
+// signLessToken builds an unsigned JWT (header.payload.no-signature) whose
+// payload decodes without verification, like the external C-Office token.
+func signLessToken(t *testing.T, payload map[string]any) string {
+	t.Helper()
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	body := base64.RawURLEncoding.EncodeToString(raw)
+	return header + "." + body + "."
+}
+
+func TestDecodeMobileToken(t *testing.T) {
+	t.Run("flat droid body", func(t *testing.T) {
+		token := signLessToken(t, map[string]any{
+			"fullname": "ARIF RACHMAN",
+			"email":    "arif.rachman@kci.id",
+			"nik":      "1990",
+			"userRole": 2,
+		})
+		claims, err := DecodeMobileToken(token)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if claims.Fullname != "ARIF RACHMAN" || claims.Email != "arif.rachman@kci.id" ||
+			claims.NIK != "1990" || claims.UserRole != 2 {
+			t.Fatalf("unexpected claims: %+v", claims)
+		}
+	})
+
+	t.Run("nested coffice data body", func(t *testing.T) {
+		token := signLessToken(t, map[string]any{
+			"data": map[string]any{
+				"fullname": "BUDI SANTOSO",
+				"email":    "budi@kci.id",
+				"nik":      "1991",
+			},
+		})
+		claims, err := DecodeMobileToken(token)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if claims.NIK != "1991" || claims.Fullname != "BUDI SANTOSO" {
+			t.Fatalf("unexpected claims: %+v", claims)
+		}
+	})
+
+	t.Run("missing nik rejected", func(t *testing.T) {
+		token := signLessToken(t, map[string]any{"fullname": "NO NIK", "email": "x@kci.id"})
+		if _, err := DecodeMobileToken(token); err == nil {
+			t.Fatal("expected error for missing nik")
+		}
+	})
+
+	t.Run("garbage token rejected", func(t *testing.T) {
+		if _, err := DecodeMobileToken("not-a-jwt"); err == nil {
+			t.Fatal("expected error for malformed token")
+		}
+	})
+}
+
+func TestFirstName(t *testing.T) {
+	cases := map[string]string{
+		"ARIF RACHMAN":    "Arif",
+		"arif rachman":    "Arif",
+		"budi":            "Budi",
+		"  bUDI santoso ": "Budi",
+		"":                "",
+		"   ":             "",
+	}
+	for input, want := range cases {
+		if got := FirstName(input); got != want {
+			t.Errorf("FirstName(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

@@ -828,6 +828,110 @@
         }
       }
     },
+    "/v1/mobile/welcome": {
+      "get": {
+        "tags": ["Mobile"],
+        "summary": "Endpoint pertama percakapan baru (DROID.md path mobile Flutter)",
+        "description": "Token eksternal C-Office (body {fullname, email, nik, userRole}, decode tanpa verifikasi ala coffice-chatbot) atau token internal user. Nama depan title-case dari fullname: \"ARIF RACHMAN\" → \"Halo, Arif! 👋\". Urutan tampil klien: greeting → loading sedikit → intro → loading → quick chats.",
+        "security": [{ "userBearer": [] }],
+        "responses": {
+          "200": {
+            "description": "ok",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": { "$ref": "#/components/schemas/WelcomeData" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/mobile/chat": {
+      "post": {
+        "tags": ["Mobile"],
+        "summary": "Kirim pesan dari aplikasi mobile (alur sama dengan /v1/chat)",
+        "security": [{ "userBearer": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ChatRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Jawaban + sitasi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "example": "Jawaban berhasil dibuat"
+                    },
+                    "data": { "$ref": "#/components/schemas/ChatResponse" }
+                  }
+                }
+              }
+            }
+          },
+          "502": { "description": "Gagal menghasilkan jawaban (LLM)" }
+        }
+      }
+    },
+    "/v1/mobile/conversations": {
+      "get": {
+        "tags": ["Mobile"],
+        "summary": "Riwayat percakapan user (identitas dari token mobile)",
+        "security": [{ "userBearer": [] }],
+        "responses": { "200": { "description": "ok" } }
+      }
+    },
+    "/v1/mobile/conversations/{id}": {
+      "get": {
+        "tags": ["Mobile"],
+        "summary": "Detail percakapan (transkrip + sitasi + feedback)",
+        "security": [{ "userBearer": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "ok" },
+          "404": { "description": "Tidak ditemukan" }
+        }
+      }
+    },
+    "/v1/mobile/feedback": {
+      "post": {
+        "tags": ["Mobile"],
+        "summary": "Feedback 👍/👎 pada pesan (mobile)",
+        "security": [{ "userBearer": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/FeedbackRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "ok" },
+          "404": { "description": "Pesan tidak ditemukan" }
+        }
+      }
+    },
     "/v1/admin/documents": {
       "get": {
         "tags": ["Admin • Documents"],

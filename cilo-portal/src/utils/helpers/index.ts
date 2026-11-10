@@ -13,10 +13,12 @@ export function generateId(): string {
   return `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** "Budi Santoso" -> "Budi" */
+/** "ARIF RACHMAN" -> "Arif" (title-cased first word, DROID.md greeting). */
 export function firstName(name?: string | null): string {
   if (!name) return "";
-  return name.trim().split(/\s+/)[0] ?? name;
+  const first = name.trim().split(/\s+/)[0] ?? "";
+  if (!first) return "";
+  return first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
 }
 
 /** Initials for avatar bubbles: "Budi Santoso" -> "BS" */

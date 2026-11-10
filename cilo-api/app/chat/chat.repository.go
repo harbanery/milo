@@ -47,6 +47,13 @@ type ChatRepository interface {
 	FindFeedbackByMessageID(messageID uuid.UUID) (*entity.Feedback, error)
 	CreateFeedback(feedback *entity.Feedback) error
 	UpdateFeedbackRating(id uuid.UUID, rating string) error
+
+	// User lookups shared by the portal (internal token) and mobile
+	// (external C-Office token, DROID.md) identity resolution.
+	FindUserByID(id uuid.UUID) (*entity.User, error)
+	FindUserByNIK(nik string) (*entity.User, error)
+	FindUserByEmail(email string) (*entity.User, error)
+	SaveUser(user *entity.User) error
 }
 
 type chatRepository struct {
@@ -227,4 +234,32 @@ func (r *chatRepository) CreateFeedback(feedback *entity.Feedback) error {
 
 func (r *chatRepository) UpdateFeedbackRating(id uuid.UUID, rating string) error {
 	return r.DB.Model(&entity.Feedback{}).Where("id = ?", id).Update("rating", rating).Error
+}
+
+func (r *chatRepository) FindUserByID(id uuid.UUID) (*entity.User, error) {
+	user := new(entity.User)
+	if err := r.DB.Where("id = ?", id).First(user).Error; err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+func (r *chatRepository) FindUserByNIK(nik string) (*entity.User, error) {
+	user := new(entity.User)
+	if err := r.DB.Where("nik = ?", nik).First(user).Error; err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+func (r *chatRepository) FindUserByEmail(email string) (*entity.User, error) {
+	user := new(entity.User)
+	if err := r.DB.Where("email = ?", email).First(user).Error; err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+func (r *chatRepository) SaveUser(user *entity.User) error {
+	return r.DB.Save(user).Error
 }

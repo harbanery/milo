@@ -1,13 +1,14 @@
 {
   "info": {
     "name": "Cilo API",
-    "description": "Koleksi Postman untuk Cilo API (chatbot HR RAG).\n\nCara pakai:\n1. Set variabel `base_url` (default http://localhost:3081).\n2. Jalankan request \"Login Admin\" — token otomatis tersimpan ke `admin_token`.\n3. Jalankan \"Login SSO (dev)\" — token otomatis tersimpan ke `user_token`.\n4. Semua request lain otomatis memakai token yang tersimpan.\n\nSpesifikasi OpenAPI/Swagger: GET {{base_url}}/swagger (UI) dan {{base_url}}/swagger.json.",
+    "description": "Koleksi Postman untuk Cilo API (chatbot HR RAG).\n\nCara pakai:\n1. Set variabel `base_url` (default http://localhost:3081).\n2. Jalankan request \"Login Admin\" — token otomatis tersimpan ke `admin_token`.\n3. Jalankan \"Login SSO (dev)\" — token otomatis tersimpan ke `user_token`.\n4. Semua request lain otomatis memakai token yang tersimpan.\n5. Folder Mobile: isi `mobile_token` dengan token eksternal C-Office (body {fullname, email, nik, userRole}) atau pakai `user_token` (ganti nilai bearer di request).\n\nSpesifikasi OpenAPI/Swagger: GET {{base_url}}/swagger (UI) dan {{base_url}}/swagger.json.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     { "key": "base_url", "value": "http://localhost:3081" },
     { "key": "admin_token", "value": "" },
     { "key": "user_token", "value": "" },
+    { "key": "mobile_token", "value": "" },
     { "key": "admin_email", "value": "admin@cilo.id" },
     { "key": "admin_password", "value": "Admin#1234" }
   ],
@@ -143,6 +144,58 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\n  \"message_id\": \"<uuid-message>\",\n  \"rating\": \"up\"\n}" },
             "url": "{{base_url}}/v1/chat/feedback"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mobile",
+      "description": "Path /v1/mobile untuk aplikasi Flutter (DROID.md). Middleware MobileAuth: token eksternal C-Office (body {fullname, email, nik, userRole}) didecode TANPA verifikasi ala coffice-chatbot; fallback ke token internal user ({{user_token}}). Endpoint pertama percakapan baru adalah Welcome.",
+      "item": [
+        {
+          "name": "Welcome percakapan baru (endpoint pertama)",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "method": "GET",
+            "url": "{{base_url}}/v1/mobile/welcome",
+            "description": "Isi variabel mobile_token dengan token eksternal C-Office (JWT header.payload.signature, body berisi {fullname, email, nik, userRole} atau nested data). Respons: {greeting ('Halo, Arif! 👋' dari nama depan fullname), intro, quick_chats}. Urutan tampil di aplikasi: greeting → loading sedikit → intro → loading → quick chats."
+          }
+        },
+        {
+          "name": "Kirim pesan (chat)",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}" },
+            "url": "{{base_url}}/v1/mobile/chat",
+            "description": "conversation_id opsional (isi untuk melanjutkan percakapan). Alur sama dengan POST /v1/chat."
+          }
+        },
+        {
+          "name": "Riwayat percakapan",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "method": "GET",
+            "url": "{{base_url}}/v1/mobile/conversations"
+          }
+        },
+        {
+          "name": "Detail percakapan",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "method": "GET",
+            "url": "{{base_url}}/v1/mobile/conversations/:id"
+          }
+        },
+        {
+          "name": "Feedback pesan (up/down)",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"message_id\": \"<uuid-message>\",\n  \"rating\": \"up\"\n}" },
+            "url": "{{base_url}}/v1/mobile/feedback"
           }
         }
       ]

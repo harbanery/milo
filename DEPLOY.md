@@ -167,13 +167,22 @@ NEXT_PUBLIC_APP_NAME=Cilo
 ## 6. Uji End-to-End
 
 1. Buka portal → login (mode dev SSO: nama + email kantor).
-2. Kirim pesan "halo" → fallback/jawaban muncul. Coba juga pintasan `/salam`.
-3. Buka admin → login → Knowledge → unggah dokumen PDF kecil
+2. Percakapan baru menampilkan alur bertahap (DROID.md): "Halo, Arif! 👋" →
+   loading singkat → intro "Aku Cilo, asisten kepegawaianmu..." → loading →
+   chip quick chat. Semua teks disajikan backend via `GET /v1/portal/welcome`.
+3. Kirim pesan "halo" → fallback/jawaban muncul. Coba juga pintasan `/salam`.
+4. Buka admin → login → Knowledge → unggah dokumen PDF kecil
    → status berubah `pending` → `processing` → `indexed` (worker di dalam
    cilo-api memproses; keberhasilan/gagalnya muncul di bel Notifikasi).
-4. Tanya isi dokumen di portal → jawaban muncul dengan chip **Sitasi**.
-5. Cek Percakapan & Audit Log di admin terisi.
-6. (Opsional) Dokumentasi API: buka `https://api.domainmu.com/swagger`, atau impor
+5. Tanya isi dokumen di portal → jawaban muncul dengan chip **Sitasi**.
+6. Cek Percakapan & Audit Log di admin terisi.
+7. (Path mobile Flutter, DROID.md) Endpoint `/v1/mobile/*` menerima token
+   eksternal C-Office (body `{fullname, email, nik, userRole}`, decode tanpa
+   verifikasi) maupun token portal. Uji cepat dengan Postman: folder **Mobile**
+   di `cilo-api/docs/postman_collection.json` — `GET /v1/mobile/welcome`
+   mengembalikan sapaan dari nama depan fullname ("ARIF RACHMAN" →
+   "Halo, Arif! 👋").
+8. (Opsional) Dokumentasi API: buka `https://api.domainmu.com/swagger`, atau impor
    `cilo-api/docs/postman_collection.json` ke Postman (set variabel `base_url`).
 
 ## 7. Troubleshooting
