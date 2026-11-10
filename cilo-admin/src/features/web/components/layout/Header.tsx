@@ -32,7 +32,9 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
   }
 
   const roleLabel =
-    admin?.role === "superadmin" ? "Super Admin" : (admin?.role ?? "-");
+    admin?.role?.toUpperCase() === "ADMIN" || admin?.role === "superadmin"
+      ? "Admin"
+      : (admin?.role ?? "-");
 
   return (
     <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur sm:px-6">

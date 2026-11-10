@@ -1,5 +1,5 @@
 /**
- * Shared types mirroring the cilo-api REST contract (docs/SPEC.md section 3).
+ * Shared types mirroring the cilo-api REST contract (DROID.md schema).
  */
 
 /** Standard API envelope returned by every cilo-api endpoint. */
@@ -20,13 +20,12 @@ export interface PaginationMeta {
 /** cilo.users row as returned by /v1/auth/sso and /v1/auth/me. */
 export interface User {
   id: string;
-  sso_id?: string;
-  email: string;
+  sso_id: string;
+  nik?: string | null;
   name: string;
-  department?: string | null;
-  position?: string | null;
+  unit?: string | null;
+  role?: string;
   is_active?: boolean;
-  last_seen_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -40,56 +39,75 @@ export interface SessionPayload {
 export interface SsoDevPayload {
   email: string;
   name: string;
-  department?: string;
-  position?: string;
+  nik?: string;
+  unit?: string;
 }
 
-export type MessageRole = "user" | "assistant";
-
-export type FeedbackRating = "up" | "down";
+export type MessageSender = "USER" | "BOT";
 
 export type CitationSourceType = "document" | "faq" | "contact";
 
 export interface Citation {
-  id?: string;
   source_type: CitationSourceType;
   source_id?: string;
+  document_title?: string;
+  document_version?: string;
+  page_number?: number;
+  bab?: string;
+  pasal?: string;
   title: string;
   snippet: string;
   url?: string | null;
   score: number;
-  created_at?: string;
 }
 
-/** Chat message, extended with citations/feedback used by the portal UI. */
+/** SDM/HR contact card carried by the fallback contact bubble. */
+export interface ContactCard {
+  category_name: string;
+  contact_name: string;
+  phone: string;
+  service_hours: string;
+  description: string;
+}
+
+/** Ordered response bubble (DROID.md: each part is its own bubble). */
+export type BubbleType = "text" | "quick_chats" | "contact";
+
+export interface Bubble {
+  type: BubbleType;
+  text?: string;
+  quick_chats?: QuickChat[];
+  contact?: ContactCard | null;
+}
+
+/** Chat message kept in the portal store. */
 export interface ChatMessage {
   id: string;
-  conversation_id?: string;
-  role: MessageRole;
-  content: string;
-  answered?: boolean;
+  sender: MessageSender;
+  text: string;
   source?: string | null;
+  confidence?: number;
+  unanswered?: boolean;
+  bubbles?: Bubble[];
   citations?: Citation[];
-  feedback?: FeedbackRating | null;
-  fallback?: FallbackData | null;
   created_at?: string;
 }
 
 export interface Conversation {
   id: string;
-  title: string;
-  category?: string | null;
-  message_count?: number;
+  code: string;
   status?: string;
-  last_message_at?: string;
+  total_messages?: number;
+  started_at?: string | null;
   created_at?: string;
-  updated_at?: string;
 }
 
 /** History list item from GET /v1/chat/conversations. */
 export interface ConversationSummary {
   id: string;
+  code: string;
   title: string;
+  status: string;
   last_message_at: string;
   message_count: number;
 }
@@ -100,59 +118,47 @@ export interface ConversationDetail {
   messages: ChatMessage[];
 }
 
-/** POST /v1/chat response. */
+/** POST /v1/chat and POST /v1/mobile/chat response. */
 export interface ChatResponse {
   conversation_id: string;
   message_id: string;
+  sender: MessageSender;
   answer: string;
   answered: boolean;
-  source?: string;
+  source: string;
+  confidence: number;
+  bubbles: Bubble[];
   citations: Citation[];
-  fallback?: FallbackData | null;
-}
-
-/** Structured unanswered bubble served by the backend (DROID.md): apology
- *  quoting the question, quick-chat hint, the quick chats, and the SDM
- *  contact/ticket hint. */
-export interface FallbackData {
-  apology: string;
-  quick_chat_hint: string;
-  contact_hint: string;
-  quick_chats: QuickChat[];
-  contact?: FallbackContact | null;
-}
-
-/** SDM/HR contact card inside the fallback bubble. */
-export interface FallbackContact {
-  id: string;
-  name: string;
-  description?: string;
-  phone: string;
-}
-
-export interface FeedbackPayload {
-  message_id: string;
-  rating: FeedbackRating;
+  contact_card?: ContactCard | null;
+  created_at: string;
 }
 
 /** cilo.quick_chats — active quick prompts for the portal. */
 export interface QuickChat {
   id: string;
-  label: string;
-  prompt: string;
-  /** Instant-reply command (starts with "/"); when present, picking the chip
-   *  sends this command instead of the prompt (DROID.md flowchart step A.2). */
-  shortcut?: string;
-  sort_order?: number;
+  category_id?: string | null;
+  /** Instant-reply command (starts with "/"), unique when non-empty. */
+  shortcut: string;
+  /** Chip label. */
+  title: string;
+  /** Prompt/message sent or served as the instant reply. */
+  message: string;
+  usage_count?: number;
   status?: string;
 }
 
 /** cilo.categories rendered as contact cards. */
 export interface Contact {
   id: string;
+  code: string;
   name: string;
-  description?: string | null;
+  contact_name: string;
+  description: string;
   phone: string;
+  service_hours: string;
+  color?: string;
+  icon?: string;
+  is_default?: boolean;
 }
 
 export interface PortalConfig {
@@ -160,8 +166,7 @@ export interface PortalConfig {
   app_description?: string | null;
 }
 
-/** GET /v1/portal/welcome — new-conversation opening messages + chips,
- *  served by the backend (DROID.md) so texts are not hardcoded in the FE. */
+/** GET /v1/portal/welcome — new-conversation opening messages + chips. */
 export interface WelcomeData {
   greeting: string;
   intro: string;

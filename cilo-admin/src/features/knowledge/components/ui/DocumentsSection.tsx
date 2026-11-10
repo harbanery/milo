@@ -1,12 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
-import {
-  ExternalLink,
-  Plus,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { ExternalLink, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -33,19 +28,16 @@ import {
   reindexDocument,
 } from "@/services/documents";
 import { listCategories } from "@/services/categories";
-import type {
-  Category,
-  DocumentItem,
-  PaginationMeta,
-} from "@/types";
+import type { Category, DocumentItem, PaginationMeta } from "@/types";
 import { PAGE_SIZE } from "@/utils/config/variables";
 import { formatBytes, formatTanggal } from "@/utils/helpers";
 
-const INDEX_STATUS_OPTIONS: SelectOption[] = [
-  { value: "pending", label: "Menunggu" },
-  { value: "processing", label: "Memproses" },
-  { value: "indexed", label: "Terindeks" },
-  { value: "failed", label: "Gagal" },
+const DOCUMENT_STATUS_OPTIONS: SelectOption[] = [
+  { value: "PERLU_DIPROSES", label: "Perlu Diproses" },
+  { value: "DIPROSES", label: "Diproses" },
+  { value: "AKTIF", label: "Aktif" },
+  { value: "NONAKTIF", label: "Tidak Aktif" },
+  { value: "GAGAL", label: "Gagal" },
 ];
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024;
@@ -75,7 +67,7 @@ export function DocumentsSection() {
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [categoryId, setCategoryId] = useState("");
-  const [version, setVersion] = useState("1");
+  const [version, setVersion] = useState("v1.0");
   const [description, setDescription] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -149,7 +141,7 @@ export function DocumentsSection() {
     setFile(null);
     setTitle("");
     setCategoryId("");
-    setVersion("1");
+    setVersion("v1.0");
     setDescription("");
     setUploadError(null);
   }
@@ -191,7 +183,7 @@ export function DocumentsSection() {
         file,
         title: title.trim(),
         category_id: categoryId,
-        version: version.trim() || "1",
+        version: version.trim() || "v1.0",
         description: description.trim() || undefined,
       });
       closeUploadModal();
@@ -279,7 +271,7 @@ export function DocumentsSection() {
             <Select
               name="document-status"
               placeholder="Semua Status"
-              options={INDEX_STATUS_OPTIONS}
+              options={DOCUMENT_STATUS_OPTIONS}
               value={query.status}
               onChange={(event) =>
                 setQuery((prev) => ({ ...prev, status: event.target.value, page: 1 }))
@@ -327,7 +319,7 @@ export function DocumentsSection() {
                 "Versi",
                 "Ukuran",
                 "Terakhir Diperbarui",
-                "Status Indeks",
+                "Status",
                 "Aksi",
               ]}
             />
@@ -344,16 +336,16 @@ export function DocumentsSection() {
                     {documentCategoryName(document)}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-slate-500">
-                    v{document.version}
+                    {document.version}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-slate-500">
-                    {formatBytes(document.file_size)}
+                    {formatBytes(document.size_bytes)}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-slate-500">
                     {formatTanggal(document.updated_at)}
                   </TableCell>
                   <TableCell>
-                    <StatusBadge status={document.index_status} />
+                    <StatusBadge status={document.status} />
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">
@@ -463,7 +455,7 @@ export function DocumentsSection() {
           <Input
             label="Versi"
             name="version"
-            placeholder="1"
+            placeholder="v1.0"
             value={version}
             onChange={(event) => setVersion(event.target.value)}
           />

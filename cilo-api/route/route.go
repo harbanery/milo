@@ -91,8 +91,8 @@ func (c *RouteConfig) Portal() {
 // Mobile registers the /v1/mobile path for the Flutter app (DROID.md). The
 // first endpoint of a new conversation is welcome (greeting + intro + quick
 // chats served by the backend, name taken from the external token body
-// {fullname, email, nik, userRole}); chat/conversations/feedback reuse the
-// same handlers behind MobileAuth.
+// {fullname, email, nik, userRole}); chat/conversations reuse the same
+// handlers behind MobileAuth.
 func (c *RouteConfig) Mobile() {
 	mobileRoute := c.App.Group("/v1/mobile", c.AuthMiddleware.MobileAuth())
 
@@ -100,7 +100,6 @@ func (c *RouteConfig) Mobile() {
 	mobileRoute.Post("/chat", c.ChatHandler.SendMessage)
 	mobileRoute.Get("/conversations", c.ChatHandler.ListConversations)
 	mobileRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
-	mobileRoute.Post("/feedback", c.ChatHandler.Feedback)
 }
 
 // Admin registers all admin endpoints behind AdminAuth.
@@ -147,6 +146,13 @@ func (c *RouteConfig) Admin() {
 	quickChatRoute.Put("/:id", c.QuickChatHandler.Update)
 	quickChatRoute.Delete("/:id", c.QuickChatHandler.Delete)
 
+	// Quick chat categories (Master Chat Cepat tags)
+	quickChatCategoryRoute := adminRoute.Group("/quick-chat-categories")
+	quickChatCategoryRoute.Get("/", c.QuickChatHandler.ListCategories)
+	quickChatCategoryRoute.Post("/", c.QuickChatHandler.CreateCategory)
+	quickChatCategoryRoute.Put("/:id", c.QuickChatHandler.UpdateCategory)
+	quickChatCategoryRoute.Delete("/:id", c.QuickChatHandler.DeleteCategory)
+
 	// Settings
 	settingRoute := adminRoute.Group("/settings")
 	settingRoute.Get("/", c.SettingHandler.List)
@@ -171,7 +177,7 @@ func (c *RouteConfig) Chat() {
 	chatRoute := c.App.Group("/v1/chat", c.AuthMiddleware.UserAuth())
 
 	chatRoute.Post("/", c.ChatHandler.SendMessage)
+	chatRoute.Post("/messages", c.ChatHandler.SendMessage)
 	chatRoute.Get("/conversations", c.ChatHandler.ListConversations)
 	chatRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
-	chatRoute.Post("/feedback", c.ChatHandler.Feedback)
 }

@@ -4,7 +4,6 @@ import type {
   ChatResponse,
   ConversationDetail,
   ConversationSummary,
-  FeedbackPayload,
 } from "@/types";
 
 export interface SendMessagePayload {
@@ -13,7 +12,7 @@ export interface SendMessagePayload {
 }
 
 export const chatService = {
-  /** POST /v1/chat — send a message, get the RAG answer with citations. */
+  /** POST /v1/chat — send a message, get ordered bubbles + citations. */
   send(payload: SendMessagePayload) {
     return unwrap(
       http.post<ChatResponse, ApiEnvelope<ChatResponse>>("/chat", payload),
@@ -27,18 +26,12 @@ export const chatService = {
       ),
     );
   },
-  /** GET /v1/chat/conversations/:id — full conversation with citations. */
+  /** GET /v1/chat/conversations/:id — full conversation with bubbles. */
   conversationDetail(id: string) {
     return unwrap(
       http.get<ConversationDetail, ApiEnvelope<ConversationDetail>>(
         `/chat/conversations/${id}`,
       ),
-    );
-  },
-  /** POST /v1/chat/feedback {message_id, rating}. */
-  feedback(payload: FeedbackPayload) {
-    return unwrap(
-      http.post<unknown, ApiEnvelope<unknown>>("/chat/feedback", payload),
     );
   },
 };

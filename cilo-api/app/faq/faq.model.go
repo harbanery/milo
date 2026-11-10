@@ -25,6 +25,7 @@ type UpdateFaqRequest struct {
 
 type FaqFilter struct {
 	Search   string
+	Status   string
 	Page     int64
 	PageSize int64
 }

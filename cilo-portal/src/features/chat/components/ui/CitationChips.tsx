@@ -6,6 +6,19 @@ import { Badge } from "@/components/ui/Badge";
 import type { Citation } from "@/types";
 import { cn, formatScore } from "@/utils/helpers";
 
+/** Build the human-readable citation label (document title or FAQ question). */
+function citationLabel(citation: Citation): string {
+  if (citation.source_type === "faq") {
+    return citation.title;
+  }
+  const doc = citation.document_title || citation.title;
+  const parts = [doc];
+  if (citation.bab) parts.push(citation.bab);
+  if (citation.pasal) parts.push(citation.pasal);
+  if (citation.page_number) parts.push(`hal. ${citation.page_number}`);
+  return parts.filter(Boolean).join(" · ");
+}
+
 /**
  * Citation chips below an assistant message:
  * - document/faq: "📄 {title}" -> collapsible panel (snippet, score, link).
@@ -30,7 +43,7 @@ export function CitationChips({
           if (citation.source_type === "contact") {
             return (
               <button
-                key={citation.id ?? index}
+                key={`${citation.source_type}-${index}`}
                 type="button"
                 onClick={onOpenContacts}
                 className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100"
@@ -43,11 +56,11 @@ export function CitationChips({
           const active = openIndex === index;
           return (
             <button
-              key={citation.id ?? index}
+              key={`${citation.source_type}-${index}`}
               type="button"
               onClick={() => setOpenIndex(active ? null : index)}
               aria-expanded={active}
-              title={citation.title}
+              title={citationLabel(citation)}
               className={cn(
                 "inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
                 active
@@ -66,12 +79,17 @@ export function CitationChips({
         <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
           <div className="flex items-start justify-between gap-2">
             <p className="min-w-0 text-sm font-semibold text-slate-800">
-              {openCitation.title}
+              {citationLabel(openCitation)}
             </p>
             <Badge tone="indigo" className="shrink-0">
               Kecocokan {formatScore(openCitation.score)}
             </Badge>
           </div>
+          {openCitation.document_version && (
+            <p className="text-xs text-slate-400">
+              Versi {openCitation.document_version}
+            </p>
+          )}
           {openCitation.snippet && (
             <p className="text-sm leading-relaxed text-slate-600">
               {openCitation.snippet}

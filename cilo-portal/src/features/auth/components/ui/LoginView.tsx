@@ -129,7 +129,7 @@ export function LoginView() {
                   key={chip.id}
                   className="inline-flex items-center rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm"
                 >
-                  {chip.label}
+                  {chip.title}
                 </span>
               ))
             )}

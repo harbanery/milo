@@ -24,23 +24,28 @@ type AdminLoginResponse struct {
 	Admin AdminData `json:"admin"`
 }
 
+// SSORequest logs an employee into the portal. In SSO_DEV_MODE only
+// email+name are required; otherwise sso_token is validated against the
+// external SSO endpoint.
 type SSORequest struct {
-	SsoToken   string `json:"sso_token"`
-	Email      string `json:"email"`
-	Name       string `json:"name"`
-	Department string `json:"department"`
-	Position   string `json:"position"`
+	SsoToken string `json:"sso_token"`
+	Email    string `json:"email"`
+	Name     string `json:"name"`
+	NIK      string `json:"nik"`
+	Unit     string `json:"unit"`
 }
 
+// UserData is the users row exposed to clients (DROID.md users shape).
 type UserData struct {
-	ID         uuid.UUID  `json:"id"`
-	SsoID      string     `json:"sso_id"`
-	Email      string     `json:"email"`
-	Name       string     `json:"name"`
-	Department string     `json:"department"`
-	Position   string     `json:"position"`
-	IsActive   bool       `json:"is_active"`
-	LastSeenAt *time.Time `json:"last_seen_at"`
+	ID        uuid.UUID `json:"id"`
+	SsoID     string    `json:"sso_id"`
+	NIK       string    `json:"nik"`
+	Name      string    `json:"name"`
+	Unit      string    `json:"unit"`
+	Role      string    `json:"role"`
+	IsActive  bool      `json:"is_active"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type SSOResponse struct {
@@ -52,4 +57,6 @@ type ssoProfile struct {
 	Sub   string `json:"sub"`
 	Email string `json:"email"`
 	Name  string `json:"name"`
+	NIK   string `json:"nik"`
+	Unit  string `json:"unit"`
 }

@@ -84,13 +84,23 @@ export function ContactModal({
                   <p className="truncate text-sm font-semibold text-slate-900">
                     {contact.name}
                   </p>
-                  {contact.description && (
+                  {contact.contact_name && (
                     <p className="truncate text-xs text-slate-500">
+                      {contact.contact_name}
+                    </p>
+                  )}
+                  {contact.description && (
+                    <p className="truncate text-xs text-slate-400">
                       {contact.description}
                     </p>
                   )}
                 </div>
               </div>
+              {contact.service_hours && (
+                <p className="mt-3 text-xs text-slate-500">
+                  {contact.service_hours}
+                </p>
+              )}
               {contact.phone && (
                 <a
                   href={`tel:${contact.phone}`}

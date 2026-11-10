@@ -30,6 +30,7 @@ func (u *conversationUseCase) List(c *fiber.Ctx) error {
 	page, pageSize := helper.GetPagination(c)
 
 	conversations, total, err := u.Repo.FindAll(ConversationFilter{
+		Search:   c.Query("search"),
 		Page:     page,
 		PageSize: pageSize,
 	})
@@ -67,13 +68,26 @@ func (u *conversationUseCase) GetDetail(c *fiber.Ctx) error {
 
 	citationsByMessage := map[uuid.UUID][]CitationItem{}
 	for _, citation := range citations {
+		sourceType := "document"
+		sourceID := ""
+		if citation.ChunkID != nil {
+			sourceType = "document"
+			sourceID = citation.ChunkID.String()
+		} else if citation.FaqID != nil {
+			sourceType = "faq"
+			sourceID = citation.FaqID.String()
+		}
+
 		citationsByMessage[citation.MessageID] = append(citationsByMessage[citation.MessageID], CitationItem{
-			SourceType: citation.SourceType,
-			SourceID:   citation.SourceID.String(),
-			Title:      citation.Title,
-			Snippet:    citation.Snippet,
-			URL:        citation.URL,
-			Score:      citation.Score,
+			SourceType:      sourceType,
+			SourceID:        sourceID,
+			DocumentTitle:   citation.DocumentTitle,
+			DocumentVersion: citation.DocumentVersion,
+			PageNumber:      citation.PageNumber,
+			Bab:             citation.Bab,
+			Pasal:           citation.Pasal,
+			Snippet:         citation.Snippet,
+			Position:        citation.Position,
 		})
 	}
 

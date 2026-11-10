@@ -12,8 +12,11 @@ import (
 type CategoryRepository interface {
 	FindAll(filter CategoryFilter) ([]entity.Category, int64, error)
 	FindByID(id uuid.UUID) (*entity.Category, error)
+	ExistsByName(name string, excludeID uuid.UUID) (bool, error)
+	ExistsByCode(code string, excludeID uuid.UUID) (bool, error)
 	CountDocuments(categoryID uuid.UUID) (int64, error)
 	CountFaqs(categoryID uuid.UUID) (int64, error)
+	NextCode() (string, error)
 	Create(category *entity.Category) error
 	Save(category *entity.Category) error
 	Delete(id uuid.UUID) error
@@ -62,6 +65,35 @@ func (r *categoryRepository) FindByID(id uuid.UUID) (*entity.Category, error) {
 	return category, nil
 }
 
+func (r *categoryRepository) ExistsByName(name string, excludeID uuid.UUID) (bool, error) {
+	query := r.DB.Model(&entity.Category{}).Where("LOWER(name) = ?", name)
+	if excludeID != uuid.Nil {
+		query = query.Where("id <> ?", excludeID)
+	}
+	var count int64
+	err := query.Count(&count).Error
+	return count > 0, err
+}
+
+func (r *categoryRepository) ExistsByCode(code string, excludeID uuid.UUID) (bool, error) {
+	query := r.DB.Model(&entity.Category{}).Where("LOWER(code) = ?", code)
+	if excludeID != uuid.Nil {
+		query = query.Where("id <> ?", excludeID)
+	}
+	var count int64
+	err := query.Count(&count).Error
+	return count > 0, err
+}
+
+// NextCode returns the next sequential category code (KAT-001, KAT-002, ...).
+func (r *categoryRepository) NextCode() (string, error) {
+	var count int64
+	if err := r.DB.Model(&entity.Category{}).Count(&count).Error; err != nil {
+		return "", err
+	}
+	return formatCode(count + 1), nil
+}
+
 func (r *categoryRepository) CountDocuments(categoryID uuid.UUID) (int64, error) {
 	var count int64
 	err := r.DB.Model(&entity.Document{}).Where("category_id = ?", categoryID).Count(&count).Error
@@ -88,6 +120,6 @@ func (r *categoryRepository) Delete(id uuid.UUID) error {
 
 func (r *categoryRepository) ListActiveContacts() ([]entity.Category, error) {
 	categories := []entity.Category{}
-	err := r.DB.Where("status = ?", "active").Order("name ASC").Find(&categories).Error
+	err := r.DB.Where("status = ?", entity.CategoryActive).Order("name ASC").Find(&categories).Error
 	return categories, err
 }

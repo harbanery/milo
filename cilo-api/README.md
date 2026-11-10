@@ -13,9 +13,10 @@ air                        # hot reload (bin: ./tmp/main)
 Without air: `go run .` — the server listens on `:3081` (`APP_PORT`).
 
 On boot the service normalizes `DATABASE_URL`, runs `CREATE SCHEMA IF NOT EXISTS` +
-`CREATE EXTENSION IF NOT EXISTS vector` (warns and continues without vector if unavailable),
-AutoMigrates all 14 tables in schema `cilo`, and idempotently seeds admin, settings,
-4 categories, and 5 quick chats.
+`CREATE EXTENSION IF NOT EXISTS vector` (pgvector is **required**: boot stops with a
+fatal error when it is unavailable), AutoMigrates the 14 DROID.md tables in schema
+`cilo`, and idempotently seeds the admin users row, the single `system_settings` row,
+4 categories, 2 quick chat categories, and 5 quick chats.
 
 ## Environment
 
@@ -25,15 +26,19 @@ AutoMigrates all 14 tables in schema `cilo`, and idempotently seeds admin, setti
 | `APP_ENV` | `development` | `development` / `production` |
 | `DATABASE_URL` | – | Prisma-style Postgres URL (`?schema=cilo&connection_limit=5` is normalized) |
 | `REDIS_URL` | `redis://localhost:6379/0` | Cache, rate limit, ingest queue |
+| `INGEST_WORKER_ENABLED` | `true` | Run the ingest worker loop inside cilo-api |
 | `JWT_SECRET` | `change-me` | HS256 signing secret |
 | `JWT_TTL_HOURS` | `24` | Token TTL |
 | `SSO_DEV_MODE` | `true` | `true` = accept `{email,name,...}` payload; `false` = validate via `SSO_BASE_URL` |
 | `SSO_BASE_URL` / `SSO_API_KEY` | empty | External SSO validation endpoint |
 | `CLOUDINARY_URL` | – | `cloudinary://key:secret@cloud_name` |
-| `GEMINI_API_KEY` | – | Gemini API key |
-| `GEMINI_MODEL` | `gemini-2.0-flash` | Answer model |
-| `GEMINI_EMBEDDING_MODEL` | `text-embedding-004` | 768-dim embedding model |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@cilo.id` / `Admin#1234` | Seed admin |
+| `GEMINI_API_KEY` | – | Gemini API key (LLM-1, generative) |
+| `GEMINI_MODEL` | `gemini-flash-lite-latest` | Answer model (LLM-1) |
+| `GEMINI_EMBEDDING_API_KEY` | empty | LLM-2 key (falls back to `GEMINI_API_KEY`) |
+| `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | LLM-2, must output 768 dims |
+| `ADMIN_EMAIL` | `admin@cilo.id` | Seed admin `users.sso_id` (role `ADMIN`) |
+| `ADMIN_PASSWORD` | `Admin#1234` | Plain admin password (used when `ADMIN_PASSWORD_HASH` is empty) |
+| `ADMIN_PASSWORD_HASH` | empty | Optional bcrypt hash; takes precedence over `ADMIN_PASSWORD` |
 | `CORS_ORIGINS` | `http://localhost:3080,http://localhost:3082` | Allowed origins |
 
 ## Endpoints (prefix `/v1`)
@@ -55,15 +60,22 @@ Envelope: `{success, message, data, meta}`.
 - `GET /v1/admin/audit-logs`
 - `GET|POST /v1/admin/categories`, `GET|PUT|DELETE /v1/admin/categories/:id`
 - `GET|POST /v1/admin/quick-chats`, `PUT|DELETE /v1/admin/quick-chats/:id`
-- `GET|PUT /v1/admin/settings`
-- `GET /v1/admin/dashboard` (Redis cache 60s)
+- `GET|POST /v1/admin/quick-chat-categories`, `PUT|DELETE /v1/admin/quick-chat-categories/:id`
+- `GET|PUT /v1/admin/settings` — single `system_settings` row: `{threshold, timeout_seconds, page_size}`
+- `GET /v1/admin/notifications`, `GET /v1/admin/notifications/unread-count`, `PUT /v1/admin/notifications/:id/read`, `PUT /v1/admin/notifications/read-all`
+- `GET /v1/admin/worker` — embedded ingest worker counters
+- `GET /v1/admin/dashboard`
 
 **User (Bearer JWT, role user)**
 
 - `GET /v1/auth/me`
-- `POST /v1/chat` — RAG flow (answer cache 600s, pgvector search, FAQ match, fallback contact card)
+- `POST /v1/chat/` (alias `POST /v1/chat/messages`) — RAG flow (answer cache 600s, pgvector search, FAQ match, fallback contact card). Responds with an ordered `bubbles[]` array (`text` | `quick_chats` | `contact`).
 - `GET /v1/chat/conversations`, `GET /v1/chat/conversations/:id`
-- `POST /v1/chat/feedback`
+
+**Mobile (Bearer external C-Office token or internal user token)**
+
+- `GET /v1/mobile/welcome` — first call of a new conversation (greeting + intro + quick chats)
+- `POST /v1/mobile/chat`, `GET /v1/mobile/conversations`, `GET /v1/mobile/conversations/:id`
 
 ## Docker
 

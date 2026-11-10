@@ -28,13 +28,16 @@ SSO_BASE_URL=                  # jika diisi & SSO_DEV_MODE=false, validasi token
 SSO_API_KEY=
 CLOUDINARY_URL=cloudinary://api_key:api_secret@cloud_name
 GEMINI_API_KEY=                # LLM-1 (generatif)
-GEMINI_MODEL=gemini-2.0-flash  # LLM-1 (generatif)
+GEMINI_MODEL=gemini-flash-lite-latest  # LLM-1 (generatif)
 GEMINI_EMBEDDING_API_KEY=      # LLM-2 (embedding); kosong = pakai GEMINI_API_KEY
-GEMINI_EMBEDDING_MODEL=text-embedding-004   # LLM-2; output 768 dimensi
-ADMIN_EMAIL=admin@cilo.id      # seed admin awal
-ADMIN_PASSWORD=Admin#1234      # seed admin awal
+GEMINI_EMBEDDING_MODEL=gemini-embedding-001   # LLM-2; output 768 dimensi
+ADMIN_EMAIL=admin@cilo.id      # seed admin awal (users.sso_id)
+ADMIN_PASSWORD=Admin#1234      # password admin (plain); kosong bila pakai hash
+ADMIN_PASSWORD_HASH=           # opsional, bcrypt; bila diisi MENANG atas ADMIN_PASSWORD
 CORS_ORIGINS=http://localhost:3080,http://localhost:3082
 ```
+
+Admin bukan tabel tersendiri: baris `cilo.users` dengan `role=ADMIN` dan `sso_id=ADMIN_EMAIL`. Login divalidasi terhadap `ADMIN_PASSWORD_HASH` (bcrypt) bila diisi, jika tidak terhadap `ADMIN_PASSWORD`.
 
 Arsitektur **2 LLM** (DROID.md): LLM-2 (embedding) mengubah pertanyaan & chunk dokumen menjadi vektor dan **mencari** konteks relevan di pgvector; hasilnya menjadi konteks bagi LLM-1 (generatif Gemini Flash) yang **menjawab**. Kedua LLM dapat memakai model/kunci API berbeda (`GEMINI_API_KEY` vs `GEMINI_EMBEDDING_API_KEY`). Redis hanya dipakai cilo-api (API + worker ingest), frontend tidak.
 
@@ -58,27 +61,39 @@ PORT=3082
 
 ---
 
-## 2. Skema Database — PostgreSQL + pgvector, schema `cilo`, 15 tabel
+## 2. Skema Database — PostgreSQL + pgvector, schema `cilo`, **14 tabel**
 
-Nama tabel memakai prefix schema eksplisit di Gorm `TableName()` → `cilo.xxx`. Semua PK `id uuid default gen_random_uuid()` (aktifkan `pgcrypto` atau generate UUID di aplikasi). Timestamps `created_at`, `updated_at` timestamptz.
+Nama tabel memakai prefix schema eksplisit di Gorm `TableName()` → `cilo.xxx`. Semua PK `id uuid` (di-generate aplikasi via `BeforeCreate`). Timestamps timestamptz. Enum disimpan sebagai varchar dengan nilai enum Indonesia/upper-case sesuai DROID.md.
 
-1. **cilo.admins** — id, email (unique), name, password_hash, role (string, default `superadmin`), last_login_at, created_at, updated_at
-2. **cilo.users** — id, sso_id (unique), email (unique), nik varchar(64) index (identitas penanya dari token eksternal C-Office, DROID.md), name, department, position, is_active bool, last_seen_at, created_at, updated_at
-3. **cilo.categories** — id, name, description, phone, status (`active`/`inactive`), created_at, updated_at. (Kategori berlaku ganda: kategori dokumen/FAQ + kartu kontak dengan nomor telepon.)
-4. **cilo.documents** — id, category_id FK categories, title, description, version, file_name, file_url (secure_url Cloudinary), file_public_id, file_type (ekstensi), mime_type, file_size int64, chunk_count int, index_status (`pending`/`processing`/`indexed`/`failed`), indexed_at, created_by (uuid admin), created_at, updated_at
-5. **cilo.document_chunks** — id, document_id FK documents (ON DELETE CASCADE), chunk_index int, content text, token_count int, created_at
-6. **cilo.chunk_embeddings** — id, chunk_id FK document_chunks (CASCADE), document_id (CASCADE), embedding vector(768), created_at
-7. **cilo.faqs** — id, category_id FK categories (SET NULL), question text, answer text, status, created_by, created_at, updated_at
-8. **cilo.conversations** — id, user_id FK users, title, category (string nullable), message_count int, status (`open`/`closed`), last_message_at, created_at, updated_at
-9. **cilo.messages** — id, conversation_id FK conversations (CASCADE), role (`user`/`assistant`), content text, answered bool (untuk pesan user: apakah terjawab; untuk assistant: flag kualitas), source varchar(20) — untuk pesan assistant: `shortcut`|`cache`|`faq`|`rag`|`fallback` (DROID.md), created_at
-10. **cilo.citations** — id, message_id FK messages (CASCADE), conversation_id, source_type (`document`/`faq`), source_id uuid, title, snippet text, url, score float64, created_at
-11. **cilo.audit_logs** — id, admin_id (nullable), user_id (nullable), action (mis. `create_document`), module (`documents`,`faqs`,`categories`,`quick_chats`,`settings`,`auth`), target_id, detail jsonb, ip, status (`success`/`failed`), created_at
-12. **cilo.quick_chats** — id, label, prompt text, shortcut varchar(40) unik opsional (diawali `/`, lowercase; dipakai sebagai perintah balasan instan, DROID.md flowchart A.2), answer text (templat balasan instan; wajib bila shortcut diisi), usage_count bigint (naik tiap pintasan dipakai), sort_order int, status, created_at, updated_at
-13. **cilo.settings** — id, key (unique), value text, value_type (`string`/`number`/`boolean`), updated_by, updated_at. Kunci wajib tersedia (seed): `app_name=Cilo`, `app_description`, `timezone=Asia/Jakarta`, `answer_threshold=55` (persen 0–100), `response_timeout=30` (detik), `log_unanswered=true`, `quality_alert=true`, `welcome_greeting=Halo, {first_name}! 👋`, `welcome_intro=Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊` (dua terakhir: pesan pembuka percakapan baru, DROID.md; placeholder `{first_name}`/`{name}` dirender dari nama user login)
-14. **cilo.feedbacks** — id, message_id FK messages (CASCADE), conversation_id, rating (`up`/`down`), comment, created_at
-15. **cilo.notifications** — id, type (`index_done`/`index_failed`/`system`), title, body, entity_type, entity_id uuid nullable, is_read bool (default false), created_at. Ditulis worker setelah job indeks selesai/gagal; ditampilkan di bel notifikasi web admin (DROID.md menu 5)
+**Kelompok 1 — Pengguna dan Master**
 
-Seed awal (idempoten saat boot cilo-api): admin dari `ADMIN_EMAIL`/`ADMIN_PASSWORD` (bcrypt cost 10), settings default, 4 kategori (HRD `021-5551`, IT Helpdesk `021-5552`, Payroll `021-5553`, Fasilitas `021-5554`), 5 quick chats prompt (label+prompt Indonesia, mis. "Aturan cuti tahunan" / "Bagaimana aturan cuti tahunan di perusahaan?") + 2 quick chat pintasan instan (`/salam`, `/kontak` beserta templat balasannya).
+1. **cilo.users** — `id` uuid PK, `sso_id` varchar unik, `nik` varchar unik (partial unique index, boleh kosong), `name` varchar, `unit` varchar, `role` (`EMPLOYEE`|`ADMIN`), `is_active` bool, `created_at`, `updated_at`. Identitas penanya dari SSO C-Office; admin = baris dengan `role=ADMIN`.
+2. **cilo.categories** — `id`, `code` varchar unik format `KAT-001`, `name` varchar unik, `contact_name` varchar, `phone` varchar (`08xx-xxxx-xxxx`), `service_hours` varchar, `description` text, `status` (`AKTIF`|`NONAKTIF`), `color` varchar, `icon` varchar, `is_default` bool, `created_at`, `updated_at`. Kontak yang tampil di kartu kontak bila AI tidak bisa menjawab.
+3. **cilo.quick_chat_categories** — `id`, `name` varchar unik, `sort_order` int, `created_at`. Tag filter Master Chat Cepat.
+4. **cilo.quick_chats** — `id`, `category_id` FK quick_chat_categories (SET NULL), `shortcut` varchar unik diawali `/`, `title` varchar (label chip), `message` text (pertanyaan/balasan instan), `usage_count` int, `status` (`AKTIF`|`NONAKTIF`), `created_at`, `updated_at`.
+5. **cilo.system_settings** — `id` smallint PK (selalu 1), `threshold` int default 85, `timeout_seconds` int default 5, `page_size` int default 10, `updated_by` FK users, `updated_at`. **Baris tunggal.**
+
+**Kelompok 2 — Percakapan**
+
+6. **cilo.conversations** — `id`, `code` varchar unik format `CB-00001`, `user_id` FK users, `category_id` FK categories (boleh kosong), `status` (`TERJAWAB`|`SEBAGIAN`|`TIDAK_TERJAWAB`), `total_messages` int, `started_at`, `ended_at`, `created_at`.
+7. **cilo.messages** — `id`, `conversation_id` FK conversations (CASCADE), `sender` (`USER`|`BOT`), `text` text, `source` (`SHORTCUT`|`CACHE`|`FAQ`|`RAG`|`FALLBACK`; kosong untuk pesan USER), `quick_chat_id` FK (nullable), `faq_id` FK (nullable), `confidence` numeric(5,2), `unanswered` bool, `cache_hit` bool, `api_call` bool, `error` bool, `error_message` text, `latency_ms` int, `tokens_in` int, `tokens_out` int, `created_at`.
+8. **cilo.message_citations** — `id`, `message_id` FK messages (CASCADE), `chunk_id` FK document_chunks (nullable), `faq_id` FK faqs (nullable), `document_title` varchar, `document_version` varchar, `page_number` int, `bab` varchar, `pasal` varchar, `snippet` text, `position` smallint. Metadata sitasi dibekukan saat menjawab agar tetap terbaca meski sumber dihapus.
+
+**Kelompok 3 — Knowledge Base**
+
+9. **cilo.documents** — `id`, `title` varchar, `category_id` FK categories, `version` varchar default `v1.0`, `description` text, `file_name` varchar, `s3_key` varchar (Cloudinary public_id), `file_url` text (secure_url Cloudinary — kolom tambahan, disetujui), `mime_type` varchar, `size_bytes` bigint, `checksum_sha256` char(64), `status` (`PERLU_DIPROSES`|`DIPROSES`|`AKTIF`|`NONAKTIF`|`GAGAL`), `uploaded_by` FK users, `created_at`, `updated_at`, `deleted_at` (soft delete).
+10. **cilo.document_chunks** — `id`, `document_id` FK documents (CASCADE), `chunk_index` int, `page_number` int, `bab` varchar, `pasal` varchar, `content` text, `token_count` int, `embedding` vector(768). Embedding menyatu di baris chunk (tanpa tabel terpisah), index HNSW cosine.
+11. **cilo.ingest_jobs** — `id`, `document_id` FK documents (CASCADE), `status` (`ANTRE`|`BERJALAN`|`SELESAI`|`GAGAL`), `attempt` smallint, `error_message` text, `started_at`, `finished_at`, `created_at`.
+12. **cilo.faqs** — `id`, `question` text, `answer` text, `category_id` FK categories, `status` (`AKTIF`|`PERLU_TINJAUAN`|`NONAKTIF`), `embedding` vector(768), `embedded_at`, `reviewed_at`, `created_by`, `updated_by` FK users, `created_at`, `updated_at`. Embedding menyatu di baris FAQ, index HNSW cosine.
+
+**Kelompok 4 — Sistem**
+
+13. **cilo.audit_logs** — `id` **bigint** PK autoincrement, `user_id` FK users, `action` varchar, `module` (`PERCAKAPAN`|`KNOWLEDGE_BASE`|`PENGATURAN`|`SISTEM`), `entity_type` varchar, `entity_id` varchar, `detail` jsonb, `result` (`BERHASIL`|`GAGAL`), `ip` inet, `created_at`.
+14. **cilo.notifications** — `id`, `user_id` FK users (kosong = semua admin), `type` (`INDEKS_SELESAI`|`INDEKS_GAGAL`|`FAQ_PERLU_TINJAUAN`|`SISTEM`), `title` varchar, `body` text, `entity_type`, `entity_id` uuid (nullable), `is_read` bool, `created_at`, `read_at`.
+
+**Migrasi & index** (`config/gorm.go`): tabel lama (`chunk_embeddings`, `citations`, `feedbacks`, `settings`, `admins`) di-drop; bila layout lama terdeteksi (`messages` tanpa kolom `sender`) schema di-reset lalu ke-14 tabel dibuat ulang via AutoMigrate. Index tambahan: HNSW cosine `document_chunks_embedding_hnsw` & `faqs_embedding_hnsw`, partial unique `quick_chats_shortcut_unique`, `users_nik_unique`, `categories_code_unique`, `conversations_code_unique`. **pgvector wajib** — bila ekstensi `vector` tidak tersedia, boot berhenti (`log.Fatal`), bukan lanjut tanpa vektor.
+
+Seed awal (idempoten saat boot cilo-api): baris admin di `users` (sso_id = `ADMIN_EMAIL`, role `ADMIN`), satu baris `system_settings` (threshold 85, timeout 5, page_size 10), 4 kategori (`KAT-001` Kepegawaian & HR [is_default, 0812-3456-7890], `KAT-002` IT Helpdesk, `KAT-003` Penggajian, `KAT-004` Fasilitas — masing-masing dengan contact_name/service_hours), 2 quick chat category (Kepegawaian, Umum), 5 quick chat (`/cuti-tahunan`, `/izin-sakit`, `/slip-gaji`, `/jam-kerja`, `/salam`).
 
 ---
 
@@ -90,52 +105,58 @@ Envelop respons (helper): `{ "success": true, "message": "ok", "data": <payload>
 - `GET /health` → `{status:"ok"}` ; `GET /version` → `{version:"1.0.0", service:"cilo-api"}`
 
 ### Auth
-- `POST /v1/auth/admin/login` `{email,password}` → `{token, admin:{id,name,email,role}}`. Rate limit via Redis: 10 percobaan / 15 menit / IP. Gagal login → audit_logs `auth` status failed.
+- `POST /v1/auth/admin/login` `{email,password}` → `{token, admin:{id,name,email,role}}` (`email` = `users.sso_id`, `role` = `admin`). Rate limit via Redis: 10 percobaan / 15 menit / IP. Gagal login → audit_logs module `SISTEM` result `GAGAL`.
 - `GET /v1/auth/admin/me` (Bearer, role admin) → `{admin}`
-- `POST /v1/auth/sso` (portal) body `{sso_token}` atau dev-mode `{email,name,department,position}`. Jika `SSO_DEV_MODE=true`: upsert user by email (sso_id = email), issue token. Jika false: validasi `sso_token` dengan GET `SSO_BASE_URL` + header `Authorization: Bearer SSO_API_KEY` (map field `sub|email|name`); gagal → 401. → `{token, user}`
+- `POST /v1/auth/sso` (portal) body `{sso_token}` atau dev-mode `{email,name,nik,unit}`. Jika `SSO_DEV_MODE=true`: upsert user by `sso_id`(=email), issue token. Jika false: validasi `sso_token` dengan GET `SSO_BASE_URL` + header `Authorization: Bearer SSO_API_KEY`; gagal → 401. → `{token, user:{id,sso_id,nik,name,unit,role,is_active}}`
 - `GET /v1/auth/me` (Bearer, role user) → `{user}`
 
-JWT HS256 claims: `sub` (uuid), `role` (`admin`/`user`), `email`, `name`, `exp`. Middleware: `AdminAuth` & `UserAuth` (cek role) di `middleware/auth.middleware.go`.
+JWT HS256 claims: `sub` (uuid), `role` (`admin`/`user`), `sso_id`, `name`, `exp`. Middleware: `AdminAuth` & `UserAuth` (cek role), `MobileAuth` (lihat Mobile) di `middleware/auth.middleware.go`.
 
-### Admin (semua butuh AdminAuth, semua aksi tulis menulis audit_logs)
+### Admin (semua butuh AdminAuth, aksi tulis mencatat audit_logs dengan module/result enum)
 - Documents:
-  - `GET /v1/admin/documents?search=&category_id=&status=&page=&page_size=` → list + meta
-  - `POST /v1/admin/documents` **multipart**: `file` + fields `title,category_id,version,description` → upload Cloudinary folder `cilo/documents` (resource_type auto, max 25MB, ekstensi diperbolehkan pdf/doc/docx/xls/xlsx/txt) → insert document `index_status=pending` → `LPUSH queue:ingest {"document_id":"<uuid>","action":"ingest"}` → 201 `{document}`
-  - `GET/PUT/DELETE /v1/admin/documents/:id` (PUT tanpa file; DELETE menghapus chunks+embeddings via CASCADE + hapus aset Cloudinary `file_public_id`)
-  - `POST /v1/admin/documents/:id/reindex` → hapus chunks lama, status `pending`, push job ulang
-- FAQs: `GET/POST /v1/admin/faqs` (+search), `GET/PUT/DELETE /v1/admin/faqs/:id`
-- Conversations: `GET /v1/admin/conversations?search=&page=`, `GET /v1/admin/conversations/:id` → `{conversation, messages:[{...message, citations:[]}]}`
-- Audit: `GET /v1/admin/audit-logs?module=&action=&status=&start=&end=&page=`
-- Categories: `GET/POST /v1/admin/categories`, `GET/PUT/DELETE /v1/admin/categories/:id` (default category atau category w/ dokumen tidak boleh dihapus → 409)
-- Quick chats: `GET/POST /v1/admin/quick-chats` (payload: label, prompt, shortcut opsional `/xxx`, answer wajib bila shortcut diisi, sort_order, status), `PUT/DELETE /v1/admin/quick-chats/:id`
-- Settings: `GET /v1/admin/settings` → array; `PUT /v1/admin/settings` body `{settings:[{key,value}]}` (validasi tipe)
-- Notifications (DROID.md menu 5): `GET /v1/admin/notifications?unread=1&page=&page_size=` → `{notifications:[], meta}`, `GET /v1/admin/notifications/unread-count` → `{unread}`, `PUT /v1/admin/notifications/:id/read`, `PUT /v1/admin/notifications/read-all`
+  - `GET /v1/admin/documents?search=&category_id=&status=&page=&page_size=` → list + meta (status enum `PERLU_DIPROSES`|`DIPROSES`|`AKTIF`|`NONAKTIF`|`GAGAL`)
+  - `POST /v1/admin/documents` **multipart**: `file` + fields `title,category_id,version,description` → upload Cloudinary folder dokumen (resource_type auto, max 25MB, ekstensi pdf/doc/docx/xls/xlsx/txt) → insert document `status=PERLU_DIPROSES` (s3_key = public_id, file_url = secure_url, checksum_sha256 dari etag) → insert `ingest_jobs` `ANTRE` → `LPUSH queue:ingest {"document_id":"<uuid>","action":"ingest"}` → 201 **objek dokumen langsung** (tanpa pembungkus `{document:...}`)
+  - `GET/PUT/DELETE /v1/admin/documents/:id` (PUT tanpa file; DELETE soft delete + hapus aset Cloudinary `s3_key`)
+  - `POST /v1/admin/documents/:id/reindex` → hapus chunks lama, status `PERLU_DIPROSES`, insert `ingest_jobs` baru, push job ulang → `{document_id, status}`
+- FAQs: `GET/POST /v1/admin/faqs` (+`search`,`status`), `GET/PUT/DELETE /v1/admin/faqs/:id`. Create/update mengisi `embedding` via LLM-2 (`embedFaq`); status enum `AKTIF`|`PERLU_TINJAUAN`|`NONAKTIF`.
+- Conversations: `GET /v1/admin/conversations?search=&page=` (search pada `code`/`users.name`/`users.nik`; respons menyertakan `user_name`,`user_nik`,`user_unit`), `GET /v1/admin/conversations/:id` → `{conversation, messages:[{...message, citations:[]}]}`
+- Audit: `GET /v1/admin/audit-logs?module=&action=&result=&start=&end=&page=` (`result` juga menerima alias `status`)
+- Categories: `GET/POST /v1/admin/categories`, `GET/PUT/DELETE /v1/admin/categories/:id` (kode otomatis `KAT-00x` bila kosong; kategori yang masih dipakai dokumen/FAQ → 409; status `AKTIF`|`NONAKTIF`)
+- Quick chats: `GET/POST /v1/admin/quick-chats` (payload: `category_id`, `shortcut` opsional `/xxx` unik, `title`, `message`, `status`), `PUT/DELETE /v1/admin/quick-chats/:id`. `GET` mengembalikan array polos.
+- Quick chat categories: `GET/POST /v1/admin/quick-chat-categories`, `PUT/DELETE /v1/admin/quick-chat-categories/:id` (payload `{name, sort_order}`; 409 bila masih dipakai chat cepat)
+- Settings: `GET /v1/admin/settings` → `{threshold, timeout_seconds, page_size}` (baris tunggal); `PUT /v1/admin/settings` body parsial dengan kunci yang sama (threshold 0–100, timeout 1–300, page_size 1–100)
+- Notifications (DROID.md menu 5): `GET /v1/admin/notifications?unread=1&page=&page_size=` → `{notifications:[], meta}`, `GET /v1/admin/notifications/unread-count` → `{unread}`, `PUT /v1/admin/notifications/:id/read`, `PUT /v1/admin/notifications/read-all` (type enum `INDEKS_SELESAI`|`INDEKS_GAGAL`|`FAQ_PERLU_TINJAUAN`|`SISTEM`)
 - Worker ingest: `GET /v1/admin/worker` → `{processed, failed, last_job_at}` (statistik worker background yang menyatu di cilo-api)
-- Dashboard: `GET /v1/admin/dashboard` → `{total_conversations, answered, unanswered, cache_hits, shortcut_answers, fallback_answers, active_documents, inactive_documents, total_faqs, active_faqs, total_users, recent_questions:[{id,question,category,time,answered}], daily_stats:[{date,total_conversations,total_messages}]}` (7 hari terakhir). Cache Redis 60 detik.
+- Dashboard: `GET /v1/admin/dashboard` → `{total_conversations, answered, unanswered, cache_hits, shortcut_answers, fallback_answers, active_documents, inactive_documents, total_faqs, active_faqs, total_users, recent_questions:[{id,question,category,time,answered}], daily_stats:[{date,total_conversations,total_messages}]}` (7 hari terakhir; metrik source dari `messages.sender='BOT'`).
 
 ### Portal (UserAuth)
-- `POST /v1/chat` `{conversation_id?, message}` → membuat/melanjutkan conversation (title = 40 karakter pertama pesan pertama; category diisi hasil klasifikasi bebas/kosong), simpan message user, jalankan RAG (bagian 4), balas:
-  `{conversation_id, message_id, answer, answered, citations:[{source_type,title,snippet,url,score}]}`
-- `GET /v1/chat/conversations` → riwayat user (id,title,last_message_at,message_count)
-- `GET /v1/chat/conversations/:id` → `{conversation, messages:[{...message, citations:[], feedback:null|up|down}]}`
-- `POST /v1/chat/feedback` `{message_id, rating}` (up/down)
-- `GET /v1/portal/welcome` → `{greeting, intro, quick_chats}` — pesan pembuka percakapan baru (DROID.md): teks sapaan/intro dari settings `welcome_greeting`/`welcome_intro` dengan placeholder `{first_name}`/`{name}` dirender dari user login, plus daftar quick chat aktif (urut sort_order)
-- `GET /v1/portal/quick-chats` → aktif, urut sort_order (tanpa auth, untuk layar login)
-- `GET /v1/portal/contacts` → kategori status=active (id,name,description,phone) (tanpa auth)
+- `POST /v1/chat/` (alias `POST /v1/chat/messages`, kontrak DROID.md) `{conversation_id?, message}` → membuat/melanjutkan conversation (`code` = `CB-00001` berurutan, `started_at` diisi), simpan message USER, jalankan RAG (bagian 4), balas:
+  ```
+  {
+    conversation_id, message_id, sender:"BOT", answer, answered, source,
+    confidence, bubbles:[{type:"text",text}|{type:"quick_chats",quick_chats:[]}|{type:"contact",text,contact}],
+    citations:[{source_type,document_title,document_version,page_number,bab,pasal,snippet,score}],
+    contact_card, created_at
+  }
+  ```
+- `GET /v1/chat/conversations` → riwayat user (`id,code,title,status,last_message_at,message_count`)
+- `GET /v1/chat/conversations/:id` → `{conversation, messages:[{id,sender,text,source,confidence,unanswered,cache_hit,created_at,bubbles,citations}]}`
+- `GET /v1/portal/welcome` → `{greeting, intro, quick_chats}` — pesan pembuka percakapan baru (DROID.md): sapaan memakai nama depan user login ("ARIF RACHMAN" → "Halo, Arif! 👋"), plus daftar quick chat aktif.
+- `GET /v1/portal/quick-chats` → aktif, urut `created_at` (tanpa auth, untuk layar login)
+- `GET /v1/portal/contacts` → kategori `AKTIF` sebagai `ContactCard` (`code,name,contact_name,description,phone,service_hours,color,icon,is_default`) (tanpa auth)
 - `GET /v1/portal/config` → `{app_name, app_description}` (tanpa auth)
 
 CORS allow origins dari `CORS_ORIGINS`.
 
 ### Mobile (MobileAuth — path untuk aplikasi Flutter, DROID.md)
 Middleware `MobileAuth` mengikuti pola coffice-chatbot (smart JWT):
-1. **Token eksternal C-Office didahulukan, TANPA verifikasi signature** — payload body `{fullname, email, nik, userRole}` (juga menerima bentuk nested `{"data": {...}}` ala coffice-chatbot); `nik` wajib tidak kosong. Identitas dipetakan ke baris `cilo.users`: cari by `nik` → by `email` → buat baru saat pertama kali (sso_id `c-office:<nik>`), lalu refresh nama/email bila berubah.
+1. **Token eksternal C-Office didahulukan, TANPA verifikasi signature** — payload body `{fullname, email, nik, userRole}` (juga menerima bentuk nested `{"data": {...}}` ala coffice-chatbot); `nik` wajib tidak kosong. Identitas dipetakan ke baris `cilo.users`: cari by `nik` → by `sso_id`/`email` → buat baru saat pertama kali (sso_id `c-office:<nik>`), lalu refresh nama/unit bila berubah.
 2. **Fallback token internal** (HS256 terverifikasi, role `user`) — token hasil `POST /v1/auth/sso`, sehingga portal web bisa memanggil endpoint yang sama.
 
 Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
-- `GET /v1/mobile/welcome` — **endpoint pertama** saat percakapan baru dimulai (DROID.md): `{greeting, intro, quick_chats}`. Nama disapa dari `fullname` token: nama depan title-case ("ARIF RACHMAN" → "Halo, Arif! 👋"), teks dari settings `welcome_greeting`/`welcome_intro`, disediakan oleh BE (bukan perintah `/salam`). Urutan tampil di klien: greeting → loading sedikit → intro → loading → quick chats.
-- `POST /v1/mobile/chat` `{conversation_id?, message}` → sama dengan `POST /v1/chat` (alur RAG bagian 4)
+- `GET /v1/mobile/welcome` — **endpoint pertama** saat percakapan baru dimulai (DROID.md): `{greeting, intro, quick_chats}`. Nama disapa dari `fullname` token: nama depan title-case ("ARIF RACHMAN" → "Halo, Arif! 👋"), disediakan oleh BE (bukan perintah `/salam`). Urutan tampil di klien: greeting → loading sedikit → intro → loading → quick chats.
+- `POST /v1/mobile/chat` `{conversation_id?, message}` → sama dengan `POST /v1/chat/` (alur RAG bagian 4, respons `bubbles[]`)
 - `GET /v1/mobile/conversations` / `GET /v1/mobile/conversations/:id` → riwayat + transkrip user
-- `POST /v1/mobile/feedback` `{message_id, rating}` (up/down)
 
 ### Dokumentasi API (Swagger & Postman, DROID.md)
 - `GET /swagger` — Swagger UI (HTML ringan, asset dari CDN unpkg)
@@ -144,32 +165,26 @@ Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
 
 ---
 
-## 4. Alur RAG (cilo-api `POST /v1/chat`)
+## 4. Alur RAG (cilo-api `POST /v1/chat/`)
 
-1. **Pintasan chat cepat** (DROID.md flowchart A.2): bila pesan persis sama dengan `shortcut` quick chat aktif (mis. `/salam`) → balas INSTAN dengan `answer` (templat), tandai pesan `source=shortcut`, naikkan `usage_count`, selesai (tanpa cache/RAG/LLM).
-2. Cek cache Redis `chat:ans:<sha256(message trim+lower)>` TTL 600s → jika ada, pakai jawaban cached (tetap simpan messages & citations; pesan assistant ditandai `source=cache`).
-3. Embed pertanyaan via Gemini `text-embedding-004` taskType `RETRIEVAL_QUERY`.
-3. Vector search (pgvector, operator `<=>`):
-   ```sql
-   SELECT c.id, c.document_id, c.chunk_index, c.content,
-          1 - (e.embedding <=> $1) AS score
-   FROM cilo.document_chunks c
-   JOIN cilo.chunk_embeddings e ON e.chunk_id = c.id
-   JOIN cilo.documents d ON d.id = c.document_id
-   WHERE d.index_status = 'indexed'
-   ORDER BY e.embedding <=> $1
-   LIMIT 6
-   ```
-4. FAQ keyword match: `status='active' AND (question ILIKE %msg% OR answer ILIKE %msg%)` LIMIT 3 (score 0.9).
-5. Threshold: baca setting `answer_threshold` (default 55). Jika tidak ada konteks ≥ threshold dan tidak ada FAQ: `answered=false`, pesan `source=fallback`. Respons membawa **payload fallback terstruktur** (DROID.md bubble): `fallback: {apology, quick_chat_hint, contact_hint, quick_chats, contact}` —
-   - (1) `apology` mengutip pertanyaan user: `Mohon maaf ya, Bpk. 🙏 Data atau informasi mengenai "yaiya" saat ini belum tersedia di sistem basis data Cilo.`
-   - (2) `quick_chat_hint` bertemplat `Kamu bisa coba tanyakan seputar {quick_chats}! 😊` — placeholder `{quick_chats}` diganti **data-data Quick Chat** (label aktual sebagai link), BUKAN tulisan literal "Quick Chat"
-   - (3) bagian "Fitur Quick Chat" (header + chips) dirender DI LUAR bubble (seperti chip sitasi), data dari `quick_chats`
-   - (4) `contact_hint`: `Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM` + tombol Kontak; kategori HRD turut dilampirkan sebagai citation `source_type:"contact"`.
-   Field `answer` memuat keempat bagian sebagai teks biasa (dipisah baris kosong, placeholder sudah diganti label) untuk klien sederhana/transkrip.
-6. Prompt ke Gemini (`GEMINI_MODEL`): system instruction — asisten HR internal bernama Cilo, jawab ringkas & sopan dalam Bahasa Indonesia, gunakan HANYA konteks berikut, sebut nomor sumber `[1]`, jika tidak cukup katakan tidak yakin. Konteks: potongan dokumen `[Sumber 1] judul (hal/chunk) ...` + FAQ `[Sumber 2] FAQ: ...`. temperature 0.2, maxOutputTokens 1024. Timeout sesuai setting `response_timeout`. Pesan assistant ditandai `source=rag` bila ada chunk dokumen yang lolos threshold, atau `source=faq` bila hanya FAQ yang cocok.
-7. Simpan assistant message (content jawaban, answered flag, source), insert citations (top hasil yang benar-benar dipakai / semua hasil ≥ threshold), update conversation (message_count, last_message_at, category), simpan cache Redis.
-8. Jawaban Gemini dipanggil via REST `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key=...` (net/http, struct request/response tidak dinamis). Embedding `POST .../models/text-embedding-004:embedContent` (response `embedding.values`, len 768) dan `:batchEmbedContents` untuk batch.
+1. **Pintasan chat cepat** (DROID.md flowchart A.2): bila pesan persis sama dengan `shortcut` quick chat aktif (mis. `/salam`) → balas INSTAN dengan `message` (templat), tandai pesan `source=SHORTCUT`, naikkan `usage_count`, selesai (tanpa cache/RAG/LLM).
+2. Cek cache Redis `chat:ans:<sha256(message trim+lower)>` TTL 600s → jika ada, pakai jawaban cached (tetap simpan messages & citations; pesan BOT ditandai `source=CACHE`).
+3. Embed pertanyaan via LLM-2 (Gemini embedding, output 768 dimensi).
+4. Pencarian vektor (pgvector, operator `<=>`, cosine) di `cilo.document_chunks.embedding` (join `documents` status `AKTIF`, limit 6) dan `cilo.faqs.embedding` (limit 3). Bila embedding gagal, fallback ke pencarian FAQ keyword.
+5. Ambang skor: baca `system_settings.threshold` (default 85). Kandidat dengan `score*100 >= threshold` dianggap cocok.
+6. **Tidak ada kandidat cocok → fallback** (`answered=false`, `source=FALLBACK`). Respons membawa **`bubbles[]` berurutan** (DROID.md):
+   - bubble `text` (1): `Mohon maaf ya, Bpk. 🙏 Data atau informasi mengenai "<pesan>" saat ini belum tersedia di sistem basis data Cilo.`
+   - bubble `text` (2): `Kamu bisa coba tanyakan seputar {quick_chats}! 😊` — `{quick_chats}` diganti **judul Quick Chat aktual**, BUKAN tulisan literal "Quick Chat"
+   - bubble `quick_chats` (3): blok "Fitur Quick Chat" (judul + chip) dari `quick_chats`
+   - bubble `contact` (4): hint `Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM.` + `contact_card` (kategori `is_default`, berisi `category_name/contact_name/phone/service_hours/description`)
+
+   Field `answer` memuat bagian teks yang digabung (untuk transkrip/klien sederhana).
+7. **Ada kandidat cocok → jawaban berhasil** (`answered=true`): prompt ke LLM-1 (`GEMINI_MODEL`) berisi system instruction (asisten HR internal Cilo, jawab ringkas & sopan Bahasa Indonesia, gunakan HANYA konteks, sebut nomor sumber `[1]`) + konteks potongan dokumen & FAQ. temperature 0.2, maxOutputTokens 1024, timeout dari `system_settings.timeout_seconds`. `source=RAG` bila ada chunk dokumen yang lolos threshold, `source=FAQ` bila hanya FAQ.
+   - **Layout bubble sukses**: tiap **paragraf jawaban menjadi bubble `text` tersendiri** (dipisah baris kosong), lalu **opsional** bubble `quick_chats` — hanya ditambahkan bila kategori sumber jawaban diketahui dan ada quick chat aktif pada tag terkait (DROID.md: blok Quick Chat opsional tergantung kategori).
+     **Catatan penghubung:** `quick_chats.category_id` mengarah ke `quick_chat_categories` (tag Master Chat Cepat), BUKAN ke `categories` yang dipakai dokumen/FAQ. Karena kedua tabel tidak punya relasi langsung, pencocokan dilakukan **berdasarkan nama**: tag dianggap terkait bila namanya sama (abaikan besar-kecil huruf/spasi) atau salah satu nama memuat nama lainnya — mis. tag `Kepegawaian` cocok dengan kategori `Kepegawaian & HR`. Nama tag < 3 karakter hanya cocok bila persis sama (agar `HR` tidak menarik kategori lain). Jadi mengubah nama tag/kategori di Master memengaruhi blok ini.
+   - Sitasi diambil dari kandidat yang lolos threshold (`document_title`, `document_version`, `page_number`, `bab`, `pasal`, `snippet`, `score`), disimpan ke `message_citations`.
+8. Simpan pesan BOT (`sender=BOT`, `text` jawaban, `source`, `confidence`, `latency_ms`, `unanswered`), insert citations dengan `position` berurutan, update conversation (`total_messages`, `status`, `category_id`), simpan cache Redis.
+9. Jawaban Gemini dipanggil via REST `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key=...` (net/http). Embedding via `:embedContent` (response `embedding.values`, 768) dan `:batchEmbedContents` untuk batch.
 
 ---
 
@@ -177,16 +192,16 @@ Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
 
 Berjalan sebagai goroutine di dalam cilo-api (DROID.md: cilo-worker digabung, tidak dipisah); dimatikan lewat `INGEST_WORKER_ENABLED=false`. Statistiknya: `GET /v1/admin/worker` (AdminAuth) → `{processed, failed, last_job_at}`. Shutdown: `SIGTERM` → HTTP server berhenti menerima → loop berhenti setelah job yang sedang berjalan selesai.
 
-- Loop: `BRPOP queue:ingest 5s`; job `{"document_id","action"}` action `ingest`|`reindex`|`delete`.
-- `ingest`: set document `processing` → unduh `file_url` via net/http (max 100MB) → parse per ekstensi/mime:
+- Loop: `BRPOP queue:ingest 5s`; job `{"document_id","action"}` action `ingest`|`reindex`. Setiap job mencatat baris `cilo.ingest_jobs`: `ANTRE` (saat enqueue) → `BERJALAN` (saat diambil) → `SELESAI`/`GAGAL` (+`error_message`).
+- `ingest`: set document `DIPROSES` → unduh `file_url` via net/http (max 100MB) → parse per ekstensi/mime:
   - `pdf`: github.com/ledongthuc/pdf (gabung teks per halaman, catat nomor halaman)
   - `docx`: archive/zip + `word/document.xml`, ambil teks node `<w:t>`, pemisah paragraf `</w:p>`
   - `xlsx`/`xls`: github.com/xuri/excelize/v2, semua sheet, sel per baris digabung " | ", baris per "\n"
   - `txt`: langsung
 - Chunking: pecah per paragraf, akumulasi ±1200 karakter, overlap 150 karakter dari ekor chunk sebelumnya.
-- Notifikasi: setelah job indeks selesai/gagal, worker menulis baris `cilo.notifications` (`index_done`/`index_failed`) agar muncul di bel notifikasi web admin (kegagalan menulis notifikasi tidak menggagalkan job).
-- Embedding batch (≤32 teks per request `batchEmbedContents`), simpan `document_chunks` + `chunk_embeddings` (pgvector.NewVector), lalu document `index_status=indexed`, `chunk_count`, `indexed_at`. Error → `failed` + log.
-- `delete`: hapus chunks/embeddings (dan document bila ada).
+- Notifikasi: setelah job indeks selesai/gagal, worker menulis baris `cilo.notifications` (`INDEKS_SELESAI`/`INDEKS_GAGAL`) agar muncul di bel notifikasi web admin (kegagalan menulis notifikasi tidak menggagalkan job).
+- Embedding batch (≤32 teks per request `batchEmbedContents`), simpan ke `cilo.document_chunks` (termasuk kolom `embedding` pgvector), lalu document `status=AKTIF`. Error → `GAGAL` + log.
+- `reindex`: hapus `document_chunks` lama sebelum proses ulang (dijadwalkan oleh endpoint reindex).
 
 ---
 
@@ -197,19 +212,19 @@ Berjalan sebagai goroutine di dalam cilo-api (DROID.md: cilo-worker digabung, ti
 cilo-api/
 ├── app/
 │   ├── auth/          auth.handler.go, auth.model.go, auth.repository.go, auth.usecase.go
-│   ├── chat/          (RAG, feedback, riwayat)
+│   ├── chat/          chat.usecase.go (RAG + bubbles), chat.model.go (Bubble/BubbleType), chat.code.go (CB-xxxxx), riwayat
 │   ├── document/      (upload Cloudinary + CRUD + reindex + enqueue)
 │   ├── faq/
 │   ├── conversation/  (admin list/detail)
-│   ├── category/
-│   ├── quickchat/
-│   ├── setting/
-│   ├── audit/
+│   ├── category/      category.code.go (generator KAT-00x)
+│   ├── quickchat/     (quick chats + quick chat categories)
+│   ├── setting/       (baris tunggal system_settings)
+│   ├── audit/         (module/result normalization helpers)
 │   ├── ingest/        ingest.go (pipeline), loop.go (BRPOP queue:ingest), ingest.handler.go (GET /v1/admin/worker)
 │   ├── notification/
 │   └── dashboard/
-├── config/            app.go (Bootstrap DI), fiber.go, gorm.go, redis.go, viper.go, logrus.go, validator.go
-├── entity/            satu file per tabel (admin.entity.go dst.), TableName() "cilo.xxx"
+├── config/            app.go (Bootstrap DI), fiber.go, gorm.go (migrasi 14 tabel + seed + index HNSW), redis.go, viper.go, logrus.go, validator.go
+├── entity/            satu file per tabel DROID.md (user, category, quick_chat_category, quick_chat, system_setting, conversation, message, message_citation, document, document_chunk, ingest_job, faq, audit_log, notification), TableName() "cilo.xxx"
 ├── helper/            response.go, jwt.go, pagination.go, cloudinary.go, gemini.go (2 LLM + EmbedBatch), dsn.go (normalisasi DATABASE_URL), chunk.go, download.go, parser_{pdf,docx,xlsx,txt}.go (ingest)
 ├── middleware/        auth.middleware.go (AdminAuth/UserAuth), cors.go, error.go
 ├── route/route.go     RouteConfig.Setup() persis gaya c-access

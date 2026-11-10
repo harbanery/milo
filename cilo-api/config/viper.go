@@ -23,10 +23,13 @@ func NewViper() *viper.Viper {
 	config.SetDefault("cloudinary_url", "")
 	config.SetDefault("gemini_api_key", "")
 	config.SetDefault("gemini_embedding_api_key", "")
-	config.SetDefault("gemini_model", "gemini-2.0-flash")
-	config.SetDefault("gemini_embedding_model", "text-embedding-004")
+	config.SetDefault("gemini_model", "gemini-flash-lite-latest")
+	config.SetDefault("gemini_embedding_model", "gemini-embedding-001")
 	config.SetDefault("admin_email", "admin@cilo.id")
 	config.SetDefault("admin_password", "Admin#1234")
+	// Optional bcrypt hash for the admin password; when set it takes
+	// precedence over ADMIN_PASSWORD (plain text).
+	config.SetDefault("admin_password_hash", "")
 	config.SetDefault("cors_origins", "http://localhost:3080,http://localhost:3082")
 	// Merged cilo-worker (DROID.md): run the ingest loop inside cilo-api.
 	// Set false to disable it (e.g. when scaling API replicas).

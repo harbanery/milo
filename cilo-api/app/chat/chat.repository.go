@@ -17,42 +17,39 @@ import (
 type ChatRepository interface {
 	FindConversationByID(id uuid.UUID) (*entity.Conversation, error)
 	CreateConversation(conversation *entity.Conversation) error
-	UpdateConversationStats(id uuid.UUID, addMessages int, lastAt time.Time) error
+	NextConversationCode() (string, error)
+	UpdateConversationStats(id uuid.UUID, addMessages int, answered bool) error
 
 	CreateMessage(message *entity.Message) error
-	UpdateMessageAnswered(id uuid.UUID, answered bool) error
+	MarkUserMessageUnanswered(id uuid.UUID, unanswered bool) error
 	FindMessageByID(id uuid.UUID) (*entity.Message, error)
 	ListMessages(conversationID uuid.UUID) ([]entity.Message, error)
 
-	CreateCitations(citations []entity.Citation) error
-	ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.Citation, error)
+	CreateCitations(citations []entity.MessageCitation) error
+	ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.MessageCitation, error)
 
 	VectorSearch(embedding pgvector.Vector, limit int) ([]VectorResult, error)
-	SearchFAQs(keyword string, limit int) ([]entity.Faq, error)
+	FaqVectorSearch(embedding pgvector.Vector, limit int) ([]FaqVectorResult, error)
+	SearchFAQs(keyword string, limit int) ([]FaqVectorResult, error)
 	FindContactCategory() (*entity.Category, error)
 
-	// FindActiveQuickChatByShortcut resolves an instant-reply command
-	// (DROID.md flowchart step A.2); returns gorm.ErrRecordNotFound when
-	// no active quick chat uses the shortcut.
 	FindActiveQuickChatByShortcut(shortcut string) (*entity.QuickChat, error)
-	// IncrementQuickChatUsage bumps usage_count after a shortcut reply.
 	IncrementQuickChatUsage(id uuid.UUID) error
-	// ListActiveQuickChats returns active quick chats ordered by sort_order
-	// (used by the welcome endpoint, DROID.md new-conversation flow).
 	ListActiveQuickChats() ([]entity.QuickChat, error)
+	// ListActiveQuickChatsByTagMatch returns active quick chats whose Master
+	// Chat Cepat tag (quick_chat_categories.name) matches the given category
+	// name. quick_chats.category_id references quick_chat_categories, NOT
+	// categories, so the two are linked by name.
+	ListActiveQuickChatsByTagMatch(categoryName string) ([]entity.QuickChat, error)
+	FindCategoryByID(id uuid.UUID) (*entity.Category, error)
 
 	ListUserConversations(userID uuid.UUID, limit int) ([]entity.Conversation, error)
+	// FirstUserMessages returns the first USER message text per conversation,
+	// used as the history title (DROID.md conversations table has no title).
+	FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]string, error)
 
-	FindFeedbacksByMessageIDs(messageIDs []uuid.UUID) ([]entity.Feedback, error)
-	FindFeedbackByMessageID(messageID uuid.UUID) (*entity.Feedback, error)
-	CreateFeedback(feedback *entity.Feedback) error
-	UpdateFeedbackRating(id uuid.UUID, rating string) error
-
-	// User lookups shared by the portal (internal token) and mobile
-	// (external C-Office token, DROID.md) identity resolution.
 	FindUserByID(id uuid.UUID) (*entity.User, error)
 	FindUserByNIK(nik string) (*entity.User, error)
-	FindUserByEmail(email string) (*entity.User, error)
 	SaveUser(user *entity.User) error
 }
 
@@ -78,14 +75,37 @@ func (r *chatRepository) FindConversationByID(id uuid.UUID) (*entity.Conversatio
 }
 
 func (r *chatRepository) CreateConversation(conversation *entity.Conversation) error {
+	if conversation.Code == "" {
+		code, err := r.NextConversationCode()
+		if err != nil {
+			return err
+		}
+		conversation.Code = code
+	}
+	now := time.Now()
+	if conversation.StartedAt == nil {
+		conversation.StartedAt = &now
+	}
 	return r.DB.Create(conversation).Error
 }
 
-func (r *chatRepository) UpdateConversationStats(id uuid.UUID, addMessages int, lastAt time.Time) error {
+// NextConversationCode returns the next sequential code (CB-00001, CB-00002, ...).
+func (r *chatRepository) NextConversationCode() (string, error) {
+	var count int64
+	if err := r.DB.Model(&entity.Conversation{}).Count(&count).Error; err != nil {
+		return "", err
+	}
+	return "CB-" + padSequence(count+1, 5), nil
+}
+
+func (r *chatRepository) UpdateConversationStats(id uuid.UUID, addMessages int, answered bool) error {
+	status := entity.ConversationUnanswered
+	if answered {
+		status = entity.ConversationAnswered
+	}
 	return r.DB.Model(&entity.Conversation{}).Where("id = ?", id).Updates(map[string]any{
-		"message_count":   gorm.Expr("message_count + ?", addMessages),
-		"last_message_at": lastAt,
-		"updated_at":      lastAt,
+		"total_messages": gorm.Expr("total_messages + ?", addMessages),
+		"status":         status,
 	}).Error
 }
 
@@ -93,8 +113,8 @@ func (r *chatRepository) CreateMessage(message *entity.Message) error {
 	return r.DB.Create(message).Error
 }
 
-func (r *chatRepository) UpdateMessageAnswered(id uuid.UUID, answered bool) error {
-	return r.DB.Model(&entity.Message{}).Where("id = ?", id).Update("answered", answered).Error
+func (r *chatRepository) MarkUserMessageUnanswered(id uuid.UUID, unanswered bool) error {
+	return r.DB.Model(&entity.Message{}).Where("id = ?", id).Update("unanswered", unanswered).Error
 }
 
 func (r *chatRepository) FindMessageByID(id uuid.UUID) (*entity.Message, error) {
@@ -112,52 +132,78 @@ func (r *chatRepository) ListMessages(conversationID uuid.UUID) ([]entity.Messag
 	return messages, err
 }
 
-func (r *chatRepository) CreateCitations(citations []entity.Citation) error {
+func (r *chatRepository) CreateCitations(citations []entity.MessageCitation) error {
 	if len(citations) == 0 {
 		return nil
 	}
 	return r.DB.Create(&citations).Error
 }
 
-func (r *chatRepository) ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.Citation, error) {
-	citations := []entity.Citation{}
+func (r *chatRepository) ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.MessageCitation, error) {
+	citations := []entity.MessageCitation{}
 	if len(messageIDs) == 0 {
 		return citations, nil
 	}
-	err := r.DB.Where("message_id IN ?", messageIDs).Order("created_at ASC").Find(&citations).Error
+	err := r.DB.Where("message_id IN ?", messageIDs).Order("position ASC").Find(&citations).Error
 	return citations, err
 }
 
+// VectorSearch runs the cosine similarity search over document_chunks.embedding
+// (DROID.md: LLM-2 vector searches active documents).
 func (r *chatRepository) VectorSearch(embedding pgvector.Vector, limit int) ([]VectorResult, error) {
 	results := []VectorResult{}
 	err := r.DB.Raw(`
-		SELECT c.id, c.document_id, c.chunk_index, c.content,
-		       d.title AS document_title, d.file_url AS document_url,
-		       1 - (e.embedding <=> ?) AS score
+		SELECT c.id, c.document_id, c.chunk_index, c.page_number, c.bab, c.pasal, c.content,
+		       d.title AS document_title, d.version AS document_version,
+		       d.file_url AS document_url, d.category_id,
+		       1 - (c.embedding <=> ?) AS score
 		FROM cilo.document_chunks c
-		JOIN cilo.chunk_embeddings e ON e.chunk_id = c.id
 		JOIN cilo.documents d ON d.id = c.document_id
-		WHERE d.index_status = 'indexed'
-		ORDER BY e.embedding <=> ?
+		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL
+		ORDER BY c.embedding <=> ?
 		LIMIT ?`, embedding, embedding, limit).Scan(&results).Error
 	return results, err
 }
 
-func (r *chatRepository) SearchFAQs(keyword string, limit int) ([]entity.Faq, error) {
-	faqs := []entity.Faq{}
+// FaqVectorResult is a FAQ row plus its similarity score.
+type FaqVectorResult struct {
+	entity.Faq
+	Score float64 `gorm:"column:score" json:"score"`
+}
+
+// FaqVectorSearch finds active FAQs whose embedding is close to the query.
+func (r *chatRepository) FaqVectorSearch(embedding pgvector.Vector, limit int) ([]FaqVectorResult, error) {
+	results := []FaqVectorResult{}
+	err := r.DB.Raw(`
+		SELECT f.*, 1 - (f.embedding <=> ?) AS score
+		FROM cilo.faqs f
+		WHERE f.status = 'AKTIF' AND f.embedding IS NOT NULL
+		ORDER BY f.embedding <=> ?
+		LIMIT ?`, embedding, embedding, limit).Scan(&results).Error
+	return results, err
+}
+
+// SearchFAQs is the keyword fallback used when a vector is unavailable.
+func (r *chatRepository) SearchFAQs(keyword string, limit int) ([]FaqVectorResult, error) {
+	faqs := []FaqVectorResult{}
 	pattern := "%" + helper.EscapeLike(keyword) + "%"
 	err := r.DB.
-		Where("status = ? AND (question ILIKE ? OR answer ILIKE ?)", "active", pattern, pattern).
+		Table("cilo.faqs").
+		Select("cilo.faqs.*, 0.9 AS score").
+		Where("status = ? AND (question ILIKE ? OR answer ILIKE ?)", entity.FaqActive, pattern, pattern).
+		Order("created_at DESC").
 		Limit(limit).
-		Find(&faqs).Error
+		Scan(&faqs).Error
 	return faqs, err
 }
 
+// FindContactCategory returns the default contact category (DROID.md: the
+// contact card shown on fallback), preferring is_default then HR-named rows.
 func (r *chatRepository) FindContactCategory() (*entity.Category, error) {
 	category := new(entity.Category)
 
 	err := r.DB.
-		Where("status = ? AND name ILIKE ?", "active", "%hrd%").
+		Where("status = ? AND is_default = ?", entity.CategoryActive, true).
 		Order("name ASC").
 		First(category).Error
 	if err == nil {
@@ -168,7 +214,7 @@ func (r *chatRepository) FindContactCategory() (*entity.Category, error) {
 	}
 
 	err = r.DB.
-		Where("status = ? AND phone <> ''", "active").
+		Where("status = ? AND phone <> ''", entity.CategoryActive).
 		Order("name ASC").
 		First(category).Error
 	if err != nil {
@@ -180,7 +226,7 @@ func (r *chatRepository) FindContactCategory() (*entity.Category, error) {
 func (r *chatRepository) FindActiveQuickChatByShortcut(shortcut string) (*entity.QuickChat, error) {
 	quickChat := new(entity.QuickChat)
 	err := r.DB.
-		Where("status = ? AND LOWER(shortcut) = ?", "active", strings.ToLower(strings.TrimSpace(shortcut))).
+		Where("status = ? AND LOWER(shortcut) = ?", entity.QuickChatActive, strings.ToLower(strings.TrimSpace(shortcut))).
 		First(quickChat).Error
 	if err != nil {
 		return nil, err
@@ -196,44 +242,106 @@ func (r *chatRepository) IncrementQuickChatUsage(id uuid.UUID) error {
 
 func (r *chatRepository) ListActiveQuickChats() ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
-	err := r.DB.Where("status = ?", "active").Order("sort_order ASC").Find(&quickChats).Error
+	err := r.DB.Where("status = ?", entity.QuickChatActive).Order("created_at ASC").Find(&quickChats).Error
 	return quickChats, err
+}
+
+// ListActiveQuickChatsByTagMatch returns the active quick chats tagged with a
+// Master Chat Cepat group whose name relates to categoryName (exact match
+// first, then either name containing the other so "Kepegawaian" matches
+// "Kepegawaian & HR"). Returns nil when there is no related tag.
+func (r *chatRepository) ListActiveQuickChatsByTagMatch(categoryName string) ([]entity.QuickChat, error) {
+	if strings.TrimSpace(categoryName) == "" {
+		return nil, nil
+	}
+
+	tags := []entity.QuickChatCategory{}
+	if err := r.DB.Order("sort_order ASC, name ASC").Find(&tags).Error; err != nil {
+		return nil, err
+	}
+
+	matched := make([]uuid.UUID, 0, len(tags))
+	for _, tag := range tags {
+		if tagNameMatchesCategory(tag.Name, categoryName) {
+			matched = append(matched, tag.ID)
+		}
+	}
+	if len(matched) == 0 {
+		return nil, nil
+	}
+
+	quickChats := []entity.QuickChat{}
+	err := r.DB.
+		Where("status = ? AND category_id IN ?", entity.QuickChatActive, matched).
+		Order("created_at ASC").
+		Find(&quickChats).Error
+	return quickChats, err
+}
+
+// tagNameMatchesCategory reports whether a Master Chat Cepat tag name relates
+// to a document/FAQ category name: equal ignoring case, or either name
+// containing the other ("Kepegawaian" ~ "Kepegawaian & HR"). Names shorter
+// than 3 characters only match exactly, so a tag like "HR" cannot pull in
+// unrelated categories.
+func tagNameMatchesCategory(tagName string, categoryName string) bool {
+	tag := strings.ToLower(strings.TrimSpace(tagName))
+	category := strings.ToLower(strings.TrimSpace(categoryName))
+	if tag == "" || category == "" {
+		return false
+	}
+	if tag == category {
+		return true
+	}
+	if len(tag) < 3 {
+		return false
+	}
+	return strings.Contains(category, tag) || strings.Contains(tag, category)
+}
+
+// FindCategoryByID loads a category row; used to resolve the matched
+// document/FAQ category name for the success-path quick-chat block.
+func (r *chatRepository) FindCategoryByID(id uuid.UUID) (*entity.Category, error) {
+	category := new(entity.Category)
+	if err := r.DB.Where("id = ?", id).First(category).Error; err != nil {
+		return nil, err
+	}
+	return category, nil
 }
 
 func (r *chatRepository) ListUserConversations(userID uuid.UUID, limit int) ([]entity.Conversation, error) {
 	conversations := []entity.Conversation{}
 	err := r.DB.
 		Where("user_id = ?", userID).
-		Order("COALESCE(last_message_at, updated_at) DESC").
+		Order("COALESCE(started_at, created_at) DESC").
 		Limit(limit).
 		Find(&conversations).Error
 	return conversations, err
 }
 
-func (r *chatRepository) FindFeedbacksByMessageIDs(messageIDs []uuid.UUID) ([]entity.Feedback, error) {
-	feedbacks := []entity.Feedback{}
-	if len(messageIDs) == 0 {
-		return feedbacks, nil
+// FirstUserMessages returns the first USER message text of each conversation
+// (used as the history title, since conversations has no title column).
+func (r *chatRepository) FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	result := map[uuid.UUID]string{}
+	if len(conversationIDs) == 0 {
+		return result, nil
 	}
-	err := r.DB.Where("message_id IN ?", messageIDs).Find(&feedbacks).Error
-	return feedbacks, err
-}
 
-func (r *chatRepository) FindFeedbackByMessageID(messageID uuid.UUID) (*entity.Feedback, error) {
-	feedback := new(entity.Feedback)
-	err := r.DB.Where("message_id = ?", messageID).First(feedback).Error
+	rows := []struct {
+		ConversationID uuid.UUID `gorm:"column:conversation_id"`
+		Text           string    `gorm:"column:text"`
+	}{}
+	err := r.DB.Raw(`
+		SELECT DISTINCT ON (conversation_id) conversation_id, text
+		FROM cilo.messages
+		WHERE sender = 'USER' AND conversation_id IN ?
+		ORDER BY conversation_id, created_at ASC`, conversationIDs).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	return feedback, nil
-}
-
-func (r *chatRepository) CreateFeedback(feedback *entity.Feedback) error {
-	return r.DB.Create(feedback).Error
-}
-
-func (r *chatRepository) UpdateFeedbackRating(id uuid.UUID, rating string) error {
-	return r.DB.Model(&entity.Feedback{}).Where("id = ?", id).Update("rating", rating).Error
+	for _, row := range rows {
+		result[row.ConversationID] = row.Text
+	}
+	return result, nil
 }
 
 func (r *chatRepository) FindUserByID(id uuid.UUID) (*entity.User, error) {
@@ -247,14 +355,6 @@ func (r *chatRepository) FindUserByID(id uuid.UUID) (*entity.User, error) {
 func (r *chatRepository) FindUserByNIK(nik string) (*entity.User, error) {
 	user := new(entity.User)
 	if err := r.DB.Where("nik = ?", nik).First(user).Error; err != nil {
-		return nil, err
-	}
-	return user, nil
-}
-
-func (r *chatRepository) FindUserByEmail(email string) (*entity.User, error) {
-	user := new(entity.User)
-	if err := r.DB.Where("email = ?", email).First(user).Error; err != nil {
 		return nil, err
 	}
 	return user, nil

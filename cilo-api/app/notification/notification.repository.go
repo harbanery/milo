@@ -1,6 +1,8 @@
 package notification
 
 import (
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
@@ -65,13 +67,15 @@ func (r *notificationRepository) FindByID(id uuid.UUID) (*entity.Notification, e
 }
 
 func (r *notificationRepository) MarkRead(id uuid.UUID) error {
+	now := time.Now()
 	return r.DB.Model(&entity.Notification{}).
 		Where("id = ?", id).
-		Update("is_read", true).Error
+		Updates(map[string]any{"is_read": true, "read_at": now}).Error
 }
 
 func (r *notificationRepository) MarkAllRead() error {
+	now := time.Now()
 	return r.DB.Model(&entity.Notification{}).
 		Where("is_read = ?", false).
-		Update("is_read", true).Error
+		Updates(map[string]any{"is_read": true, "read_at": now}).Error
 }

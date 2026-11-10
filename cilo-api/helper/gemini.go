@@ -85,6 +85,13 @@ type GeminiGenerateResponse struct {
 type GeminiEmbedRequest struct {
 	Content  GeminiContent `json:"content"`
 	TaskType string        `json:"taskType,omitempty"`
+	// Model is required by batchEmbedContents (each entry must name the
+	// model); embedContent takes it from the URL and rejects the field.
+	Model string `json:"model,omitempty"`
+	// OutputDimensionality pins the vector size to match the pgvector
+	// column type vector(768). Without it models such as
+	// gemini-embedding-001 return 3072-dim vectors and inserts fail.
+	OutputDimensionality int `json:"outputDimensionality,omitempty"`
 }
 
 type GeminiEmbedResponse struct {
@@ -110,6 +117,22 @@ type GeminiBatchEmbedResponse struct {
 // geminiMaxBatch is the maximum number of texts per batchEmbedContents call.
 const geminiMaxBatch = 32
 
+// EmbeddingDimension is the fixed vector size of the pgvector columns
+// (document_chunks.embedding, faqs.embedding). Every embedding request pins
+// outputDimensionality to this value and results are validated against it.
+const EmbeddingDimension = 768
+
+// outputDimensionality returns the value to send for a model: only the
+// Matryoshka "gemini-embedding-*" models accept outputDimensionality, while
+// older fixed-size embedding models reject the field (they also ignore it,
+// so the result is validated against EmbeddingDimension either way).
+func outputDimensionality(model string) int {
+	if strings.Contains(strings.ToLower(model), "gemini-embedding") {
+		return EmbeddingDimension
+	}
+	return 0
+}
+
 type GeminiError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -120,11 +143,17 @@ func (e *GeminiError) Error() string {
 	return fmt.Sprintf("gemini error %d %s: %s", e.Code, e.Status, e.Message)
 }
 
-func (g *GeminiClient) endpoint(model string, method string) string {
-	if !strings.HasPrefix(model, "models/") {
-		model = "models/" + model
+// qualifiedModel prefixes a bare model name with "models/" as the REST API
+// expects (both in URLs and in the batchEmbedContents request entries).
+func (g *GeminiClient) qualifiedModel(model string) string {
+	if strings.HasPrefix(model, "models/") {
+		return model
 	}
-	return fmt.Sprintf("%s/%s:%s", geminiBaseURL, model, method)
+	return "models/" + model
+}
+
+func (g *GeminiClient) endpoint(model string, method string) string {
+	return fmt.Sprintf("%s/%s:%s", geminiBaseURL, g.qualifiedModel(model), method)
 }
 
 func (g *GeminiClient) postJSON(ctx context.Context, url string, apiKey string, payload any, result any) error {
@@ -216,8 +245,12 @@ func (g *GeminiClient) embedBatchOnce(ctx context.Context, texts []string) ([][]
 	request := GeminiBatchEmbedRequest{Requests: make([]GeminiEmbedRequest, 0, len(texts))}
 	for _, text := range texts {
 		request.Requests = append(request.Requests, GeminiEmbedRequest{
-			Content:  GeminiContent{Parts: []GeminiPart{{Text: text}}},
-			TaskType: "RETRIEVAL_DOCUMENT",
+			// batchEmbedContents resolves the model per entry; the URL
+			// model alone is not enough (400 "model is not specified").
+			Model:                g.qualifiedModel(g.EmbeddingModel),
+			Content:              GeminiContent{Parts: []GeminiPart{{Text: text}}},
+			TaskType:             "RETRIEVAL_DOCUMENT",
+			OutputDimensionality: outputDimensionality(g.EmbeddingModel),
 		})
 	}
 
@@ -234,6 +267,9 @@ func (g *GeminiClient) embedBatchOnce(ctx context.Context, texts []string) ([][]
 		if len(embedding.Values) == 0 {
 			return nil, fmt.Errorf("embedding %d is empty", i)
 		}
+		if len(embedding.Values) != EmbeddingDimension {
+			return nil, fmt.Errorf("embedding %d has %d dimensions, want %d", i, len(embedding.Values), EmbeddingDimension)
+		}
 		vectors[i] = embedding.Values
 	}
 	return vectors, nil
@@ -247,8 +283,9 @@ func (g *GeminiClient) EmbedQuery(ctx context.Context, text string) ([]float32, 
 	}
 
 	request := GeminiEmbedRequest{
-		Content:  GeminiContent{Parts: []GeminiPart{{Text: text}}},
-		TaskType: "RETRIEVAL_QUERY",
+		Content:              GeminiContent{Parts: []GeminiPart{{Text: text}}},
+		TaskType:             "RETRIEVAL_QUERY",
+		OutputDimensionality: outputDimensionality(g.EmbeddingModel),
 	}
 
 	var response GeminiEmbedResponse
@@ -257,6 +294,9 @@ func (g *GeminiClient) EmbedQuery(ctx context.Context, text string) ([]float32, 
 	}
 	if len(response.Embedding.Values) == 0 {
 		return nil, fmt.Errorf("gemini returned an empty embedding")
+	}
+	if len(response.Embedding.Values) != EmbeddingDimension {
+		return nil, fmt.Errorf("gemini returned %d dimensions, want %d", len(response.Embedding.Values), EmbeddingDimension)
 	}
 
 	return response.Embedding.Values, nil

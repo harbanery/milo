@@ -70,17 +70,46 @@ func (u *categoryUseCase) Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
 	}
 
-	category := &entity.Category{
-		Name:        strings.TrimSpace(request.Name),
-		Description: strings.TrimSpace(request.Description),
-		Phone:       strings.TrimSpace(request.Phone),
-		Status:      "active",
+	name := strings.TrimSpace(request.Name)
+	if taken, err := u.Repo.ExistsByName(strings.ToLower(name), uuid.Nil); err != nil {
+		u.Log.Errorf("failed to check category name: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
+	} else if taken {
+		return fiber.NewError(fiber.StatusConflict, "Nama kategori sudah digunakan")
 	}
-	if request.Status != "" {
-		if request.Status != "active" && request.Status != "inactive" {
-			return fiber.NewError(fiber.StatusBadRequest, "Status harus active atau inactive")
+
+	code := strings.TrimSpace(request.Code)
+	if code == "" {
+		generated, err := u.Repo.NextCode()
+		if err != nil {
+			u.Log.Errorf("failed to generate category code: %v", err)
+			return fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat kode kategori")
 		}
-		category.Status = request.Status
+		code = generated
+	}
+	if taken, err := u.Repo.ExistsByCode(strings.ToLower(code), uuid.Nil); err != nil {
+		u.Log.Errorf("failed to check category code: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
+	} else if taken {
+		return fiber.NewError(fiber.StatusConflict, "Kode kategori sudah digunakan")
+	}
+
+	status, err := normalizeStatus(request.Status)
+	if err != nil {
+		return err
+	}
+
+	category := &entity.Category{
+		Code:         code,
+		Name:         name,
+		ContactName:  strings.TrimSpace(request.ContactName),
+		Phone:        strings.TrimSpace(request.Phone),
+		ServiceHours: strings.TrimSpace(request.ServiceHours),
+		Description:  strings.TrimSpace(request.Description),
+		Status:       status,
+		Color:        strings.TrimSpace(request.Color),
+		Icon:         strings.TrimSpace(request.Icon),
+		IsDefault:    request.IsDefault,
 	}
 
 	if err := u.Repo.Create(category); err != nil {
@@ -88,7 +117,7 @@ func (u *categoryUseCase) Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
 	}
 
-	u.Audit.Record(c, "categories", "create_category", category.ID.String(), "success", map[string]any{"name": category.Name})
+	u.Audit.Record(c, entity.AuditModuleSettings, "create_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
 	return helper.Created(c, "Kategori berhasil dibuat", category)
 }
@@ -130,19 +159,53 @@ func (u *categoryUseCase) Update(c *fiber.Ctx) error {
 		if name == "" {
 			return fiber.NewError(fiber.StatusBadRequest, "Nama kategori tidak boleh kosong")
 		}
+		if taken, err := u.Repo.ExistsByName(strings.ToLower(name), category.ID); err != nil {
+			u.Log.Errorf("failed to check category name: %v", err)
+			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
+		} else if taken {
+			return fiber.NewError(fiber.StatusConflict, "Nama kategori sudah digunakan")
+		}
 		category.Name = name
 	}
-	if request.Description != nil {
-		category.Description = strings.TrimSpace(*request.Description)
+	if request.Code != nil {
+		code := strings.TrimSpace(*request.Code)
+		if code != "" {
+			if taken, err := u.Repo.ExistsByCode(strings.ToLower(code), category.ID); err != nil {
+				u.Log.Errorf("failed to check category code: %v", err)
+				return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
+			} else if taken {
+				return fiber.NewError(fiber.StatusConflict, "Kode kategori sudah digunakan")
+			}
+		}
+		category.Code = code
+	}
+	if request.ContactName != nil {
+		category.ContactName = strings.TrimSpace(*request.ContactName)
 	}
 	if request.Phone != nil {
 		category.Phone = strings.TrimSpace(*request.Phone)
 	}
+	if request.ServiceHours != nil {
+		category.ServiceHours = strings.TrimSpace(*request.ServiceHours)
+	}
+	if request.Description != nil {
+		category.Description = strings.TrimSpace(*request.Description)
+	}
+	if request.Color != nil {
+		category.Color = strings.TrimSpace(*request.Color)
+	}
+	if request.Icon != nil {
+		category.Icon = strings.TrimSpace(*request.Icon)
+	}
+	if request.IsDefault != nil {
+		category.IsDefault = *request.IsDefault
+	}
 	if request.Status != nil {
-		if *request.Status != "active" && *request.Status != "inactive" {
-			return fiber.NewError(fiber.StatusBadRequest, "Status harus active atau inactive")
+		status, err := normalizeStatus(*request.Status)
+		if err != nil {
+			return err
 		}
-		category.Status = *request.Status
+		category.Status = status
 	}
 
 	if err := u.Repo.Save(category); err != nil {
@@ -150,13 +213,13 @@ func (u *categoryUseCase) Update(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
 	}
 
-	u.Audit.Record(c, "categories", "update_category", category.ID.String(), "success", map[string]any{"name": category.Name})
+	u.Audit.Record(c, entity.AuditModuleSettings, "update_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
 	return helper.OK(c, "Kategori berhasil diperbarui", category)
 }
 
 // Delete handles DELETE /v1/admin/categories/:id. Categories referenced by
-// documents (or default contact cards with FAQs) are protected with 409.
+// documents or FAQs are protected with 409.
 func (u *categoryUseCase) Delete(c *fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
@@ -191,7 +254,7 @@ func (u *categoryUseCase) Delete(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus kategori")
 	}
 
-	u.Audit.Record(c, "categories", "delete_category", id.String(), "success", map[string]any{"name": category.Name})
+	u.Audit.Record(c, entity.AuditModuleSettings, "delete_category", id.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
 	return helper.OK(c, "Kategori berhasil dihapus", nil)
 }
@@ -207,12 +270,30 @@ func (u *categoryUseCase) PortalContacts(c *fiber.Ctx) error {
 	contacts := make([]ContactCard, 0, len(categories))
 	for _, category := range categories {
 		contacts = append(contacts, ContactCard{
-			ID:          category.ID,
-			Name:        category.Name,
-			Description: category.Description,
-			Phone:       category.Phone,
+			ID:           category.ID,
+			Code:         category.Code,
+			Name:         category.Name,
+			ContactName:  category.ContactName,
+			Description:  category.Description,
+			Phone:        category.Phone,
+			ServiceHours: category.ServiceHours,
+			Color:        category.Color,
+			Icon:         category.Icon,
+			IsDefault:    category.IsDefault,
 		})
 	}
 
 	return helper.OK(c, "ok", contacts)
+}
+
+// normalizeStatus validates the categories.status enum (AKTIF | NONAKTIF).
+func normalizeStatus(status string) (string, error) {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "", entity.CategoryActive, "ACTIVE":
+		return entity.CategoryActive, nil
+	case entity.CategoryInactive, "INACTIVE":
+		return entity.CategoryInactive, nil
+	default:
+		return "", fiber.NewError(fiber.StatusBadRequest, "Status harus AKTIF atau NONAKTIF")
+	}
 }

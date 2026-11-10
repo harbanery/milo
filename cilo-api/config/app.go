@@ -84,7 +84,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 
 	// FAQ MODULE
 	faqRepository := faq.NewFaqRepository(config.Log, config.DB)
-	faqUseCase := faq.NewFaqUseCase(config.DB, config.Log, config.Validate, faqRepository, auditUseCase)
+	faqUseCase := faq.NewFaqUseCase(config.DB, config.Log, config.Validate, faqRepository, geminiClient, auditUseCase)
 	faqHandler := faq.NewFaqHandler(faqUseCase)
 
 	// CONVERSATION MODULE

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -16,8 +16,26 @@ import { formatTanggal } from "@/utils/helpers";
 const sourceTypeLabels: Record<string, string> = {
   document: "Dokumen",
   faq: "FAQ",
-  contact: "Kontak",
 };
+
+// cilo.messages.source enum.
+const messageSourceLabels: Record<string, string> = {
+  SHORTCUT: "Pintasan",
+  CACHE: "Cache",
+  FAQ: "FAQ",
+  RAG: "RAG",
+  FALLBACK: "Fallback",
+};
+
+function citationLocation(citation: Citation): string {
+  return [
+    citation.page_number ? `Hal. ${citation.page_number}` : "",
+    citation.bab,
+    citation.pasal,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 function CitationList({ citations }: { citations: Citation[] }) {
   if (citations.length === 0) return null;
@@ -27,27 +45,23 @@ function CitationList({ citations }: { citations: Citation[] }) {
         Sumber Jawaban
       </p>
       {citations.map((citation, index) => (
-        <div key={citation.id} className="text-xs">
+        <div key={`${citation.source_id}-${citation.position}-${index}`} className="text-xs">
           <p className="font-medium text-slate-700">
-            [{index + 1}] {citation.title}
-            <span className="ml-2 font-normal text-slate-400">
-              {sourceTypeLabels[citation.source_type] ?? citation.source_type}
-              {citation.score ? ` · ${Math.round(citation.score * 100)}%` : ""}
-            </span>
+            [{index + 1}] {citation.document_title || "Tanpa Judul"}
+            {citation.document_version ? (
+              <span className="ml-2 font-normal text-slate-400">
+                {citation.document_version}
+              </span>
+            ) : null}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            {sourceTypeLabels[citation.source_type] ?? citation.source_type}
+            {citationLocation(citation) ? ` · ${citationLocation(citation)}` : ""}
           </p>
           {citation.snippet ? (
-            <p className="mt-0.5 line-clamp-2 text-slate-500">{citation.snippet}</p>
-          ) : null}
-          {citation.url ? (
-            <a
-              href={citation.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-0.5 inline-flex items-center gap-1 text-indigo-600 hover:underline"
-            >
-              <ExternalLink className="h-3 w-3" />
-              Lihat sumber
-            </a>
+            <p className="mt-0.5 line-clamp-3 text-slate-500">
+              {citation.snippet}
+            </p>
           ) : null}
         </div>
       ))}
@@ -123,28 +137,47 @@ export function ConversationDetailView() {
         <>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="text-base font-semibold text-slate-900">
-              {detail.conversation.title || "Tanpa Judul"}
+              {detail.conversation.code || "Percakapan"}
             </h2>
             <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <Badge tone="indigo">
-                {detail.conversation.user?.name ??
-                  detail.conversation.user_name ??
+                {detail.conversation.user_name ??
+                  detail.conversation.user_id ??
                   "Pengguna"}
               </Badge>
               <StatusBadge status={detail.conversation.status} />
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
-                {detail.conversation.message_count} pesan
+                {detail.conversation.total_messages} pesan
               </span>
-              {detail.conversation.category ? (
+              {detail.conversation.user_nik ? (
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
-                  {detail.conversation.category}
+                  NIK {detail.conversation.user_nik}
                 </span>
               ) : null}
-              <span>Dibuat {formatTanggal(detail.conversation.created_at)}</span>
-              <span>&middot;</span>
+              {detail.conversation.user_unit ? (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
+                  {detail.conversation.user_unit}
+                </span>
+              ) : null}
               <span>
-                Terakhir aktif {formatTanggal(detail.conversation.last_message_at)}
+                Dibuat {formatTanggal(detail.conversation.created_at)}
               </span>
+              {detail.conversation.started_at ? (
+                <>
+                  <span>&middot;</span>
+                  <span>
+                    Mulai {formatTanggal(detail.conversation.started_at)}
+                  </span>
+                </>
+              ) : null}
+              {detail.conversation.ended_at ? (
+                <>
+                  <span>&middot;</span>
+                  <span>
+                    Selesai {formatTanggal(detail.conversation.ended_at)}
+                  </span>
+                </>
+              ) : null}
             </div>
           </div>
 
@@ -157,7 +190,7 @@ export function ConversationDetailView() {
             ) : (
               <div className="space-y-5">
                 {detail.messages.map((message) => {
-                  const isUser = message.role === "user";
+                  const isUser = message.sender === "USER";
                   return (
                     <div
                       key={message.id}
@@ -170,15 +203,28 @@ export function ConversationDetailView() {
                             : "rounded-bl-md border border-slate-200 bg-white text-slate-700"
                         }`}
                       >
-                        {message.content}
+                        {message.text}
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-400">
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
                         <span>{formatTanggal(message.created_at)}</span>
+                        {!isUser && message.source ? (
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-500">
+                            {messageSourceLabels[message.source] ?? message.source}
+                          </span>
+                        ) : null}
+                        {!isUser && message.confidence > 0 ? (
+                          <span>
+                            keyakinan {Math.round(message.confidence * 100)}%
+                          </span>
+                        ) : null}
+                        {!isUser && message.latency_ms > 0 ? (
+                          <span>{message.latency_ms} ms</span>
+                        ) : null}
                         {!isUser ? (
-                          message.answered ? (
-                            <span className="text-emerald-600">Jawaban terverifikasi</span>
+                          message.unanswered ? (
+                            <span className="text-amber-600">Tidak terjawab</span>
                           ) : (
-                            <span className="text-amber-600">Jawaban fallback</span>
+                            <span className="text-emerald-600">Terjawab</span>
                           )
                         ) : null}
                       </div>

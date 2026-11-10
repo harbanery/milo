@@ -34,3 +34,6 @@ Thumbs.db
 .vscode/
 
 DROID*.md
+backup*.md
+logs.md
+**/docs/knowledge

@@ -1,7 +1,7 @@
 // Package ingest implements the background ingest pipeline of the merged
-// cilo-worker (DROID.md: "cilo-worker digabung ke cilo-api", SPEC section 5):
-// delete → remove chunks; ingest/reindex → download → parse → chunk → embed
-// → persist document_chunks + chunk_embeddings → update the document row.
+// cilo-worker (DROID.md: "cilo-worker digabung ke cilo-api"): delete → remove
+// chunks; ingest/reindex → download → parse → chunk → embed → persist into
+// document_chunks (embedding folded in, DROID.md) → update the document row.
 // It runs inside the cilo-api process as a goroutine consuming queue:ingest.
 package ingest
 
@@ -21,14 +21,6 @@ import (
 
 	"github.com/cilo-chatbot/cilo-api/entity"
 	"github.com/cilo-chatbot/cilo-api/helper"
-)
-
-// Document index statuses (SPEC section 2, table cilo.documents).
-const (
-	StatusPending    = "pending"
-	StatusProcessing = "processing"
-	StatusIndexed    = "indexed"
-	StatusFailed     = "failed"
 )
 
 // Job is the payload cilo-api pushes to the Redis list `queue:ingest`:
@@ -56,8 +48,7 @@ func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient) *S
 }
 
 // Process runs a single queue job. It never panics the consumer loop: every
-// error is logged, counted, and reflected on the document row as
-// index_status=failed.
+// error is logged, counted, and reflected on the document row as status=GAGAL.
 func (s *Service) Process(ctx context.Context, job Job) {
 	defer s.touch()
 
@@ -89,7 +80,7 @@ func (s *Service) RecordFailure() {
 	s.failed.Add(1)
 }
 
-// Stats returns the worker counters for the /health endpoint.
+// Stats returns the worker counters for the status endpoint.
 func (s *Service) Stats() (processed int64, failed int64, lastJobAt *time.Time) {
 	if t := s.lastJobAt.Load(); t != nil {
 		tt := *t
@@ -103,8 +94,8 @@ func (s *Service) touch() {
 	s.lastJobAt.Store(&now)
 }
 
-// processDelete removes all chunks of the document; chunk_embeddings rows are
-// removed by their ON DELETE CASCADE foreign keys (SPEC section 2).
+// processDelete removes all chunks of the document (embeddings live on the
+// chunk rows and go with them).
 func (s *Service) processDelete(ctx context.Context, job Job) error {
 	id, err := uuid.Parse(job.DocumentID)
 	if err != nil {
@@ -115,12 +106,12 @@ func (s *Service) processDelete(ctx context.Context, job Job) error {
 	if res.Error != nil {
 		return fmt.Errorf("delete chunks: %w", res.Error)
 	}
-	s.log.Infof("document=%s deleted %d chunks (embeddings removed by cascade)", id, res.RowsAffected)
+	s.log.Infof("document=%s deleted %d chunks", id, res.RowsAffected)
 	return nil
 }
 
-// processIngest loads the document, marks it processing, runs the pipeline
-// and marks it indexed; on any error the document is marked failed.
+// processIngest loads the document, marks it DIPROSES, runs the pipeline and
+// marks it AKTIF; on any error the document is marked GAGAL.
 func (s *Service) processIngest(ctx context.Context, job Job) error {
 	id, err := uuid.Parse(job.DocumentID)
 	if err != nil {
@@ -132,35 +123,41 @@ func (s *Service) processIngest(ctx context.Context, job Job) error {
 		return fmt.Errorf("load document: %w", err)
 	}
 
-	if err := s.updateStatus(ctx, id, StatusProcessing, nil); err != nil {
+	startedAt := time.Now()
+	if err := s.updateJobStatus(ctx, id, entity.IngestRunning, startedAt, nil, ""); err != nil {
+		s.log.Warnf("document=%s could not mark ingest_jobs running: %v", id, err)
+	}
+	if err := s.updateStatus(ctx, id, entity.DocumentProcessing); err != nil {
 		return fmt.Errorf("mark processing: %w", err)
 	}
 
 	if err := s.ingestDocument(ctx, &doc); err != nil {
-		if uerr := s.updateStatus(ctx, id, StatusFailed, nil); uerr != nil {
-			s.log.Errorf("document=%s could not set index_status=failed: %v", id, uerr)
+		if uerr := s.updateStatus(ctx, id, entity.DocumentFailed); uerr != nil {
+			s.log.Errorf("document=%s could not set status=GAGAL: %v", id, uerr)
 		}
+		s.updateJobStatus(ctx, id, entity.IngestFailed, startedAt, nil, err.Error())
 		s.notifyIndex(ctx, &doc, false, err)
 		return err
 	}
+	s.updateJobStatus(ctx, id, entity.IngestCompleted, startedAt, nil, "")
 	s.notifyIndex(ctx, &doc, true, nil)
 	return nil
 }
 
-// notifyIndex writes the admin notification row (cilo.notifications,
-// DROID.md admin menu 5) after an ingest job finishes. Failures are only
-// logged: a broken notification must never fail the ingest job itself.
+// notifyIndex writes the admin notification row (cilo.notifications, DROID.md
+// admin menu 5) after an ingest job finishes. Failures are only logged: a
+// broken notification must never fail the ingest job itself.
 func (s *Service) notifyIndex(ctx context.Context, doc *entity.Document, success bool, cause error) {
 	notification := &entity.Notification{
-		Type:       "index_failed",
+		Type:       entity.NotificationIndexFailed,
 		Title:      fmt.Sprintf("Indeks dokumen gagal: %s", doc.Title),
 		EntityType: "document",
 		EntityID:   &doc.ID,
 	}
 	if success {
-		notification.Type = "index_done"
+		notification.Type = entity.NotificationIndexDone
 		notification.Title = fmt.Sprintf("Dokumen siap dipakai: %s", doc.Title)
-		notification.Body = fmt.Sprintf("Dokumen \"%s\" selesai diindeks (%d potongan) dan siap dijawab chatbot.", doc.Title, doc.ChunkCount)
+		notification.Body = fmt.Sprintf("Dokumen \"%s\" selesai diindeks dan siap dijawab chatbot.", doc.Title)
 	} else {
 		detail := "kesalahan tidak diketahui"
 		if cause != nil {
@@ -176,7 +173,7 @@ func (s *Service) notifyIndex(ctx context.Context, doc *entity.Document, success
 
 // ingestDocument runs the happy path of the pipeline (SPEC section 5).
 func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) error {
-	// Clear previous chunks so retries/reindex are idempotent (embeddings cascade).
+	// Clear previous chunks so retries/reindex are idempotent.
 	if res := s.db.WithContext(ctx).Where("document_id = ?", doc.ID).Delete(&entity.DocumentChunk{}); res.Error != nil {
 		return fmt.Errorf("clear old chunks: %w", res.Error)
 	}
@@ -188,7 +185,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	}
 	s.log.Debugf("document=%s downloaded %s (%d bytes)", doc.ID, doc.FileName, len(data))
 
-	// 2. Parse by file_type with mime_type fallback.
+	// 2. Parse by file name extension with mime_type fallback.
 	text, err := s.parseDocument(doc, data)
 	if err != nil {
 		return err
@@ -202,7 +199,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	}
 	s.log.Infof("document=%s parsed %d chars into %d chunks", doc.ID, len(text), len(chunks))
 
-	// 4. Embed in batches of <=32 (768-dim float32 vectors).
+	// 4. Embed in batches of <=32 (768-dim float32 vectors, LLM-2).
 	embeddings, err := s.gemini.EmbedBatch(ctx, chunks)
 	if err != nil {
 		return fmt.Errorf("embedding: %w", err)
@@ -211,55 +208,39 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 		return fmt.Errorf("embedding count mismatch: got %d want %d", len(embeddings), len(chunks))
 	}
 
-	// 5. Persist chunks + embeddings atomically (IDs generated in-app).
-	now := time.Now()
+	// 5. Persist chunks with their embeddings (DROID.md: embedding column on
+	// document_chunks).
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		chunkRows := make([]entity.DocumentChunk, len(chunks))
-		embeddingRows := make([]entity.ChunkEmbedding, len(chunks))
+		rows := make([]entity.DocumentChunk, len(chunks))
 		for i, content := range chunks {
-			chunkID := uuid.New()
-			chunkRows[i] = entity.DocumentChunk{
-				ID:         chunkID,
+			rows[i] = entity.DocumentChunk{
+				ID:         uuid.New(),
 				DocumentID: doc.ID,
 				ChunkIndex: i,
 				Content:    content,
 				TokenCount: estimateTokens(content),
-			}
-			embeddingRows[i] = entity.ChunkEmbedding{
-				ID:         uuid.New(),
-				ChunkID:    chunkID,
-				DocumentID: doc.ID,
 				Embedding:  pgvector.NewVector(embeddings[i]),
 			}
 		}
-		if err := tx.CreateInBatches(chunkRows, 200).Error; err != nil {
-			return fmt.Errorf("insert document_chunks: %w", err)
-		}
-		if err := tx.CreateInBatches(embeddingRows, 200).Error; err != nil {
-			return fmt.Errorf("insert chunk_embeddings: %w", err)
-		}
-		return nil
+		return tx.CreateInBatches(rows, 200).Error
 	})
 	if err != nil {
 		return fmt.Errorf("persist chunks: %w", err)
 	}
 
-	// 6. Mark the document indexed.
-	if err := s.updateStatus(ctx, doc.ID, StatusIndexed, map[string]any{
-		"chunk_count": len(chunks),
-		"indexed_at":  now,
-	}); err != nil {
-		return fmt.Errorf("mark indexed: %w", err)
+	// 6. Mark the document AKTIF.
+	if err := s.updateStatus(ctx, doc.ID, entity.DocumentActive); err != nil {
+		return fmt.Errorf("mark active: %w", err)
 	}
 
 	s.log.Infof("document=%s indexed successfully (%d chunks)", doc.ID, len(chunks))
 	return nil
 }
 
-// parseDocument picks a parser from file_type (extension) with mime_type
+// parseDocument picks a parser from the file extension with mime_type
 // fallback (SPEC section 5). Legacy .doc is not parseable → failed with log.
 func (s *Service) parseDocument(doc *entity.Document, data []byte) (string, error) {
-	kind := fileKind(doc.FileType, doc.MimeType)
+	kind := fileKind(doc.FileName, doc.MimeType)
 	switch kind {
 	case "pdf":
 		return helper.ParsePDF(data)
@@ -272,17 +253,19 @@ func (s *Service) parseDocument(doc *entity.Document, data []byte) (string, erro
 	case "doc":
 		return "", errors.New("legacy .doc is not supported; convert the file to .docx or .pdf and upload again")
 	case "":
-		return "", errors.New("document has no file_type/mime_type to pick a parser")
+		return "", errors.New("document has no file extension/mime_type to pick a parser")
 	default:
 		return "", fmt.Errorf("unsupported file type %q", kind)
 	}
 }
 
-// fileKind normalizes the extension, falling back to the mime type.
-func fileKind(fileType, mimeType string) string {
-	ext := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(fileType, ".")))
-	if ext != "" {
-		return ext
+// fileKind normalizes the file extension, falling back to the mime type.
+func fileKind(fileName, mimeType string) string {
+	if idx := strings.LastIndex(fileName, "."); idx >= 0 && idx < len(fileName)-1 {
+		ext := strings.ToLower(strings.TrimSpace(fileName[idx+1:]))
+		if ext != "" {
+			return ext
+		}
 	}
 	return mimeToKind(mimeType)
 }
@@ -306,12 +289,40 @@ func mimeToKind(mimeType string) string {
 	}
 }
 
-func (s *Service) updateStatus(ctx context.Context, id uuid.UUID, status string, extra map[string]any) error {
-	updates := map[string]any{"index_status": status}
-	for k, v := range extra {
-		updates[k] = v
+func (s *Service) updateStatus(ctx context.Context, id uuid.UUID, status string) error {
+	return s.db.WithContext(ctx).Model(&entity.Document{}).Where("id = ?", id).
+		Updates(map[string]any{"status": status, "updated_at": time.Now()}).Error
+}
+
+// updateJobStatus reflects the run on the newest ingest_jobs row for the
+// document (DROID.md ingest_jobs history).
+func (s *Service) updateJobStatus(ctx context.Context, documentID uuid.UUID, status string, startedAt time.Time, attempt *int16, errorMessage string) error {
+	var job entity.IngestJob
+	err := s.db.WithContext(ctx).
+		Where("document_id = ?", documentID).
+		Order("created_at DESC").
+		First(&job).Error
+	if err != nil {
+		// No job row recorded (e.g. direct reindex call): create one.
+		job = entity.IngestJob{DocumentID: documentID}
 	}
-	return s.db.WithContext(ctx).Model(&entity.Document{}).Where("id = ?", id).Updates(updates).Error
+
+	job.Status = status
+	job.ErrorMessage = errorMessage
+	if job.Attempt < 1 {
+		job.Attempt = 1
+	}
+	if job.StartedAt == nil {
+		job.StartedAt = &startedAt
+	}
+	if status == entity.IngestCompleted || status == entity.IngestFailed {
+		now := time.Now()
+		job.FinishedAt = &now
+	}
+	if job.ID == uuid.Nil {
+		return s.db.WithContext(ctx).Create(&job).Error
+	}
+	return s.db.WithContext(ctx).Save(&job).Error
 }
 
 // estimateTokens approximates the token count (~4 chars per token).

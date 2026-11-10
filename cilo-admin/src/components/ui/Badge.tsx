@@ -27,16 +27,33 @@ export function Badge({
   );
 }
 
+// Status labels for the DROID.md enums (categories, documents, faqs,
+// conversations, audit_logs and notifications).
 const statusConfig: Record<string, { tone: BadgeTone; label: string }> = {
-  active: { tone: "emerald", label: "Aktif" },
-  inactive: { tone: "slate", label: "Tidak Aktif" },
-  pending: { tone: "amber", label: "Menunggu" },
-  processing: { tone: "sky", label: "Memproses" },
-  indexed: { tone: "emerald", label: "Terindeks" },
-  failed: { tone: "rose", label: "Gagal" },
-  success: { tone: "emerald", label: "Berhasil" },
-  open: { tone: "emerald", label: "Terbuka" },
-  closed: { tone: "slate", label: "Selesai" },
+  // categories.status, quick_chats.status
+  AKTIF: { tone: "emerald", label: "Aktif" },
+  NONAKTIF: { tone: "slate", label: "Tidak Aktif" },
+  // documents.status
+  PERLU_DIPROSES: { tone: "amber", label: "Perlu Diproses" },
+  DIPROSES: { tone: "sky", label: "Diproses" },
+  GAGAL: { tone: "rose", label: "Gagal" },
+  // faqs.status
+  PERLU_TINJAUAN: { tone: "amber", label: "Perlu Tinjauan" },
+  // conversations.status
+  TERJAWAB: { tone: "emerald", label: "Terjawab" },
+  SEBAGIAN: { tone: "amber", label: "Sebagian" },
+  TIDAK_TERJAWAB: { tone: "rose", label: "Tidak Terjawab" },
+  // audit_logs.result
+  BERHASIL: { tone: "emerald", label: "Berhasil" },
+  // notifications.type
+  INDEKS_SELESAI: { tone: "emerald", label: "Indeks Selesai" },
+  INDEKS_GAGAL: { tone: "rose", label: "Indeks Gagal" },
+  FAQ_PERLU_TINJAUAN: { tone: "amber", label: "FAQ Perlu Tinjauan" },
+  SISTEM: { tone: "slate", label: "Sistem" },
+  // ingest_jobs.status
+  ANTRE: { tone: "amber", label: "Antre" },
+  BERJALAN: { tone: "sky", label: "Berjalan" },
+  SELESAI: { tone: "emerald", label: "Selesai" },
 };
 
 export function StatusBadge({ status }: { status?: string | null }) {

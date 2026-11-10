@@ -1,13 +1,16 @@
 import { create } from "zustand";
 import { getApiErrorMessage } from "@/lib/http";
 import { chatService } from "@/services/chat";
-import type { ChatMessage, FeedbackRating } from "@/types";
+import type { ChatMessage } from "@/types";
 import { generateId } from "@/utils/helpers";
 
 /**
  * Active conversation state for the portal chat screen.
- * - sendMessage: optimistic user bubble -> POST /v1/chat -> assistant reply.
+ * - sendMessage: optimistic user bubble -> POST /v1/chat -> assistant bubbles.
  * - loadConversation: hydrate history from GET /v1/chat/conversations/:id.
+ *
+ * The backend returns an ordered `bubbles` array (DROID.md): each element is
+ * rendered as its own bubble by the message list.
  */
 interface ChatState {
   conversationId: string | null;
@@ -18,7 +21,6 @@ interface ChatState {
   sendMessage: (question: string) => Promise<void>;
   loadConversation: (id: string) => Promise<void>;
   resetConversation: () => void;
-  rateMessage: (messageId: string, rating: FeedbackRating) => Promise<void>;
   clearError: () => void;
 }
 
@@ -39,7 +41,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       error: null,
       messages: [
         ...state.messages,
-        { id: tempId, role: "user", content: text, feedback: null },
+        { id: tempId, sender: "USER", text, bubbles: undefined },
       ],
     }));
 
@@ -55,13 +57,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           ...state.messages,
           {
             id: reply.message_id,
-            role: "assistant",
-            content: reply.answer,
-            answered: reply.answered,
+            sender: reply.sender ?? "BOT",
+            text: reply.answer,
             source: reply.source ?? null,
+            confidence: reply.confidence,
+            unanswered: !reply.answered,
+            bubbles: reply.bubbles ?? [],
             citations: reply.citations ?? [],
-            fallback: reply.fallback ?? null,
-            feedback: null,
+            created_at: reply.created_at,
           },
         ],
       }));
@@ -84,8 +87,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         conversationId: id,
         messages: detail.messages.map((message) => ({
           ...message,
+          bubbles: message.bubbles ?? [],
           citations: message.citations ?? [],
-          feedback: message.feedback ?? null,
         })),
       });
     } catch (error) {
@@ -98,27 +101,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   resetConversation: () => {
     set({ conversationId: null, messages: [], error: null });
-  },
-
-  rateMessage: async (messageId, rating) => {
-    const previous =
-      get().messages.find((message) => message.id === messageId)?.feedback ?? null;
-    // Optimistic highlight, reverted on failure.
-    set((state) => ({
-      messages: state.messages.map((message) =>
-        message.id === messageId ? { ...message, feedback: rating } : message,
-      ),
-    }));
-    try {
-      await chatService.feedback({ message_id: messageId, rating });
-    } catch (error) {
-      set((state) => ({
-        messages: state.messages.map((message) =>
-          message.id === messageId ? { ...message, feedback: previous } : message,
-        ),
-        error: getApiErrorMessage(error, "Gagal mengirim penilaian."),
-      }));
-    }
   },
 
   clearError: () => set({ error: null }),

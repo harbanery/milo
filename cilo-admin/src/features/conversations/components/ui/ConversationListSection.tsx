@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/Input";
 import { Notice } from "@/components/ui/Notice";
 import { Pagination } from "@/components/ui/Pagination";
 import { Spinner } from "@/components/ui/Spinner";
+import { StatusBadge } from "@/components/ui/Badge";
 import {
   Table,
   TableBody,
@@ -20,10 +21,10 @@ import { getErrorMessage } from "@/lib/http";
 import { listConversations } from "@/services/conversations";
 import type { Conversation, PaginationMeta } from "@/types";
 import { PAGE_SIZE } from "@/utils/config/variables";
-import { formatTanggal, shortId } from "@/utils/helpers";
+import { formatTanggal } from "@/utils/helpers";
 
 function conversationUserName(conversation: Conversation): string {
-  return conversation.user?.name ?? conversation.user_name ?? "-";
+  return conversation.user_name ?? "-";
 }
 
 export function ConversationListSection() {
@@ -91,7 +92,7 @@ export function ConversationListSection() {
           <div className="w-full max-w-sm">
             <Input
               name="conversation-search"
-              placeholder="Cari judul atau pengguna..."
+              placeholder="Cari kode, nama, atau NIK pengguna..."
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
             />
@@ -121,11 +122,12 @@ export function ConversationListSection() {
             <Table>
               <TableHead
                 columns={[
-                  "ID Percakapan",
+                  "Kode",
                   "Pengguna",
-                  "Waktu",
+                  "Unit",
+                  "Mulai",
                   "Jumlah Pesan",
-                  "Kategori",
+                  "Status",
                   "Aksi",
                 ]}
               />
@@ -134,20 +136,28 @@ export function ConversationListSection() {
                   <TableRow key={conversation.id}>
                     <TableCell>
                       <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-600">
-                        {shortId(conversation.id)}
+                        {conversation.code || "-"}
                       </span>
                     </TableCell>
                     <TableCell className="font-medium text-slate-800">
-                      {conversationUserName(conversation)}
+                      <p>{conversationUserName(conversation)}</p>
+                      <p className="text-xs font-normal text-slate-400">
+                        {conversation.user_nik ?? "-"}
+                      </p>
+                    </TableCell>
+                    <TableCell className="text-slate-500">
+                      {conversation.user_unit ?? "-"}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-slate-500">
-                      {formatTanggal(conversation.last_message_at)}
+                      {formatTanggal(
+                        conversation.started_at ?? conversation.created_at
+                      )}
                     </TableCell>
                     <TableCell className="text-slate-500">
-                      {conversation.message_count}
+                      {conversation.total_messages}
                     </TableCell>
-                    <TableCell className="text-slate-500">
-                      {conversation.category ?? "-"}
+                    <TableCell>
+                      <StatusBadge status={conversation.status} />
                     </TableCell>
                     <TableCell>
                       <button

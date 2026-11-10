@@ -22,6 +22,8 @@ export function listDocuments(
   return apiGetList<DocumentItem>("/admin/documents", params);
 }
 
+// The backend returns the document object directly (not wrapped), so no
+// `{ document: ... }` unwrapping is needed here.
 export async function createDocument(
   input: DocumentPayload & { file: File }
 ): Promise<DocumentItem> {
@@ -33,31 +35,25 @@ export async function createDocument(
   if (input.description) {
     form.append("description", input.description);
   }
-  const result = await apiPost<{ document: DocumentItem }>(
-    "/admin/documents",
-    form
-  );
-  return result.document;
+  return apiPost<DocumentItem>("/admin/documents", form);
 }
 
 export async function updateDocument(
   id: string,
   payload: Partial<DocumentPayload>
 ): Promise<DocumentItem> {
-  const result = await apiPut<{ document: DocumentItem }>(
-    `/admin/documents/${id}`,
-    payload
-  );
-  return result.document;
+  return apiPut<DocumentItem>(`/admin/documents/${id}`, payload);
 }
 
 export function deleteDocument(id: string): Promise<void> {
   return apiDelete(`/admin/documents/${id}`);
 }
 
-export async function reindexDocument(id: string): Promise<DocumentItem> {
-  const result = await apiPost<{ document: DocumentItem }>(
+/** POST /:id/reindex returns `{ document_id, status }`, not the document. */
+export async function reindexDocument(
+  id: string
+): Promise<{ document_id: string; status: string }> {
+  return apiPost<{ document_id: string; status: string }>(
     `/admin/documents/${id}/reindex`
   );
-  return result.document;
 }

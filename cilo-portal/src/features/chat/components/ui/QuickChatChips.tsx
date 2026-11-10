@@ -41,10 +41,10 @@ export function QuickChatChips({
             key={chip.id}
             type="button"
             onClick={() => onPick(chip)}
-            title={chip.prompt}
+            title={chip.message}
             className="shrink-0 whitespace-nowrap rounded-full border border-indigo-100 bg-white px-4 py-2 text-xs font-medium text-indigo-700 shadow-sm transition-colors hover:border-indigo-300 hover:bg-indigo-50"
           >
-            {chip.label}
+            {chip.title}
           </button>
         ))
       ) : (
@@ -53,7 +53,7 @@ export function QuickChatChips({
             key={chip.id}
             className="shrink-0 whitespace-nowrap rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-600 shadow-sm"
           >
-            {chip.label}
+            {chip.title}
           </span>
         ))
       )}

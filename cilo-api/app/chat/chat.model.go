@@ -8,81 +8,99 @@ import (
 	"github.com/cilo-chatbot/cilo-api/entity"
 )
 
+// Bubble types of the ordered `bubbles` array (DROID.md: each part of a chat
+// response is its own separate bubble).
+const (
+	BubbleText       = "text"
+	BubbleQuickChats = "quick_chats"
+	BubbleContact    = "contact"
+)
+
 type ChatRequest struct {
 	ConversationID *string `json:"conversation_id"`
 	Message        string  `json:"message" validate:"required"`
 }
 
+// Bubble is one entry of the ordered response bubbles. Type=text carries the
+// answer/apology/hint text; Type=quick_chats carries the "Fitur Quick Chat"
+// chips; Type=contact carries the Human Capital hint plus the contact card.
+type Bubble struct {
+	Type       string             `json:"type"`
+	Text       string             `json:"text,omitempty"`
+	QuickChats []entity.QuickChat `json:"quick_chats,omitempty"`
+	Contact    *ContactCardData   `json:"contact,omitempty"`
+}
+
+// ContactCardData is the SDM/HR contact card (DROID.md contact_card).
+type ContactCardData struct {
+	CategoryName string `json:"category_name"`
+	ContactName  string `json:"contact_name"`
+	Phone        string `json:"phone"`
+	ServiceHours string `json:"service_hours"`
+	Description  string `json:"description"`
+}
+
+// CitationData is the citation chip payload.
 type CitationData struct {
-	SourceType string  `json:"source_type"`
-	SourceID   string  `json:"source_id,omitempty"`
-	Title      string  `json:"title"`
-	Snippet    string  `json:"snippet"`
-	URL        string  `json:"url"`
-	Score      float64 `json:"score"`
+	SourceType      string  `json:"source_type"`
+	SourceID        string  `json:"source_id,omitempty"`
+	DocumentTitle   string  `json:"document_title,omitempty"`
+	DocumentVersion string  `json:"document_version,omitempty"`
+	PageNumber      int     `json:"page_number,omitempty"`
+	Bab             string  `json:"bab,omitempty"`
+	Pasal           string  `json:"pasal,omitempty"`
+	Title           string  `json:"title"`
+	Snippet         string  `json:"snippet"`
+	URL             string  `json:"url,omitempty"`
+	Score           float64 `json:"score"`
 }
 
+// ChatResponse is the POST /v1/chat and POST /v1/mobile/chat payload. The
+// ordered `bubbles` array drives the UI (each element rendered as its own
+// bubble); `answer` carries the same texts joined for plain-text clients.
 type ChatResponse struct {
-	ConversationID string         `json:"conversation_id"`
-	MessageID      string         `json:"message_id"`
-	Answer         string         `json:"answer"`
-	Answered       bool           `json:"answered"`
-	Source         string         `json:"source"`
-	Citations      []CitationData `json:"citations"`
-	Fallback       *FallbackData  `json:"fallback,omitempty"`
+	ConversationID string           `json:"conversation_id"`
+	MessageID      string           `json:"message_id"`
+	Sender         string           `json:"sender"`
+	Answer         string           `json:"answer"`
+	Answered       bool             `json:"answered"`
+	Source         string           `json:"source"`
+	Confidence     float64          `json:"confidence"`
+	Bubbles        []Bubble         `json:"bubbles"`
+	Citations      []CitationData   `json:"citations"`
+	ContactCard    *ContactCardData `json:"contact_card"`
+	CreatedAt      time.Time        `json:"created_at"`
 }
 
-// FallbackData is the structured unanswered bubble served by the backend
-// (DROID.md): an apology quoting the question, a quick-chat hint, the active
-// quick chats, and the Human Capital ticket/contact hint. Rich clients
-// render these four parts as one bubble; plain-text clients use Answer
-// (the same parts joined by blank lines).
-type FallbackData struct {
-	Apology       string             `json:"apology"`
-	QuickChatHint string             `json:"quick_chat_hint"`
-	ContactHint   string             `json:"contact_hint"`
-	QuickChats    []entity.QuickChat `json:"quick_chats"`
-	Contact       *FallbackContact   `json:"contact,omitempty"`
-}
-
-// FallbackContact is the SDM/HR contact card of the fallback bubble.
-type FallbackContact struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Phone       string `json:"phone"`
-}
-
-// cachedAnswer is the Redis-cached answer payload (TTL 600s). Source keeps
-// the original generation source (faq/rag) for reference; messages served
-// from cache are tagged source=cache.
+// cachedAnswer is the Redis-cached answer payload (TTL 600s).
 type cachedAnswer struct {
-	Answer    string         `json:"answer"`
-	Answered  bool           `json:"answered"`
-	Source    string         `json:"source"`
-	Citations []CitationData `json:"citations"`
-	Fallback  *FallbackData  `json:"fallback,omitempty"`
+	Answer      string           `json:"answer"`
+	Answered    bool             `json:"answered"`
+	Source      string           `json:"source"`
+	Confidence  float64          `json:"confidence"`
+	Bubbles     []Bubble         `json:"bubbles"`
+	Citations   []CitationData   `json:"citations"`
+	ContactCard *ContactCardData `json:"contact_card,omitempty"`
 }
 
 // VectorResult is one row of the pgvector similarity search.
 type VectorResult struct {
-	ID            uuid.UUID
-	DocumentID    uuid.UUID
-	ChunkIndex    int
-	Content       string
-	DocumentTitle string
-	DocumentURL   string
-	Score         float64
+	ID              uuid.UUID
+	DocumentID      uuid.UUID
+	DocumentTitle   string
+	DocumentVersion string
+	DocumentURL     string
+	CategoryID      *uuid.UUID
+	ChunkIndex      int
+	PageNumber      int
+	Bab             string
+	Pasal           string
+	Content         string
+	Score           float64
 }
 
-type FeedbackRequest struct {
-	MessageID string `json:"message_id" validate:"required,uuid"`
-	Rating    string `json:"rating" validate:"required,oneof=up down"`
-}
-
-// WelcomeResponse is the GET /v1/portal/welcome payload (DROID.md:
-// new-conversation opening messages + quick chats, served by the backend so
-// the frontend does not hardcode the texts).
+// WelcomeResponse is the GET /v1/portal/welcome and GET /v1/mobile/welcome
+// payload (DROID.md: new-conversation opening messages + quick chats).
 type WelcomeResponse struct {
 	Greeting   string             `json:"greeting"`
 	Intro      string             `json:"intro"`
@@ -91,15 +109,25 @@ type WelcomeResponse struct {
 
 type ChatHistoryItem struct {
 	ID            uuid.UUID  `json:"id"`
+	Code          string     `json:"code"`
 	Title         string     `json:"title"`
+	Status        string     `json:"status"`
 	LastMessageAt *time.Time `json:"last_message_at"`
 	MessageCount  int        `json:"message_count"`
 }
 
+// MessageItem is a stored message plus its citations for history replay.
 type MessageItem struct {
-	entity.Message
-	Citations []CitationData `json:"citations"`
-	Feedback  *string        `json:"feedback"`
+	ID         uuid.UUID      `json:"id"`
+	Sender     string         `json:"sender"`
+	Text       string         `json:"text"`
+	Source     string         `json:"source"`
+	Confidence float64        `json:"confidence"`
+	Unanswered bool           `json:"unanswered"`
+	CacheHit   bool           `json:"cache_hit"`
+	CreatedAt  time.Time      `json:"created_at"`
+	Bubbles    []Bubble       `json:"bubbles"`
+	Citations  []CitationData `json:"citations"`
 }
 
 type ConversationDetailResponse struct {

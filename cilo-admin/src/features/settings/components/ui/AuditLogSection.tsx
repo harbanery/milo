@@ -22,26 +22,27 @@ import type { AuditLog, PaginationMeta } from "@/types";
 import { PAGE_SIZE } from "@/utils/config/variables";
 import { formatTanggal } from "@/utils/helpers";
 
+// cilo.audit_logs.module enum.
 const MODULE_OPTIONS: SelectOption[] = [
-  { value: "documents", label: "Dokumen" },
-  { value: "faqs", label: "FAQ" },
-  { value: "categories", label: "Kategori" },
-  { value: "quick_chats", label: "Chat Cepat" },
-  { value: "settings", label: "Pengaturan" },
-  { value: "auth", label: "Autentikasi" },
+  { value: "PERCAKAPAN", label: "Percakapan" },
+  { value: "KNOWLEDGE_BASE", label: "Knowledge Base" },
+  { value: "PENGATURAN", label: "Pengaturan" },
+  { value: "SISTEM", label: "Sistem" },
 ];
 
+// cilo.audit_logs.result enum.
 const RESULT_OPTIONS: SelectOption[] = [
-  { value: "success", label: "Berhasil" },
-  { value: "failed", label: "Gagal" },
+  { value: "BERHASIL", label: "Berhasil" },
+  { value: "GAGAL", label: "Gagal" },
 ];
 
 const moduleLabels = new Map(
   MODULE_OPTIONS.map((option) => [option.value, option.label])
 );
 
-function auditUser(log: AuditLog): string {
-  return log.admin?.name ?? log.user?.name ?? "-";
+function auditTarget(log: AuditLog): string {
+  if (!log.entity_type && !log.entity_id) return "-";
+  return [log.entity_type, log.entity_id].filter(Boolean).join(" · ");
 }
 
 export function AuditLogSection() {
@@ -52,7 +53,7 @@ export function AuditLogSection() {
 
   const [query, setQuery] = useState({
     module: "",
-    status: "",
+    result: "",
     start: "",
     end: "",
     page: 1,
@@ -64,7 +65,7 @@ export function AuditLogSection() {
     let active = true;
     listAuditLogs({
       module: query.module || undefined,
-      status: query.status || undefined,
+      result: query.result || undefined,
       start: query.start || undefined,
       end: query.end || undefined,
       page: query.page,
@@ -113,12 +114,12 @@ export function AuditLogSection() {
             }
           />
           <Select
-            name="audit-status"
+            name="audit-result"
             placeholder="Semua Hasil"
             options={RESULT_OPTIONS}
-            value={query.status}
+            value={query.result}
             onChange={(event) =>
-              setQuery((prev) => ({ ...prev, status: event.target.value, page: 1 }))
+              setQuery((prev) => ({ ...prev, result: event.target.value, page: 1 }))
             }
           />
           <Input
@@ -164,7 +165,7 @@ export function AuditLogSection() {
         <>
           <Table>
             <TableHead
-              columns={["Waktu", "Pengguna", "Aktivitas", "Modul", "Hasil"]}
+              columns={["Waktu", "Aksi", "Modul", "Target", "IP", "Hasil"]}
             />
             <TableBody>
               {logs.map((log) => (
@@ -172,17 +173,20 @@ export function AuditLogSection() {
                   <TableCell className="whitespace-nowrap text-slate-500">
                     {formatTanggal(log.created_at)}
                   </TableCell>
-                  <TableCell className="font-medium text-slate-800">
-                    {auditUser(log)}
-                  </TableCell>
                   <TableCell className="font-mono text-xs text-slate-600">
                     {log.action}
                   </TableCell>
                   <TableCell className="text-slate-500">
                     {moduleLabels.get(log.module) ?? log.module}
                   </TableCell>
+                  <TableCell className="max-w-[16rem] truncate text-xs text-slate-500">
+                    {auditTarget(log)}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-xs text-slate-400">
+                    {log.ip ?? "-"}
+                  </TableCell>
                   <TableCell>
-                    <StatusBadge status={log.status} />
+                    <StatusBadge status={log.result} />
                   </TableCell>
                 </TableRow>
               ))}

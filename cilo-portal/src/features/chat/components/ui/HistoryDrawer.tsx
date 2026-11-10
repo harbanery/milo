@@ -130,7 +130,7 @@ export function HistoryDrawer({
                           active ? "text-indigo-700" : "text-slate-800",
                         )}
                       >
-                        {item.title || "Tanpa judul"}
+                        {item.title || item.code || "Percakapan baru"}
                       </p>
                       <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
                         <span>{formatRelativeTime(item.last_message_at)}</span>

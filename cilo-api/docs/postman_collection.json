@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Cilo API",
-    "description": "Koleksi Postman untuk Cilo API (chatbot HR RAG).\n\nCara pakai:\n1. Set variabel `base_url` (default http://localhost:3081).\n2. Jalankan request \"Login Admin\" — token otomatis tersimpan ke `admin_token`.\n3. Jalankan \"Login SSO (dev)\" — token otomatis tersimpan ke `user_token`.\n4. Semua request lain otomatis memakai token yang tersimpan.\n5. Folder Mobile: isi `mobile_token` dengan token eksternal C-Office (body {fullname, email, nik, userRole}) atau pakai `user_token` (ganti nilai bearer di request).\n\nSpesifikasi OpenAPI/Swagger: GET {{base_url}}/swagger (UI) dan {{base_url}}/swagger.json.",
+    "description": "Koleksi Postman untuk Cilo API (chatbot HR RAG, skema 14 tabel DROID.md).\n\nCara pakai:\n1. Set variabel `base_url` (default http://localhost:3081).\n2. Jalankan request \"Login Admin\" — token otomatis tersimpan ke `admin_token`.\n3. Jalankan \"Login SSO (dev)\" — token otomatis tersimpan ke `user_token`.\n4. Semua request lain otomatis memakai token yang tersimpan.\n5. Folder Mobile: isi `mobile_token` dengan token eksternal C-Office (body {fullname, email, nik, userRole}) atau pakai `user_token` (ganti nilai bearer di request).\n\nCatatan: respons chat mengirim `data.bubbles[]` (type: text | quick_chats | contact) yang dirender klien sebagai gelembung terpisah. Endpoint kirim pesan tersedia di `POST /v1/chat/messages` (kontrak DROID.md) dan alias `POST /v1/chat/`.\n\nSpesifikasi OpenAPI/Swagger: GET {{base_url}}/swagger (UI) dan {{base_url}}/swagger.json.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -72,7 +72,7 @@
             "auth": { "type": "noauth" },
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Budi Santoso\",\n  \"email\": \"budi@perusahaan.com\",\n  \"department\": \"HRD\",\n  \"position\": \"Staff\"\n}" },
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Budi Santoso\",\n  \"email\": \"budi@perusahaan.com\",\n  \"nik\": \"1990\",\n  \"unit\": \"HRD\"\n}" },
             "url": "{{base_url}}/v1/auth/sso"
           }
         },
@@ -99,7 +99,18 @@
       "name": "Chat",
       "item": [
         {
-          "name": "Kirim pesan (RAG)",
+          "name": "Kirim pesan (DROID.md /v1/chat/messages)",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Bagaimana prosedur pengajuan klaim kesehatan?\"\n}" },
+            "url": "{{base_url}}/v1/chat/messages",
+            "description": "Kontrak DROID.md. conversation_id null = sesi baru. Respons data.bubbles[] dirender klien sebagai gelembung terpisah (text / quick_chats / contact)."
+          }
+        },
+        {
+          "name": "Kirim pesan (alias /v1/chat)",
           "request": {
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
             "method": "POST",
@@ -116,7 +127,7 @@
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\n  \"message\": \"/salam\"\n}" },
-            "url": "{{base_url}}/v1/chat"
+            "url": "{{base_url}}/v1/chat/"
           }
         },
         {
@@ -134,16 +145,6 @@
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations/:id",
             "description": "Ganti :id dengan conversation_id dari response 'Kirim pesan'."
-          }
-        },
-        {
-          "name": "Feedback pesan (up/down)",
-          "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"message_id\": \"<uuid-message>\",\n  \"rating\": \"up\"\n}" },
-            "url": "{{base_url}}/v1/chat/feedback"
           }
         }
       ]
@@ -167,9 +168,9 @@
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}" },
+            "body": { "mode": "raw", "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}" },
             "url": "{{base_url}}/v1/mobile/chat",
-            "description": "conversation_id opsional (isi untuk melanjutkan percakapan). Alur sama dengan POST /v1/chat."
+            "description": "conversation_id null = sesi baru. Respons data.bubbles[] dirender sebagai gelembung terpisah. Alur sama dengan /v1/chat."
           }
         },
         {
@@ -186,16 +187,6 @@
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/conversations/:id"
-          }
-        },
-        {
-          "name": "Feedback pesan (up/down)",
-          "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"message_id\": \"<uuid-message>\",\n  \"rating\": \"up\"\n}" },
-            "url": "{{base_url}}/v1/mobile/feedback"
           }
         }
       ]
@@ -217,11 +208,12 @@
                   "formdata": [
                     { "key": "file", "type": "file", "src": [] },
                     { "key": "title", "value": "SOP Cuti Tahunan", "type": "text" },
+                    { "key": "category_id", "value": "<uuid-kategori>", "type": "text" },
                     { "key": "version", "value": "v1.0", "type": "text" },
                     { "key": "description", "value": "SOP pengajuan cuti tahunan", "type": "text" }
                   ]
                 },
-                "description": "Pilih file di tab Body (pdf/docx/xlsx/txt, maks 25MB). Status awal pending; worker ingest di dalam cilo-api mengindeksnya."
+                "description": "Pilih file di tab Body (pdf/doc/docx/xls/xlsx/txt, maks 25MB). Response berisi objek dokumen langsung (tanpa pembungkus). Status awal PERLU_DIPROSES + baris ingest_jobs ANTRE; worker ingest di dalam cilo-api memproses hingga AKTIF/GAGAL."
               }
             },
             { "name": "Detail dokumen", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/documents/:id" } },
@@ -247,7 +239,7 @@
               "request": {
                 "method": "POST",
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"question\": \"Berapa jatah cuti tahunan?\",\n  \"answer\": \"12 hari kerja per tahun sesuai kebijakan HR.\",\n  \"status\": \"active\"\n}" },
+                "body": { "mode": "raw", "raw": "{\n  \"question\": \"Berapa jatah cuti tahunan?\",\n  \"answer\": \"12 hari kerja per tahun sesuai kebijakan HR.\",\n  \"status\": \"AKTIF\"\n}" },
                 "url": "{{base_url}}/v1/admin/faqs"
               }
             },
@@ -257,7 +249,7 @@
               "request": {
                 "method": "PUT",
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"question\": \"Berapa jatah cuti tahunan?\",\n  \"answer\": \"12 hari kerja per tahun.\",\n  \"status\": \"active\"\n}" },
+                "body": { "mode": "raw", "raw": "{\n  \"question\": \"Berapa jatah cuti tahunan?\",\n  \"answer\": \"12 hari kerja per tahun.\",\n  \"status\": \"AKTIF\"\n}" },
                 "url": "{{base_url}}/v1/admin/faqs/:id"
               }
             },
@@ -274,7 +266,8 @@
         {
           "name": "Audit Logs",
           "item": [
-            { "name": "Daftar audit log", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/audit-logs?page=1&page_size=10" } }
+            { "name": "Daftar audit log", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/audit-logs?page=1&page_size=10" } },
+            { "name": "Filter modul & hasil", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/audit-logs?module=KNOWLEDGE_BASE&result=BERHASIL" } }
           ]
         },
         {
@@ -286,8 +279,9 @@
               "request": {
                 "method": "POST",
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Legal\",\n  \"description\": \"Kontrak dan kepatuhan\",\n  \"phone\": \"021-5555\",\n  \"status\": \"active\"\n}" },
-                "url": "{{base_url}}/v1/admin/categories"
+                "body": { "mode": "raw", "raw": "{\n  \"code\": \"KAT-005\",\n  \"name\": \"Legal\",\n  \"contact_name\": \"Ibu Sari Dewi\",\n  \"phone\": \"0812-5555-0001\",\n  \"service_hours\": \"Senin - Jumat, 08:00 - 17:00 WIB\",\n  \"description\": \"Kontrak dan kepatuhan\",\n  \"status\": \"AKTIF\",\n  \"color\": \"#1E3A8A\",\n  \"icon\": \"scale\",\n  \"is_default\": false\n}" },
+                "url": "{{base_url}}/v1/admin/categories",
+                "description": "code opsional (kosong = dibuat otomatis KAT-00x)."
               }
             },
             { "name": "Detail kategori", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/categories/:id" } },
@@ -296,7 +290,7 @@
               "request": {
                 "method": "PUT",
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Legal\",\n  \"phone\": \"021-5556\"\n}" },
+                "body": { "mode": "raw", "raw": "{\n  \"contact_name\": \"Ibu Sari Dewi\",\n  \"phone\": \"0812-5555-0002\",\n  \"status\": \"AKTIF\"\n}" },
                 "url": "{{base_url}}/v1/admin/categories/:id"
               }
             },
@@ -312,9 +306,9 @@
               "request": {
                 "method": "POST",
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"label\": \"Jam kerja\",\n  \"prompt\": \"Apa jam kerja kantor?\",\n  \"shortcut\": \"/jam-kerja\",\n  \"answer\": \"Jam kerja kantor: Senin–Jumat 08.00–17.00 WIB.\",\n  \"sort_order\": 8,\n  \"status\": \"active\"\n}" },
+                "body": { "mode": "raw", "raw": "{\n  \"category_id\": null,\n  \"shortcut\": \"/jam-kerja\",\n  \"title\": \"Jam kerja\",\n  \"message\": \"Jam kerja kantor: Senin-Jumat 08.00-17.00 WIB.\",\n  \"status\": \"AKTIF\"\n}" },
                 "url": "{{base_url}}/v1/admin/quick-chats",
-                "description": "shortcut opsional (unik, diawali /, lowercase); wajib diisi answer bila shortcut diisi."
+                "description": "shortcut opsional (unik, diawali /, lowercase). title = label chip di portal; message = pertanyaan/balasan instan."
               }
             },
             {
@@ -322,7 +316,7 @@
               "request": {
                 "method": "PUT",
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"label\": \"Jam kerja\",\n  \"prompt\": \"Apa jam kerja kantor sekarang?\",\n  \"shortcut\": \"/jam-kerja\",\n  \"answer\": \"Jam kerja kantor: Senin–Jumat 08.00–17.00 WIB.\",\n  \"status\": \"active\"\n}" },
+                "body": { "mode": "raw", "raw": "{\n  \"title\": \"Jam kerja\",\n  \"message\": \"Jam kerja kantor: Senin-Jumat 08.00-17.00 WIB.\",\n  \"shortcut\": \"/jam-kerja\",\n  \"status\": \"AKTIF\"\n}" },
                 "url": "{{base_url}}/v1/admin/quick-chats/:id"
               }
             },
@@ -330,16 +324,44 @@
           ]
         },
         {
-          "name": "Settings",
+          "name": "Quick Chat Categories",
+          "description": "Tag filter Master Chat Cepat (cilo.quick_chat_categories).",
           "item": [
-            { "name": "Semua pengaturan", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/settings" } },
+            { "name": "Daftar kategori chat cepat", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/quick-chat-categories" } },
             {
-              "name": "Ubah pengaturan",
+              "name": "Buat kategori chat cepat",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Kepegawaian\",\n  \"sort_order\": 1\n}" },
+                "url": "{{base_url}}/v1/admin/quick-chat-categories"
+              }
+            },
+            {
+              "name": "Ubah kategori chat cepat",
               "request": {
                 "method": "PUT",
                 "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"settings\": [\n    { \"key\": \"answer_threshold\", \"value\": \"55\" },\n    { \"key\": \"welcome_greeting\", \"value\": \"Halo, {first_name}! 👋\" },\n    { \"key\": \"welcome_intro\", \"value\": \"Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊\" }\n  ]\n}" },
-                "url": "{{base_url}}/v1/admin/settings"
+                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Kepegawaian & HR\",\n  \"sort_order\": 2\n}" },
+                "url": "{{base_url}}/v1/admin/quick-chat-categories/:id"
+              }
+            },
+            { "name": "Hapus kategori chat cepat", "request": { "method": "DELETE", "url": "{{base_url}}/v1/admin/quick-chat-categories/:id" } }
+          ]
+        },
+        {
+          "name": "Settings",
+          "description": "Baris tunggal cilo.system_settings (id selalu 1).",
+          "item": [
+            { "name": "Pengaturan sistem", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/settings" } },
+            {
+              "name": "Ubah pengaturan sistem",
+              "request": {
+                "method": "PUT",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{\n  \"threshold\": 85,\n  \"timeout_seconds\": 5,\n  \"page_size\": 10\n}" },
+                "url": "{{base_url}}/v1/admin/settings",
+                "description": "Semua field opsional. threshold 0-100, timeout_seconds 1-300, page_size 1-100."
               }
             }
           ]

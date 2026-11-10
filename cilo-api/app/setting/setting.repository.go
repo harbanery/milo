@@ -7,9 +7,13 @@ import (
 	"github.com/cilo-chatbot/cilo-api/entity"
 )
 
+// SettingRepository reads and writes the single system_settings row (id = 1).
 type SettingRepository interface {
-	FindAll() ([]entity.Setting, error)
-	FindByKey(key string) (*entity.Setting, error)
+	Get() (*entity.SystemSetting, error)
+	Save(setting *entity.SystemSetting) error
+	Threshold() int
+	TimeoutSeconds() int
+	PageSize() int
 }
 
 type settingRepository struct {
@@ -24,17 +28,49 @@ func NewSettingRepository(log *logrus.Logger, db *gorm.DB) SettingRepository {
 	}
 }
 
-func (r *settingRepository) FindAll() ([]entity.Setting, error) {
-	settings := []entity.Setting{}
-	err := r.DB.Order("key ASC").Find(&settings).Error
-	return settings, err
-}
+// defaults are used when the system_settings row is missing or zero-valued.
+const (
+	defaultThreshold      = 85
+	defaultTimeoutSeconds = 5
+	defaultPageSize       = 10
+)
 
-func (r *settingRepository) FindByKey(key string) (*entity.Setting, error) {
-	setting := new(entity.Setting)
-	err := r.DB.Where("key = ?", key).First(setting).Error
+func (r *settingRepository) Get() (*entity.SystemSetting, error) {
+	setting := new(entity.SystemSetting)
+	err := r.DB.Where("id = ?", 1).First(setting).Error
 	if err != nil {
 		return nil, err
 	}
 	return setting, nil
+}
+
+func (r *settingRepository) Save(setting *entity.SystemSetting) error {
+	return r.DB.Save(setting).Error
+}
+
+// Threshold returns the configured answer threshold (default 85).
+func (r *settingRepository) Threshold() int {
+	setting, err := r.Get()
+	if err != nil || setting.Threshold <= 0 {
+		return defaultThreshold
+	}
+	return setting.Threshold
+}
+
+// TimeoutSeconds returns the configured response timeout (default 5).
+func (r *settingRepository) TimeoutSeconds() int {
+	setting, err := r.Get()
+	if err != nil || setting.TimeoutSeconds <= 0 {
+		return defaultTimeoutSeconds
+	}
+	return setting.TimeoutSeconds
+}
+
+// PageSize returns the configured default page size (default 10).
+func (r *settingRepository) PageSize() int {
+	setting, err := r.Get()
+	if err != nil || setting.PageSize <= 0 {
+		return defaultPageSize
+	}
+	return setting.PageSize
 }

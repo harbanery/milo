@@ -23,7 +23,8 @@ Monorepo ini berisi 3 aplikasi yang masing-masing punya `Dockerfile` sendiri
   untuk Gemini (dapat `GEMINI_API_KEY`).
 
 > Catatan penting: `cilo-api` menjalankan migrasi (AutoMigrate) + seed otomatis saat
-> boot: membuat schema `cilo`, 15 tabel, admin awal, settings, kategori, dan quick chat.
+> boot: membuat schema `cilo`, **14 tabel** sesuai DROID.md, baris admin di `users`
+> (role ADMIN), satu baris `system_settings`, kategori, dan quick chat.
 > Proses background worker ingest (konsumen antrean `queue:ingest`) juga hidup di
 > dalam cilo-api. Pastikan akun DB punya hak `CREATE` pada database.
 
@@ -49,7 +50,7 @@ oleh siapa pun, termasuk superuser. Perbaiki sesuai jenis host database:
   berjalan — cek `SERVER_VERSION` dari dbcheck; ada tag pg16/pg17/pg18) dan
   pertahankan volume data lama, lalu redeploy. Setelah itu boot cilo-api: ia
   otomatis menjalankan `CREATE EXTENSION IF NOT EXISTS vector` dan membuat
-  tabel `cilo.chunk_embeddings`.
+  ke-14 tabel `cilo`.
 - **Database di VM Debian/Ubuntu (repo PGDG)**: pasang paketnya lalu boot ulang
   cilo-api (tanpa restart Postgres):
   ```bash
@@ -57,8 +58,9 @@ oleh siapa pun, termasuk superuser. Perbaiki sesuai jenis host database:
   ```
 
 cilo-api memang menjalankan `CREATE EXTENSION IF NOT EXISTS vector` otomatis
-saat boot; jika tetap gagal (mis. bukan superuser), jalankan manual sebagai
-superuser:
+saat boot; jika tetap gagal, boot cilo-api akan **berhenti dengan error**
+(pgvector wajib — tanpa vektor pencarian semantik tidak jalan), jadi perbaiki
+server DB-nya lebih dulu. Bila perlu jalankan manual sebagai superuser:
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
@@ -107,14 +109,26 @@ SSO_BASE_URL=
 SSO_API_KEY=
 CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>
 GEMINI_API_KEY=<api-key-google>              # LLM-1 (generatif, menjawab)
-GEMINI_MODEL=gemini-2.0-flash
+GEMINI_MODEL=gemini-flash-lite-latest        # LLM-1 (generatif); pakai alias -latest
 GEMINI_EMBEDDING_API_KEY=                    # LLM-2 (embedding, mencari); kosong = pakai GEMINI_API_KEY
-GEMINI_EMBEDDING_MODEL=text-embedding-004
+GEMINI_EMBEDDING_MODEL=gemini-embedding-001  # LLM-2; WAJIB 768 dimensi
 INGEST_WORKER_ENABLED=true                   # worker ingest background di dalam cilo-api
 ADMIN_EMAIL=admin@cilo.id
-ADMIN_PASSWORD=<password-admin-awal>
+ADMIN_PASSWORD=<password-admin-awal>         # dipakai bila ADMIN_PASSWORD_HASH kosong
+ADMIN_PASSWORD_HASH=                         # opsional (bcrypt); bila diisi MENANG atas ADMIN_PASSWORD
 CORS_ORIGINS=https://admin.domainmu.com,https://portal.domainmu.com
 ```
+
+> **Model embedding harus 768 dimensi** karena kolom `document_chunks.embedding`
+> dan `faqs.embedding` bertipe `vector(768)`. `gemini-embedding-001` memakai
+> Matryoshka, dan cilo-api otomatis mengirim `outputDimensionality: 768`; model
+> lain harus benar-benar 768-dim (hasilnya tetap divalidasi saat runtime).
+>
+> **Nama model generatif sebaiknya pakai alias `-latest`** (mis.
+> `gemini-flash-lite-latest`). Versi bernomor seperti `gemini-2.0-flash` dan
+> `gemini-2.5-flash-lite` bisa dihentikan Google sewaktu-waktu; bila itu terjadi
+> chat gagal dengan `gemini error 404 NOT_FOUND`. Cek model aktif di
+> https://ai.google.dev/gemini-api/docs/models
 
 6. (Opsional) Healthcheck: path `/health`.
 7. Deploy. Cek log: harus muncul migrasi + seed + `ingest worker loop started`
@@ -170,11 +184,15 @@ NEXT_PUBLIC_APP_NAME=Cilo
 2. Percakapan baru menampilkan alur bertahap (DROID.md): "Halo, Arif! 👋" →
    loading singkat → intro "Aku Cilo, asisten kepegawaianmu..." → loading →
    chip quick chat. Semua teks disajikan backend via `GET /v1/portal/welcome`.
-3. Kirim pesan "halo" → fallback/jawaban muncul. Coba juga pintasan `/salam`.
+3. Kirim pesan "halo" → muncul gelembung terpisah: permintaan maaf → hint quick
+   chat → blok **Fitur Quick Chat** → hint kontak SDM. Coba juga pintasan `/salam`
+   (dibalas instan, `usage_count` naik).
 4. Buka admin → login → Knowledge → unggah dokumen PDF kecil
-   → status berubah `pending` → `processing` → `indexed` (worker di dalam
-   cilo-api memproses; keberhasilan/gagalnya muncul di bel Notifikasi).
-5. Tanya isi dokumen di portal → jawaban muncul dengan chip **Sitasi**.
+   → status berubah `PERLU_DIPROSES` → `DIPROSES` → `AKTIF` (worker di dalam
+   cilo-api memproses; keberhasilan/gagalnya muncul di bel Notifikasi dan
+   dihitung di kartu "Worker Indeks" dashboard).
+5. Tanya isi dokumen di portal → jawaban muncul sebagai beberapa bubble (satu per
+   paragraf) + chip **Sitasi** bila ada sumber.
 6. Cek Percakapan & Audit Log di admin terisi.
 7. (Path mobile Flutter, DROID.md) Endpoint `/v1/mobile/*` menerima token
    eksternal C-Office (body `{fullname, email, nik, userRole}`, decode tanpa
@@ -189,8 +207,13 @@ NEXT_PUBLIC_APP_NAME=Cilo
 
 | Gejala | Penyebab umum |
 |---|---|
-| cilo-api gagal start / log: `extension "vector" is not available` | Biner pgvector tidak ada di server DB (level OS) — lihat langkah 1a Opsi A: ganti image ke `pgvector/pgvector:pg17` (samakan major version, jaga volume data) atau `apt-get install postgresql-17-pgvector` di VM. Cek cepat: `cd cilo-api && go run ./tools/dbcheck`. Setelah pgvector aktif, boot cilo-api berikutnya otomatis membuat tabel `chunk_embeddings`. |
-| Dokumen stuck `pending` | `INGEST_WORKER_ENABLED=false`, atau `REDIS_URL` salah. Cek log cilo-api baris `ingest worker loop started` dan `GET /v1/admin/worker` untuk statistik worker. |
+| cilo-api gagal start / log: `extension "vector" is not available` | Biner pgvector tidak ada di server DB (level OS) — lihat langkah 1a Opsi A: ganti image ke `pgvector/pgvector:pg17` (samakan major version, jaga volume data) atau `apt-get install postgresql-17-pgvector` di VM. Cek cepat: `cd cilo-api && go run ./tools/dbcheck`. pgvector wajib: cilo-api berhenti bila tidak tersedia. |
+| Dokumen stuck `PERLU_DIPROSES` | `INGEST_WORKER_ENABLED=false`, atau `REDIS_URL` salah. Cek log cilo-api baris `ingest worker loop started` dan `GET /v1/admin/worker` (atau kartu "Worker Indeks" di dashboard admin). |
+| Dokumen stuck `PERLU_DIPROSES` dan `ingest_jobs` tetap `ANTRE` walau worker jalan | Ada **konsumen lain** di `queue:ingest` yang sama, biasanya instance cilo-api lama/staging yang masih hidup dan menunjuk `REDIS_URL` produksi. `BRPOP` bersifat kompetitif: job diambil instance itu tetapi tidak diproses. Matikan instance tersebut, atau beri Redis/queue terpisah per environment (`REDIS_URL` berbeda), atau set `INGEST_WORKER_ENABLED=false` di instance yang tidak boleh memproses antrean. Verifikasi: `redis-cli client list` lalu lihat klien dengan `cmd=brpop`. |
+| Dokumen `GAGAL` dengan error dimensi embedding | `GEMINI_EMBEDDING_MODEL` tidak menghasilkan 768 dimensi. Pakai `gemini-embedding-001` (cilo-api memaksa `outputDimensionality: 768`) atau model lain yang benar-benar 768-dim. |
+| Dokumen `GAGAL` dengan error `BatchEmbedContentsRequest.requests[0].model: model is not specified` | Request batch embedding tidak mengirim `model` di tiap entri. Sudah diperbaiki di `helper/gemini.go`; update cilo-api ke versi terbaru. |
+| Chat gagal: `gemini error 404 NOT_FOUND: This model ... is no longer available` | `GEMINI_MODEL` menunjuk model yang sudah dihentikan Google. Ganti ke alias `-latest` (mis. `gemini-flash-lite-latest`) di `.env` lalu restart cilo-api. |
+| Login admin selalu 401 walau password benar | `ADMIN_EMAIL` di cilo-api tidak sama dengan yang kamu ketik, atau `ADMIN_PASSWORD_HASH` berisi hash bcrypt sehingga `ADMIN_PASSWORD` diabaikan. |
 | FE gagal panggil API (CORS) | `CORS_ORIGINS` belum memuat domain FE, atau FE masih memakai `localhost:3081` (perlu redeploy setelah ubah `NEXT_PUBLIC_API_URL`). |
 | Chat error 500 pada pertanyaan pertama | `GEMINI_API_KEY` salah/kadaluarsa (lihat log cilo-api). |
 | Upload dokumen gagal | `CLOUDINARY_URL` salah format `cloudinary://key:secret@name`. |

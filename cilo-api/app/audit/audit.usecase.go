@@ -2,6 +2,7 @@ package audit
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -36,23 +37,53 @@ func NewAuditUseCase(log *logrus.Logger, repo AuditRepository) AuditUseCase {
 	}
 }
 
+// buildAuditEntry assembles a DROID.md audit_logs row. targetID is stored in
+// entity_id; the module is normalized to one of the four documented enum
+// values and the status to BERHASIL/GAGAL.
 func buildAuditEntry(c *fiber.Ctx, module string, action string, targetID string, status string, detail map[string]any) entity.AuditLog {
 	entry := entity.AuditLog{
 		Action: action,
-		Module: module,
-		IP:     c.IP(),
-		Status: status,
+		Module: normalizeModule(module),
+		Result: normalizeResult(status),
 		Detail: "{}",
 	}
 	if targetID != "" {
-		entry.TargetID = &targetID
+		entry.EntityID = targetID
 	}
 	if detail != nil {
 		if encoded, err := json.Marshal(detail); err == nil {
 			entry.Detail = string(encoded)
 		}
 	}
+	if ip := strings.TrimSpace(c.IP()); ip != "" && ip != "0.0.0.0" {
+		entry.IP = &ip
+	}
 	return entry
+}
+
+// normalizeModule maps the internal module strings to the DROID.md enum
+// (PERCAKAPAN | KNOWLEDGE_BASE | PENGATURAN | SISTEM).
+func normalizeModule(module string) string {
+	switch strings.ToUpper(strings.TrimSpace(module)) {
+	case entity.AuditModuleConversation, "CONVERSATION", "CONVERSATIONS", "CHAT", "MESSAGE", "MESSAGES":
+		return entity.AuditModuleConversation
+	case entity.AuditModuleKnowledgeBase, "DOCUMENT", "DOCUMENTS", "FAQ", "FAQS", "KNOWLEDGE":
+		return entity.AuditModuleKnowledgeBase
+	case entity.AuditModuleSettings, "SETTING", "SETTINGS", "CATEGORY", "CATEGORIES", "QUICK_CHAT", "QUICK_CHATS", "MASTER":
+		return entity.AuditModuleSettings
+	default:
+		return entity.AuditModuleSystem
+	}
+}
+
+// normalizeResult maps status strings to BERHASIL/GAGAL.
+func normalizeResult(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "failed", "failure", "error", "gagal":
+		return entity.AuditResultFailed
+	default:
+		return entity.AuditResultSuccess
+	}
 }
 
 // Record writes an audit entry, deriving the actor from request claims.
@@ -61,11 +92,7 @@ func (u *auditUseCase) Record(c *fiber.Ctx, module string, action string, target
 
 	if claims := middleware.GetClaims(c); claims != nil {
 		if id, err := uuid.Parse(claims.Sub); err == nil {
-			if claims.Role == "admin" {
-				entry.AdminID = &id
-			} else {
-				entry.UserID = &id
-			}
+			entry.UserID = &id
 		}
 	}
 
@@ -77,7 +104,7 @@ func (u *auditUseCase) Record(c *fiber.Ctx, module string, action string, target
 // RecordAdmin writes an audit entry with an explicit admin actor.
 func (u *auditUseCase) RecordAdmin(c *fiber.Ctx, adminID uuid.UUID, module string, action string, targetID string, status string, detail map[string]any) {
 	entry := buildAuditEntry(c, module, action, targetID, status, detail)
-	entry.AdminID = &adminID
+	entry.UserID = &adminID
 
 	if err := u.Repo.Create(&entry); err != nil {
 		u.Log.Errorf("failed to write audit log %s/%s: %v", module, action, err)
@@ -91,9 +118,12 @@ func (u *auditUseCase) List(c *fiber.Ctx) error {
 	filter := AuditFilter{
 		Module:   c.Query("module"),
 		Action:   c.Query("action"),
-		Status:   c.Query("status"),
+		Result:   c.Query("result"),
 		Page:     page,
 		PageSize: pageSize,
+	}
+	if filter.Result == "" {
+		filter.Result = c.Query("status")
 	}
 
 	if start := c.Query("start"); start != "" {

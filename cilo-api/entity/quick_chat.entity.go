@@ -7,21 +7,26 @@ import (
 	"gorm.io/gorm"
 )
 
+// Quick chat status values (DROID.md quick_chats.status enum).
+const (
+	QuickChatActive   = "AKTIF"
+	QuickChatInactive = "NONAKTIF"
+)
+
+// QuickChat mirrors DROID.md table quick_chats: an instant-reply template
+// triggered by a "/" shortcut (shortcut unique, DROID.md flowchart step A.2).
+// Title is the chip label; Message is the instant reply text.
 type QuickChat struct {
-	ID     uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
-	Label  string    `gorm:"column:label;type:varchar(255);not null" json:"label"`
-	Prompt string    `gorm:"column:prompt;type:text;not null" json:"prompt"`
-	// Shortcut is the optional instant-reply command (must start with "/",
-	// lowercase). When a user sends exactly this command the chat replies
-	// instantly with Answer and increments UsageCount (DROID.md flowchart
-	// step A.2). Uniqueness of non-empty values is enforced by a partial
-	// unique index created at migration time; an empty shortcut means "no
-	// instant reply" and may repeat.
-	Shortcut   string    `gorm:"column:shortcut;type:varchar(40);default:''" json:"shortcut"`
-	Answer     string    `gorm:"column:answer;type:text;default:''" json:"answer"`
-	UsageCount int64     `gorm:"column:usage_count;type:bigint;default:0" json:"usage_count"`
-	SortOrder  int       `gorm:"column:sort_order;type:int;default:0" json:"sort_order"`
-	Status     string    `gorm:"column:status;type:varchar(20);default:active" json:"status"`
+	ID         uuid.UUID          `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	CategoryID *uuid.UUID         `gorm:"column:category_id;type:uuid;index" json:"category_id"`
+	Category   *QuickChatCategory `gorm:"foreignKey:CategoryID;constraint:OnDelete:SET NULL" json:"category,omitempty"`
+	// Shortcut starts with "/" and is unique (case-insensitive partial index
+	// created at migration time).
+	Shortcut   string    `gorm:"column:shortcut;type:varchar(40);not null" json:"shortcut"`
+	Title      string    `gorm:"column:title;type:varchar(255);not null" json:"title"`
+	Message    string    `gorm:"column:message;type:text;not null" json:"message"`
+	UsageCount int64     `gorm:"column:usage_count;type:integer;default:0" json:"usage_count"`
+	Status     string    `gorm:"column:status;type:varchar(20);default:AKTIF" json:"status"`
 	CreatedAt  time.Time `gorm:"column:created_at;type:timestamptz" json:"created_at"`
 	UpdatedAt  time.Time `gorm:"column:updated_at;type:timestamptz" json:"updated_at"`
 }

@@ -10,6 +10,11 @@ type QuickChatHandler interface {
 	Update(c *fiber.Ctx) error
 	Delete(c *fiber.Ctx) error
 	PortalList(c *fiber.Ctx) error
+
+	ListCategories(c *fiber.Ctx) error
+	CreateCategory(c *fiber.Ctx) error
+	UpdateCategory(c *fiber.Ctx) error
+	DeleteCategory(c *fiber.Ctx) error
 }
 
 type quickChatHandler struct {
@@ -40,4 +45,20 @@ func (h *quickChatHandler) Delete(c *fiber.Ctx) error {
 
 func (h *quickChatHandler) PortalList(c *fiber.Ctx) error {
 	return h.UseCase.PortalList(c)
+}
+
+func (h *quickChatHandler) ListCategories(c *fiber.Ctx) error {
+	return h.UseCase.ListCategories(c)
+}
+
+func (h *quickChatHandler) CreateCategory(c *fiber.Ctx) error {
+	return h.UseCase.CreateCategory(c)
+}
+
+func (h *quickChatHandler) UpdateCategory(c *fiber.Ctx) error {
+	return h.UseCase.UpdateCategory(c)
+}
+
+func (h *quickChatHandler) DeleteCategory(c *fiber.Ctx) error {
+	return h.UseCase.DeleteCategory(c)
 }

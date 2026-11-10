@@ -13,7 +13,7 @@ type ConversationRepository interface {
 	FindAll(filter ConversationFilter) ([]ConversationData, int64, error)
 	FindByID(id uuid.UUID) (*ConversationData, error)
 	FindMessages(conversationID uuid.UUID) ([]entity.Message, error)
-	FindCitationsByConversationID(conversationID uuid.UUID) ([]entity.Citation, error)
+	FindCitationsByConversationID(conversationID uuid.UUID) ([]entity.MessageCitation, error)
 }
 
 type conversationRepository struct {
@@ -34,7 +34,7 @@ func (r *conversationRepository) FindAll(filter ConversationFilter) ([]Conversat
 	if filter.Search != "" {
 		like := "%" + helper.EscapeLike(filter.Search) + "%"
 		base = base.Where(
-			"cilo.conversations.title ILIKE ? OR cilo.users.email ILIKE ? OR cilo.users.name ILIKE ?",
+			"cilo.users.name ILIKE ? OR cilo.users.nik ILIKE ? OR cilo.conversations.code ILIKE ?",
 			like, like, like,
 		)
 	}
@@ -46,8 +46,8 @@ func (r *conversationRepository) FindAll(filter ConversationFilter) ([]Conversat
 
 	conversations := []ConversationData{}
 	err := base.
-		Select("cilo.conversations.*, cilo.users.name AS user_name, cilo.users.email AS user_email").
-		Order("COALESCE(cilo.conversations.last_message_at, cilo.conversations.updated_at) DESC").
+		Select("cilo.conversations.*, cilo.users.name AS user_name, cilo.users.nik AS user_nik, cilo.users.unit AS user_unit").
+		Order("COALESCE(cilo.conversations.started_at, cilo.conversations.created_at) DESC").
 		Offset(helper.PaginationOffset(filter.Page, filter.PageSize)).
 		Limit(int(filter.PageSize)).
 		Scan(&conversations).Error
@@ -62,7 +62,7 @@ func (r *conversationRepository) FindByID(id uuid.UUID) (*ConversationData, erro
 	conversation := new(ConversationData)
 	err := r.DB.
 		Table("cilo.conversations").
-		Select("cilo.conversations.*, cilo.users.name AS user_name, cilo.users.email AS user_email").
+		Select("cilo.conversations.*, cilo.users.name AS user_name, cilo.users.nik AS user_nik, cilo.users.unit AS user_unit").
 		Joins("LEFT JOIN cilo.users ON cilo.users.id = cilo.conversations.user_id").
 		Where("cilo.conversations.id = ?", id).
 		First(conversation).Error
@@ -78,8 +78,11 @@ func (r *conversationRepository) FindMessages(conversationID uuid.UUID) ([]entit
 	return messages, err
 }
 
-func (r *conversationRepository) FindCitationsByConversationID(conversationID uuid.UUID) ([]entity.Citation, error) {
-	citations := []entity.Citation{}
-	err := r.DB.Where("conversation_id = ?", conversationID).Order("created_at ASC").Find(&citations).Error
+func (r *conversationRepository) FindCitationsByConversationID(conversationID uuid.UUID) ([]entity.MessageCitation, error) {
+	citations := []entity.MessageCitation{}
+	err := r.DB.
+		Where("message_id IN (SELECT id FROM cilo.messages WHERE conversation_id = ?)", conversationID).
+		Order("position ASC").
+		Find(&citations).Error
 	return citations, err
 }

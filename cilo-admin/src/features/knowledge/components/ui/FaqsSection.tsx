@@ -28,9 +28,12 @@ import { PAGE_SIZE } from "@/utils/config/variables";
 import { formatTanggal } from "@/utils/helpers";
 
 const STATUS_OPTIONS: SelectOption[] = [
-  { value: "active", label: "Aktif" },
-  { value: "inactive", label: "Tidak Aktif" },
+  { value: "AKTIF", label: "Aktif" },
+  { value: "PERLU_TINJAUAN", label: "Perlu Tinjauan" },
+  { value: "NONAKTIF", label: "Tidak Aktif" },
 ];
+
+const STATUS_FILTER_OPTIONS: SelectOption[] = STATUS_OPTIONS;
 
 function faqCategoryName(faq: Faq): string {
   return faq.category?.name ?? faq.category_name ?? "-";
@@ -44,7 +47,7 @@ export function FaqsSection() {
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
   const [searchInput, setSearchInput] = useState("");
-  const [query, setQuery] = useState({ search: "", page: 1 });
+  const [query, setQuery] = useState({ search: "", status: "", page: 1 });
 
   const [categories, setCategories] = useState<Category[]>([]);
 
@@ -53,7 +56,7 @@ export function FaqsSection() {
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [categoryId, setCategoryId] = useState("");
-  const [status, setStatus] = useState("active");
+  const [status, setStatus] = useState("AKTIF");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -66,6 +69,7 @@ export function FaqsSection() {
     let active = true;
     listFaqs({
       search: query.search || undefined,
+      status: query.status || undefined,
       page: query.page,
       page_size: PAGE_SIZE,
     })
@@ -124,7 +128,7 @@ export function FaqsSection() {
     setQuestion("");
     setAnswer("");
     setCategoryId("");
-    setStatus("active");
+    setStatus("AKTIF");
     setFormError(null);
     setFormOpen(true);
   }
@@ -210,13 +214,22 @@ export function FaqsSection() {
             onClose={() => setNotice(null)}
           />
         ) : null}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="w-full max-w-sm">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="grid flex-1 gap-3 sm:grid-cols-2">
             <Input
               name="faq-search"
               placeholder="Cari pertanyaan atau jawaban..."
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
+            />
+            <Select
+              name="faq-status"
+              placeholder="Semua Status"
+              options={STATUS_FILTER_OPTIONS}
+              value={query.status}
+              onChange={(event) =>
+                setQuery((prev) => ({ ...prev, status: event.target.value, page: 1 }))
+              }
             />
           </div>
           <Button onClick={openCreate}>
@@ -254,7 +267,7 @@ export function FaqsSection() {
         <>
           <Table>
             <TableHead
-              columns={["Pertanyaan", "Kategori", "Terakhir Diperbarui", "Status", "Aksi"]}
+              columns={["Pertanyaan", "Kategori", "Diperbarui", "Status", "Aksi"]}
             />
             <TableBody>
               {faqs.map((faq) => (
@@ -308,6 +321,7 @@ export function FaqsSection() {
       <Modal
         open={formOpen}
         title={editing ? "Ubah FAQ" : "Tambah FAQ"}
+        description="Pertanyaan disimpan dengan embedding agar bisa dicocokkan lewat pencarian vektor."
         onClose={saving ? () => undefined : closeForm}
         footer={
           <>

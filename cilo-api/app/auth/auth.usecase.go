@@ -84,7 +84,10 @@ func (u *authUseCase) isRateLimited(ctx context.Context, ip string) bool {
 	return count > loginRateLimitMax
 }
 
-// AdminLogin handles POST /v1/auth/admin/login.
+// AdminLogin handles POST /v1/auth/admin/login. Admin credentials come from
+// the environment (ADMIN_EMAIL + ADMIN_PASSWORD / ADMIN_PASSWORD_HASH) because
+// the DROID.md users table stores no password; the matching users row with
+// role=ADMIN provides the identity used for auditing.
 func (u *authUseCase) AdminLogin(c *fiber.Ctx) error {
 	request := new(AdminLoginRequest)
 	if err := c.BodyParser(request); err != nil {
@@ -95,32 +98,29 @@ func (u *authUseCase) AdminLogin(c *fiber.Ctx) error {
 	}
 
 	if u.isRateLimited(c.Context(), c.IP()) {
-		u.Audit.Record(c, "auth", "admin_login", request.Email, "failed", map[string]any{"reason": "rate_limited"})
+		u.Audit.Record(c, "SISTEM", "admin_login", request.Email, entity.AuditResultFailed, map[string]any{"reason": "rate_limited"})
 		return fiber.NewError(fiber.StatusTooManyRequests, "Terlalu banyak percobaan login. Silakan coba lagi dalam 15 menit.")
 	}
 
-	admin, err := u.Repo.FindAdminByEmail(strings.ToLower(strings.TrimSpace(request.Email)))
+	email := strings.ToLower(strings.TrimSpace(request.Email))
+	configuredEmail := strings.ToLower(strings.TrimSpace(u.Config.GetString("admin_email")))
+
+	if email != configuredEmail || !u.passwordMatches(request.Password) {
+		u.Audit.Record(c, "SISTEM", "admin_login", email, entity.AuditResultFailed, map[string]any{"reason": "invalid_credentials"})
+		return fiber.NewError(fiber.StatusUnauthorized, "Email atau password salah")
+	}
+
+	admin, err := u.adminUser(email)
 	if err != nil {
-		u.Audit.Record(c, "auth", "admin_login", request.Email, "failed", map[string]any{"reason": "invalid_credentials"})
-		return fiber.NewError(fiber.StatusUnauthorized, "Email atau password salah")
+		u.Log.Errorf("failed to resolve admin user: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat akun admin")
 	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(request.Password)); err != nil {
-		u.Audit.Record(c, "auth", "admin_login", admin.Email, "failed", map[string]any{"reason": "invalid_credentials"})
-		return fiber.NewError(fiber.StatusUnauthorized, "Email atau password salah")
-	}
-
-	now := time.Now()
-	if err := u.Repo.TouchAdminLogin(admin.ID, now); err != nil {
-		u.Log.Warnf("failed to update last_login_at: %v", err)
-	}
-	admin.LastLoginAt = &now
 
 	token, err := helper.GenerateToken(
 		u.Config.GetString("jwt_secret"),
 		admin.ID.String(),
 		"admin",
-		admin.Email,
+		admin.SsoID,
 		admin.Name,
 		u.Config.GetInt("jwt_ttl_hours"),
 	)
@@ -129,18 +129,45 @@ func (u *authUseCase) AdminLogin(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat token")
 	}
 
-	u.Audit.RecordAdmin(c, admin.ID, "auth", "admin_login", admin.ID.String(), "success", map[string]any{"email": admin.Email})
+	u.Audit.RecordAdmin(c, admin.ID, entity.AuditModuleSystem, "admin_login", admin.ID.String(), entity.AuditResultSuccess, map[string]any{"email": email})
 
 	return helper.OK(c, "Login berhasil", AdminLoginResponse{
 		Token: token,
-		Admin: AdminData{
-			ID:          admin.ID,
-			Name:        admin.Name,
-			Email:       admin.Email,
-			Role:        admin.Role,
-			LastLoginAt: admin.LastLoginAt,
-		},
+		Admin: toAdminData(admin),
 	})
+}
+
+// passwordMatches checks the submitted password against ADMIN_PASSWORD_HASH
+// (bcrypt) when set, otherwise against the plain ADMIN_PASSWORD.
+func (u *authUseCase) passwordMatches(password string) bool {
+	if hash := strings.TrimSpace(u.Config.GetString("admin_password_hash")); hash != "" {
+		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+	}
+	expected := u.Config.GetString("admin_password")
+	return expected != "" && password == expected
+}
+
+// adminUser returns the users row backing the configured admin, creating it
+// on first use so audit entries always have an actor.
+func (u *authUseCase) adminUser(ssoID string) (*entity.User, error) {
+	user, err := u.Repo.FindUserBySsoID(ssoID)
+	if err == nil {
+		return user, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+
+	user = &entity.User{
+		SsoID:    ssoID,
+		Name:     "Super Admin",
+		Role:     entity.RoleAdmin,
+		IsActive: true,
+	}
+	if err := u.Repo.CreateUser(user); err != nil {
+		return nil, err
+	}
+	return user, nil
 }
 
 // AdminMe handles GET /v1/auth/admin/me.
@@ -155,20 +182,12 @@ func (u *authUseCase) AdminMe(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid")
 	}
 
-	admin, err := u.Repo.FindAdminByID(adminID)
-	if err != nil {
+	admin, err := u.Repo.FindUserByID(adminID)
+	if err != nil || admin.Role != entity.RoleAdmin {
 		return fiber.NewError(fiber.StatusNotFound, "Admin tidak ditemukan")
 	}
 
-	return helper.OK(c, "ok", fiber.Map{
-		"admin": AdminData{
-			ID:          admin.ID,
-			Name:        admin.Name,
-			Email:       admin.Email,
-			Role:        admin.Role,
-			LastLoginAt: admin.LastLoginAt,
-		},
-	})
+	return helper.OK(c, "ok", fiber.Map{"admin": toAdminData(admin)})
 }
 
 // SSO handles POST /v1/auth/sso for the employee portal.
@@ -178,7 +197,7 @@ func (u *authUseCase) SSO(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
 
-	var email, name, ssoID string
+	var email, name, ssoID, nik, unit string
 
 	if u.Config.GetBool("sso_dev_mode") {
 		request.Email = strings.ToLower(strings.TrimSpace(request.Email))
@@ -191,6 +210,8 @@ func (u *authUseCase) SSO(c *fiber.Ctx) error {
 		email = request.Email
 		name = strings.TrimSpace(request.Name)
 		ssoID = email
+		nik = strings.TrimSpace(request.NIK)
+		unit = strings.TrimSpace(request.Unit)
 	} else {
 		if strings.TrimSpace(request.SsoToken) == "" {
 			return fiber.NewError(fiber.StatusBadRequest, "sso_token wajib diisi")
@@ -206,12 +227,14 @@ func (u *authUseCase) SSO(c *fiber.Ctx) error {
 		if ssoID == "" {
 			ssoID = email
 		}
-		if email == "" {
-			return fiber.NewError(fiber.StatusUnauthorized, "Profil SSO tidak berisi email")
+		nik = strings.TrimSpace(profile.NIK)
+		unit = strings.TrimSpace(profile.Unit)
+		if ssoID == "" {
+			return fiber.NewError(fiber.StatusUnauthorized, "Profil SSO tidak berisi identitas")
 		}
 	}
 
-	user, err := u.upsertUser(email, name, ssoID, request.Department, request.Position)
+	user, err := u.upsertUser(ssoID, name, nik, unit)
 	if err != nil {
 		u.Log.Errorf("failed to upsert sso user: %v", err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memproses login SSO")
@@ -221,7 +244,7 @@ func (u *authUseCase) SSO(c *fiber.Ctx) error {
 		u.Config.GetString("jwt_secret"),
 		user.ID.String(),
 		"user",
-		user.Email,
+		user.SsoID,
 		user.Name,
 		u.Config.GetInt("jwt_ttl_hours"),
 	)
@@ -287,19 +310,18 @@ func (u *authUseCase) validateSSOToken(token string) (*ssoProfile, error) {
 	return profile, nil
 }
 
-func (u *authUseCase) upsertUser(email string, name string, ssoID string, department string, position string) (*entity.User, error) {
-	now := time.Now()
-
-	user, err := u.Repo.FindUserByEmail(email)
+// upsertUser copies the SSO identity into users on first sight and refreshes
+// the mutable fields afterwards.
+func (u *authUseCase) upsertUser(ssoID string, name string, nik string, unit string) (*entity.User, error) {
+	user, err := u.Repo.FindUserBySsoID(ssoID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		user = &entity.User{
-			SsoID:      ssoID,
-			Email:      email,
-			Name:       name,
-			Department: strings.TrimSpace(department),
-			Position:   strings.TrimSpace(position),
-			IsActive:   true,
-			LastSeenAt: &now,
+			SsoID:    ssoID,
+			NIK:      strings.TrimSpace(nik),
+			Name:     name,
+			Unit:     strings.TrimSpace(unit),
+			Role:     entity.RoleEmployee,
+			IsActive: true,
 		}
 		if err := u.Repo.CreateUser(user); err != nil {
 			return nil, err
@@ -310,20 +332,16 @@ func (u *authUseCase) upsertUser(email string, name string, ssoID string, depart
 		return nil, err
 	}
 
-	if user.SsoID == "" {
-		user.SsoID = ssoID
-	}
 	if name != "" {
 		user.Name = name
 	}
-	if strings.TrimSpace(department) != "" {
-		user.Department = strings.TrimSpace(department)
+	if strings.TrimSpace(nik) != "" {
+		user.NIK = strings.TrimSpace(nik)
 	}
-	if strings.TrimSpace(position) != "" {
-		user.Position = strings.TrimSpace(position)
+	if strings.TrimSpace(unit) != "" {
+		user.Unit = strings.TrimSpace(unit)
 	}
 	user.IsActive = true
-	user.LastSeenAt = &now
 
 	if err := u.Repo.SaveUser(user); err != nil {
 		return nil, err
@@ -353,13 +371,23 @@ func (u *authUseCase) UserMe(c *fiber.Ctx) error {
 
 func toUserData(user *entity.User) UserData {
 	return UserData{
-		ID:         user.ID,
-		SsoID:      user.SsoID,
-		Email:      user.Email,
-		Name:       user.Name,
-		Department: user.Department,
-		Position:   user.Position,
-		IsActive:   user.IsActive,
-		LastSeenAt: user.LastSeenAt,
+		ID:        user.ID,
+		SsoID:     user.SsoID,
+		NIK:       user.NIK,
+		Name:      user.Name,
+		Unit:      user.Unit,
+		Role:      user.Role,
+		IsActive:  user.IsActive,
+		CreatedAt: user.CreatedAt,
+		UpdatedAt: user.UpdatedAt,
+	}
+}
+
+func toAdminData(user *entity.User) AdminData {
+	return AdminData{
+		ID:    user.ID,
+		Name:  user.Name,
+		Email: user.SsoID,
+		Role:  "admin",
 	}
 }

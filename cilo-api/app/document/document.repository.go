@@ -17,6 +17,8 @@ type DocumentRepository interface {
 	Save(document *entity.Document) error
 	Delete(id uuid.UUID) error
 	DeleteChunksByDocumentID(id uuid.UUID) error
+	// CreateIngestJob records an ingest_jobs row (DROID.md) for the queued job.
+	CreateIngestJob(documentID uuid.UUID) error
 }
 
 type documentRepository struct {
@@ -43,13 +45,14 @@ func applyFilters(query *gorm.DB, filter DocumentFilter) *gorm.DB {
 		query = query.Where("cilo.documents.category_id = ?", *filter.CategoryID)
 	}
 	if filter.Status != "" {
-		query = query.Where("cilo.documents.index_status = ?", filter.Status)
+		query = query.Where("cilo.documents.status = ?", filter.Status)
 	}
 	return query
 }
 
 func (r *documentRepository) FindAll(filter DocumentFilter) ([]DocumentData, int64, error) {
 	base := applyFilters(r.DB.Table("cilo.documents"), filter)
+	base = base.Where("cilo.documents.deleted_at IS NULL")
 
 	var total int64
 	if err := base.Count(&total).Error; err != nil {
@@ -103,4 +106,12 @@ func (r *documentRepository) Delete(id uuid.UUID) error {
 
 func (r *documentRepository) DeleteChunksByDocumentID(id uuid.UUID) error {
 	return r.DB.Exec("DELETE FROM cilo.document_chunks WHERE document_id = ?", id).Error
+}
+
+func (r *documentRepository) CreateIngestJob(documentID uuid.UUID) error {
+	job := &entity.IngestJob{
+		DocumentID: documentID,
+		Status:     entity.IngestQueued,
+	}
+	return r.DB.Create(job).Error
 }

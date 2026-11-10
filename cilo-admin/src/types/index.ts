@@ -1,4 +1,4 @@
-// Shared types mirroring the cilo-api REST contract (docs/SPEC.md sections 2 & 3).
+// Shared types mirroring the cilo-api REST contract (DROID.md 14-table schema).
 
 export interface PaginationMeta {
   page: number;
@@ -14,9 +14,11 @@ export interface ApiEnvelope<T> {
   meta?: PaginationMeta | null;
 }
 
+/** Admin identity returned by POST /v1/auth/admin/login. */
 export interface Admin {
   id: string;
   name: string;
+  /** Mirrors users.sso_id (the configured ADMIN_EMAIL). */
   email: string;
   role: string;
 }
@@ -31,99 +33,130 @@ export interface LoginResult {
   admin: Admin;
 }
 
-export type CategoryStatus = "active" | "inactive";
+/** cilo.categories.status enum. */
+export type CategoryStatus = "AKTIF" | "NONAKTIF";
 
 export interface Category {
   id: string;
+  code: string;
   name: string;
-  description: string;
+  contact_name: string;
   phone: string;
+  service_hours: string;
+  description: string;
   status: CategoryStatus;
+  color: string;
+  icon: string;
+  is_default: boolean;
   created_at: string;
   updated_at: string;
 }
 
-export type IndexStatus = "pending" | "processing" | "indexed" | "failed";
+/** cilo.documents.status enum. */
+export type DocumentStatus =
+  | "PERLU_DIPROSES"
+  | "DIPROSES"
+  | "AKTIF"
+  | "NONAKTIF"
+  | "GAGAL";
 
 export interface DocumentItem {
   id: string;
-  category_id: string | null;
   title: string;
-  description: string;
+  category_id: string | null;
   version: string;
+  description: string;
   file_name: string;
+  /** Cloudinary public_id (S3 key equivalent). */
+  s3_key: string;
+  /** Cloudinary secure download URL. */
   file_url: string;
-  file_public_id: string;
-  file_type: string;
   mime_type: string;
-  file_size: number;
-  chunk_count: number;
-  index_status: IndexStatus;
-  indexed_at: string | null;
-  created_by: string | null;
+  size_bytes: number;
+  checksum_sha256: string;
+  status: DocumentStatus;
+  uploaded_by: string | null;
   created_at: string;
   updated_at: string;
+  deleted_at?: string | null;
   category?: Pick<Category, "id" | "name"> | null;
   category_name?: string | null;
 }
+
+/** cilo.faqs.status enum. */
+export type FaqStatus = "AKTIF" | "PERLU_TINJAUAN" | "NONAKTIF";
 
 export interface Faq {
   id: string;
-  category_id: string | null;
   question: string;
   answer: string;
-  status: CategoryStatus;
+  category_id: string | null;
+  status: FaqStatus;
+  embedded_at: string | null;
+  reviewed_at: string | null;
   created_by: string | null;
+  updated_by: string | null;
   created_at: string;
   updated_at: string;
   category?: Pick<Category, "id" | "name"> | null;
   category_name?: string | null;
 }
 
-export type ConversationStatus = "open" | "closed";
-
-export interface ConversationUser {
-  id: string;
-  name: string;
-  email: string;
-}
+/** cilo.conversations.status enum. */
+export type ConversationStatus = "TERJAWAB" | "SEBAGIAN" | "TIDAK_TERJAWAB";
 
 export interface Conversation {
   id: string;
+  /** Human readable code, format CB-00001. */
+  code: string;
   user_id: string;
-  title: string;
-  category: string | null;
-  message_count: number;
+  category_id: string | null;
   status: ConversationStatus;
-  last_message_at: string;
+  total_messages: number;
+  started_at: string | null;
+  ended_at: string | null;
   created_at: string;
-  updated_at: string;
-  user?: ConversationUser | null;
   user_name?: string | null;
+  user_nik?: string | null;
+  user_unit?: string | null;
 }
 
-export type MessageRole = "user" | "assistant";
-export type CitationSourceType = "document" | "faq" | "contact";
+export type MessageSender = "USER" | "BOT";
 
+export type MessageSource = "SHORTCUT" | "CACHE" | "FAQ" | "RAG" | "FALLBACK";
+
+export type CitationSourceType = "document" | "faq";
+
+/** A message_citations row shaped for the admin transcript. */
 export interface Citation {
-  id: string;
-  message_id: string;
-  conversation_id: string;
   source_type: CitationSourceType;
   source_id: string;
-  title: string;
+  document_title: string;
+  document_version: string;
+  page_number: number;
+  bab: string;
+  pasal: string;
   snippet: string;
-  url: string;
-  score: number;
-  created_at: string;
+  position: number;
 }
 
 export interface Message {
   id: string;
   conversation_id: string;
-  role: MessageRole;
-  content: string;
-  answered: boolean;
+  sender: MessageSender;
+  text: string;
+  source: MessageSource | "";
+  quick_chat_id: string | null;
+  faq_id: string | null;
+  confidence: number;
+  unanswered: boolean;
+  cache_hit: boolean;
+  api_call: boolean;
+  error: boolean;
+  error_message: string;
+  latency_ms: number;
+  tokens_in: number;
+  tokens_out: number;
   created_at: string;
   citations?: Citation[];
 }
@@ -133,43 +166,66 @@ export interface ConversationDetail {
   messages: Message[];
 }
 
-export type AuditStatus = "success" | "failed";
+/** cilo.audit_logs.module enum. */
+export type AuditModule =
+  | "PERCAKAPAN"
+  | "KNOWLEDGE_BASE"
+  | "PENGATURAN"
+  | "SISTEM";
+
+/** cilo.audit_logs.result enum. */
+export type AuditResult = "BERHASIL" | "GAGAL";
 
 export interface AuditLog {
-  id: string;
-  admin_id: string | null;
+  /** audit_logs.id is a bigint. */
+  id: number;
   user_id: string | null;
   action: string;
-  module: string;
-  target_id: string | null;
-  detail: Record<string, unknown> | null;
-  ip: string;
-  status: AuditStatus;
+  module: AuditModule;
+  entity_type: string;
+  entity_id: string;
+  detail: Record<string, unknown> | string | null;
+  result: AuditResult;
+  ip: string | null;
   created_at: string;
-  admin?: { id: string; name: string } | null;
-  user?: { id: string; name: string } | null;
 }
 
 export interface QuickChat {
   id: string;
-  label: string;
-  prompt: string;
-  /** Instant-reply command (starts with "/"); empty when not configured. */
+  /** FK to cilo.quick_chat_categories. */
+  category_id: string | null;
+  /** Instant-reply command (starts with "/"), unique when non-empty. */
   shortcut: string;
-  /** Template answer served instantly when the shortcut is sent. */
-  answer: string;
+  /** Chip label. */
+  title: string;
+  /** Instant reply text served when the shortcut is sent. */
+  message: string;
   /** How many times the shortcut has been used (incremented by the API). */
   usage_count: number;
-  sort_order: number;
   status: CategoryStatus;
   created_at: string;
   updated_at: string;
+  category?: QuickChatCategory | null;
 }
 
-export type NotificationType = "index_done" | "index_failed" | "system";
+/** cilo.quick_chat_categories — tag filter for Master Chat Cepat. */
+export interface QuickChatCategory {
+  id: string;
+  name: string;
+  sort_order: number;
+  created_at: string;
+}
+
+/** cilo.notifications.type enum. */
+export type NotificationType =
+  | "INDEKS_SELESAI"
+  | "INDEKS_GAGAL"
+  | "FAQ_PERLU_TINJAUAN"
+  | "SISTEM";
 
 export interface Notification {
   id: string;
+  user_id: string | null;
   type: NotificationType;
   title: string;
   body: string;
@@ -177,17 +233,14 @@ export interface Notification {
   entity_id: string | null;
   is_read: boolean;
   created_at: string;
+  read_at: string | null;
 }
 
-export type SettingValueType = "string" | "number" | "boolean";
-
-export interface Setting {
-  id: string;
-  key: string;
-  value: string;
-  value_type: SettingValueType;
-  updated_by: string | null;
-  updated_at: string;
+/** The single cilo.system_settings row. */
+export interface SystemSettings {
+  threshold: number;
+  timeout_seconds: number;
+  page_size: number;
 }
 
 export interface DashboardRecentQuestion {
@@ -218,4 +271,11 @@ export interface DashboardData {
   total_users: number;
   recent_questions: DashboardRecentQuestion[];
   daily_stats: DashboardDailyStat[];
+}
+
+/** GET /v1/admin/worker — embedded ingest worker counters. */
+export interface WorkerStatus {
+  processed: number;
+  failed: number;
+  last_job_at: string | null;
 }

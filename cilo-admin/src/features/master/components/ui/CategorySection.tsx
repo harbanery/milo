@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Star, Trash2 } from "lucide-react";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -11,7 +12,6 @@ import { Notice } from "@/components/ui/Notice";
 import { Pagination } from "@/components/ui/Pagination";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
-import { StatusBadge } from "@/components/ui/Badge";
 import {
   Table,
   TableBody,
@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/Table";
 import { Textarea } from "@/components/ui/Textarea";
+import { Toggle } from "@/components/ui/Toggle";
 import { getErrorMessage } from "@/lib/http";
 import {
   createCategory,
@@ -31,9 +32,35 @@ import type { Category, PaginationMeta } from "@/types";
 import { PAGE_SIZE } from "@/utils/config/variables";
 
 const STATUS_OPTIONS: SelectOption[] = [
-  { value: "active", label: "Aktif" },
-  { value: "inactive", label: "Tidak Aktif" },
+  { value: "AKTIF", label: "Aktif" },
+  { value: "NONAKTIF", label: "Tidak Aktif" },
 ];
+
+interface CategoryFormState {
+  code: string;
+  name: string;
+  contactName: string;
+  phone: string;
+  serviceHours: string;
+  description: string;
+  status: string;
+  color: string;
+  icon: string;
+  isDefault: boolean;
+}
+
+const EMPTY_FORM: CategoryFormState = {
+  code: "",
+  name: "",
+  contactName: "",
+  phone: "",
+  serviceHours: "",
+  description: "",
+  status: "AKTIF",
+  color: "",
+  icon: "",
+  isDefault: false,
+};
 
 export function CategorySection() {
   const [categories, setCategories] = useState<Category[]>([]);
@@ -46,10 +73,7 @@ export function CategorySection() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Category | null>(null);
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [phone, setPhone] = useState("");
-  const [status, setStatus] = useState("active");
+  const [form, setForm] = useState<CategoryFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -92,20 +116,25 @@ export function CategorySection() {
 
   function openCreate() {
     setEditing(null);
-    setName("");
-    setDescription("");
-    setPhone("");
-    setStatus("active");
+    setForm(EMPTY_FORM);
     setFormError(null);
     setFormOpen(true);
   }
 
   function openEdit(category: Category) {
     setEditing(category);
-    setName(category.name);
-    setDescription(category.description);
-    setPhone(category.phone);
-    setStatus(category.status);
+    setForm({
+      code: category.code ?? "",
+      name: category.name,
+      contactName: category.contact_name ?? "",
+      phone: category.phone ?? "",
+      serviceHours: category.service_hours ?? "",
+      description: category.description ?? "",
+      status: category.status,
+      color: category.color ?? "",
+      icon: category.icon ?? "",
+      isDefault: category.is_default,
+    });
     setFormError(null);
     setFormOpen(true);
   }
@@ -118,17 +147,27 @@ export function CategorySection() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
-    if (!name.trim()) {
+    if (!form.name.trim()) {
       setFormError("Nama kategori wajib diisi.");
+      return;
+    }
+    if (!form.contactName.trim()) {
+      setFormError("Nama kontak (PIC) wajib diisi.");
       return;
     }
     setSaving(true);
     try {
       const payload = {
-        name: name.trim(),
-        description: description.trim(),
-        phone: phone.trim(),
-        status,
+        code: form.code.trim(),
+        name: form.name.trim(),
+        contact_name: form.contactName.trim(),
+        phone: form.phone.trim(),
+        service_hours: form.serviceHours.trim(),
+        description: form.description.trim(),
+        status: form.status,
+        color: form.color.trim(),
+        icon: form.icon.trim(),
+        is_default: form.isDefault,
       };
       if (editing) {
         await updateCategory(editing.id, payload);
@@ -216,16 +255,44 @@ export function CategorySection() {
           <>
             <Table>
               <TableHead
-                columns={["Nama", "Deskripsi", "No Telp", "Status", "Aksi"]}
+                columns={[
+                  "Kode",
+                  "Nama",
+                  "PIC & Jam Layanan",
+                  "No Telp",
+                  "Status",
+                  "Aksi",
+                ]}
               />
               <TableBody>
                 {categories.map((category) => (
                   <TableRow key={category.id}>
-                    <TableCell className="font-medium text-slate-900">
-                      {category.name}
+                    <TableCell>
+                      <span className="rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-600">
+                        {category.code || "-"}
+                      </span>
                     </TableCell>
-                    <TableCell className="max-w-xs truncate text-slate-500">
-                      {category.description || "-"}
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-slate-900">
+                          {category.name}
+                        </span>
+                        {category.is_default ? (
+                          <Badge tone="indigo">
+                            <Star className="mr-1 h-3 w-3" />
+                            Default
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <p className="line-clamp-1 max-w-xs text-xs text-slate-400">
+                        {category.description || "-"}
+                      </p>
+                    </TableCell>
+                    <TableCell className="text-slate-500">
+                      <p>{category.contact_name || "-"}</p>
+                      <p className="text-xs text-slate-400">
+                        {category.service_hours || "-"}
+                      </p>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-slate-500">
                       {category.phone || "-"}
@@ -283,34 +350,102 @@ export function CategorySection() {
               {formError}
             </p>
           ) : null}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="Kode"
+              name="code"
+              placeholder="KAT-005 (kosongkan untuk otomatis)"
+              value={form.code}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, code: event.target.value }))
+              }
+            />
+            <Input
+              label="Nama"
+              name="name"
+              placeholder="Contoh: HRD"
+              value={form.name}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, name: event.target.value }))
+              }
+            />
+          </div>
           <Input
-            label="Nama"
-            name="name"
-            placeholder="Contoh: HRD"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
+            label="Nama Kontak (PIC)"
+            name="contact_name"
+            placeholder="Contoh: Bapak Budi Santoso"
+            value={form.contactName}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, contactName: event.target.value }))
+            }
           />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="No Telp"
+              name="phone"
+              placeholder="Contoh: 0812-3456-7890"
+              value={form.phone}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, phone: event.target.value }))
+              }
+            />
+            <Input
+              label="Jam Layanan"
+              name="service_hours"
+              placeholder="Senin - Jumat, 08:00 - 17:00 WIB"
+              value={form.serviceHours}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, serviceHours: event.target.value }))
+              }
+            />
+          </div>
           <Textarea
             label="Deskripsi"
             name="description"
             rows={3}
             placeholder="Deskripsi singkat kategori (opsional)"
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
+            value={form.description}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, description: event.target.value }))
+            }
           />
-          <Input
-            label="No Telp"
-            name="phone"
-            placeholder="Contoh: 021-5551"
-            value={phone}
-            onChange={(event) => setPhone(event.target.value)}
-          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="Warna (opsional)"
+              name="color"
+              placeholder="#1E3A8A"
+              value={form.color}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, color: event.target.value }))
+              }
+            />
+            <Input
+              label="Ikon (opsional)"
+              name="icon"
+              placeholder="users"
+              value={form.icon}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, icon: event.target.value }))
+              }
+            />
+          </div>
           <Select
             label="Status"
             name="status"
             options={STATUS_OPTIONS}
-            value={status}
-            onChange={(event) => setStatus(event.target.value)}
+            value={form.status}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, status: event.target.value }))
+            }
+          />
+          <Toggle
+            label="Kategori Default"
+            description="Dipakai sebagai kartu kontak cadangan saat tidak ada kategori yang cocok"
+            checked={form.isDefault}
+            onChange={(value) =>
+              setForm((prev) => ({ ...prev, isDefault: value }))
+            }
+            disabled={saving}
           />
         </form>
       </Modal>
@@ -318,7 +453,7 @@ export function CategorySection() {
       <ConfirmDialog
         open={deleteTarget !== null}
         title="Hapus Kategori"
-        message={`Kategori "${deleteTarget?.name ?? ""}" akan dihapus. Kategori bawaan atau kategori yang masih memiliki dokumen tidak dapat dihapus.`}
+        message={`Kategori "${deleteTarget?.name ?? ""}" akan dihapus. Kategori yang masih memiliki dokumen atau FAQ tidak dapat dihapus.`}
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleDelete}

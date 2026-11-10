@@ -24,8 +24,8 @@ func NewDashboardRepository(log *logrus.Logger, db *gorm.DB) DashboardRepository
 }
 
 type answeredCount struct {
-	Answered bool  `gorm:"column:answered"`
-	Total    int64 `gorm:"column:total"`
+	Unanswered bool  `gorm:"column:unanswered"`
+	Total      int64 `gorm:"column:total"`
 }
 
 type statusCount struct {
@@ -58,17 +58,17 @@ func (r *dashboardRepository) GetMetrics() (*DashboardData, error) {
 	answeredRows := []answeredCount{}
 	if err := r.DB.
 		Table("cilo.messages").
-		Select("answered, COUNT(*) AS total").
-		Where("role = ?", "user").
-		Group("answered").
+		Select("unanswered, COUNT(*) AS total").
+		Where("sender = ?", "USER").
+		Group("unanswered").
 		Scan(&answeredRows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range answeredRows {
-		if row.Answered {
-			metrics.Answered = row.Total
-		} else {
+		if row.Unanswered {
 			metrics.Unanswered = row.Total
+		} else {
+			metrics.Answered = row.Total
 		}
 	}
 
@@ -77,18 +77,18 @@ func (r *dashboardRepository) GetMetrics() (*DashboardData, error) {
 	if err := r.DB.
 		Table("cilo.messages").
 		Select("source, COUNT(*) AS total").
-		Where("role = ?", "assistant").
+		Where("sender = ?", "BOT").
 		Group("source").
 		Scan(&sourceRows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range sourceRows {
 		switch row.Source {
-		case "cache":
+		case "CACHE":
 			metrics.CacheHits = row.Total
-		case "shortcut":
+		case "SHORTCUT":
 			metrics.ShortcutAnswers = row.Total
-		case "fallback":
+		case "FALLBACK":
 			metrics.FallbackAnswers = row.Total
 		}
 	}
@@ -96,13 +96,14 @@ func (r *dashboardRepository) GetMetrics() (*DashboardData, error) {
 	documentStatusRows := []statusCount{}
 	if err := r.DB.
 		Table("cilo.documents").
-		Select("index_status AS status, COUNT(*) AS total").
-		Group("index_status").
+		Select("status, COUNT(*) AS total").
+		Where("deleted_at IS NULL").
+		Group("status").
 		Scan(&documentStatusRows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range documentStatusRows {
-		if row.Status == "indexed" {
+		if row.Status == "AKTIF" {
 			metrics.ActiveDocuments += row.Total
 		} else {
 			metrics.InactiveDocuments += row.Total
@@ -119,7 +120,7 @@ func (r *dashboardRepository) GetMetrics() (*DashboardData, error) {
 	}
 	for _, row := range faqStatusRows {
 		metrics.TotalFaqs += row.Total
-		if row.Status == "active" {
+		if row.Status == "AKTIF" {
 			metrics.ActiveFaqs = row.Total
 		}
 	}
@@ -131,10 +132,10 @@ func (r *dashboardRepository) GetMetrics() (*DashboardData, error) {
 	}
 
 	if err := r.DB.Raw(`
-		SELECT m.id, m.content AS question, c.category, m.created_at AS time, m.answered
+		SELECT m.id, m.text AS question, c.category_id::text AS category, m.created_at AS time, (NOT m.unanswered) AS answered
 		FROM cilo.messages m
 		JOIN cilo.conversations c ON c.id = m.conversation_id
-		WHERE m.role = 'user'
+		WHERE m.sender = 'USER'
 		ORDER BY m.created_at DESC
 		LIMIT 5
 	`).Scan(&metrics.RecentQuestions).Error; err != nil {

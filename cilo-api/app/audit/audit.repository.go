@@ -37,8 +37,8 @@ func (r *auditRepository) FindAll(filter AuditFilter) ([]entity.AuditLog, int64,
 	if filter.Action != "" {
 		query = query.Where("action = ?", filter.Action)
 	}
-	if filter.Status != "" {
-		query = query.Where("status = ?", filter.Status)
+	if filter.Result != "" {
+		query = query.Where("result = ?", filter.Result)
 	}
 	if filter.StartTime != nil {
 		query = query.Where("created_at >= ?", filter.StartTime)

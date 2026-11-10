@@ -9,7 +9,6 @@ type ChatHandler interface {
 	SendMessage(c *fiber.Ctx) error
 	ListConversations(c *fiber.Ctx) error
 	GetConversation(c *fiber.Ctx) error
-	Feedback(c *fiber.Ctx) error
 }
 
 type chatHandler struct {
@@ -36,8 +35,4 @@ func (h *chatHandler) ListConversations(c *fiber.Ctx) error {
 
 func (h *chatHandler) GetConversation(c *fiber.Ctx) error {
 	return h.UseCase.GetConversation(c)
-}
-
-func (h *chatHandler) Feedback(c *fiber.Ctx) error {
-	return h.UseCase.Feedback(c)
 }

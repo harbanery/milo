@@ -6,6 +6,7 @@ import {
   CircleCheck,
   CircleHelp,
   Command,
+  Cpu,
   MessagesSquare,
   PhoneForwarded,
   Zap,
@@ -23,7 +24,8 @@ import {
   TableRow,
 } from "@/components/ui/Table";
 import { getDashboard } from "@/services/dashboard";
-import type { DashboardData } from "@/types";
+import { getWorkerStatus } from "@/services/worker";
+import type { DashboardData, WorkerStatus } from "@/types";
 import { getErrorMessage } from "@/lib/http";
 import { formatTanggal, formatTanggalPendek } from "@/utils/helpers";
 
@@ -56,6 +58,7 @@ function MetricCard({
 
 export function DashboardSection() {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [worker, setWorker] = useState<WorkerStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,6 +77,20 @@ export function DashboardSection() {
       })
       .finally(() => {
         if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reloadKey]);
+
+  useEffect(() => {
+    let active = true;
+    getWorkerStatus()
+      .then((result) => {
+        if (active) setWorker(result);
+      })
+      .catch(() => {
+        // Worker stats are supplementary; ignore failures.
       });
     return () => {
       active = false;
@@ -169,6 +186,21 @@ export function DashboardSection() {
               sub="Pertanyaan tanpa jawaban dialihkan ke kontak"
               icon={<PhoneForwarded className="h-5 w-5 text-rose-600" />}
               tone="bg-rose-50"
+            />
+            <MetricCard
+              label="Worker Indeks"
+              value={worker?.processed ?? 0}
+              sub={
+                worker
+                  ? `${worker.failed} gagal · terakhir ${
+                      worker.last_job_at
+                        ? formatTanggal(worker.last_job_at)
+                        : "belum ada job"
+                    }`
+                  : "Status worker tidak tersedia"
+              }
+              icon={<Cpu className="h-5 w-5 text-slate-600" />}
+              tone="bg-slate-100"
             />
           </div>
 

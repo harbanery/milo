@@ -1,17 +1,16 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Pencil, Plus, RefreshCw, Tags, Trash2 } from "lucide-react";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { Notice } from "@/components/ui/Notice";
-import { Pagination } from "@/components/ui/Pagination";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
-import { StatusBadge } from "@/components/ui/Badge";
 import {
   Table,
   TableBody,
@@ -23,50 +22,67 @@ import { Textarea } from "@/components/ui/Textarea";
 import { getErrorMessage } from "@/lib/http";
 import {
   createQuickChat,
+  createQuickChatCategory,
   deleteQuickChat,
+  deleteQuickChatCategory,
+  listQuickChatCategories,
   listQuickChats,
   updateQuickChat,
+  updateQuickChatCategory,
 } from "@/services/quickChats";
-import type { PaginationMeta, QuickChat } from "@/types";
-import { PAGE_SIZE } from "@/utils/config/variables";
+import type { QuickChat, QuickChatCategory } from "@/types";
+import { cn } from "@/utils/helpers";
 
 const STATUS_OPTIONS: SelectOption[] = [
-  { value: "active", label: "Aktif" },
-  { value: "inactive", label: "Tidak Aktif" },
+  { value: "AKTIF", label: "Aktif" },
+  { value: "NONAKTIF", label: "Tidak Aktif" },
 ];
+
+interface QuickChatFormState {
+  categoryId: string;
+  shortcut: string;
+  title: string;
+  message: string;
+  status: string;
+}
+
+const EMPTY_QUICK_CHAT: QuickChatFormState = {
+  categoryId: "",
+  shortcut: "",
+  title: "",
+  message: "",
+  status: "AKTIF",
+};
 
 export function QuickChatSection() {
   const [quickChats, setQuickChats] = useState<QuickChat[]>([]);
-  const [meta, setMeta] = useState<PaginationMeta | null>(null);
+  const [categories, setCategories] = useState<QuickChatCategory[]>([]);
+  const [activeCategory, setActiveCategory] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
-  const [page, setPage] = useState(1);
-
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<QuickChat | null>(null);
-  const [label, setLabel] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [shortcut, setShortcut] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [sortOrder, setSortOrder] = useState("1");
-  const [status, setStatus] = useState("active");
+  const [form, setForm] = useState<QuickChatFormState>(EMPTY_QUICK_CHAT);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<QuickChat | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const [tagsOpen, setTagsOpen] = useState(false);
+
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
-    listQuickChats({ page, page_size: PAGE_SIZE })
-      .then((result) => {
+    setLoading(true);
+    Promise.all([listQuickChats(), listQuickChatCategories()])
+      .then(([quickChatResult, categoryResult]) => {
         if (!active) return;
-        setQuickChats(result.items);
-        setMeta(result.meta);
+        setQuickChats(quickChatResult.items);
+        setCategories(categoryResult.items);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -78,7 +94,7 @@ export function QuickChatSection() {
     return () => {
       active = false;
     };
-  }, [page, reloadKey]);
+  }, [reloadKey]);
 
   useEffect(() => {
     if (!notice) return;
@@ -88,30 +104,39 @@ export function QuickChatSection() {
 
   function refresh() {
     setError(null);
-    setLoading(true);
     setReloadKey((key) => key + 1);
   }
 
+  const categoryNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    categories.forEach((category) => map.set(category.id, category.name));
+    return map;
+  }, [categories]);
+
+  const filteredQuickChats = useMemo(
+    () =>
+      activeCategory
+        ? quickChats.filter((item) => item.category_id === activeCategory)
+        : quickChats,
+    [quickChats, activeCategory]
+  );
+
   function openCreate() {
     setEditing(null);
-    setLabel("");
-    setPrompt("");
-    setShortcut("");
-    setAnswer("");
-    setSortOrder(String((quickChats.length ?? 0) + 1));
-    setStatus("active");
+    setForm({ ...EMPTY_QUICK_CHAT, categoryId: activeCategory });
     setFormError(null);
     setFormOpen(true);
   }
 
   function openEdit(quickChat: QuickChat) {
     setEditing(quickChat);
-    setLabel(quickChat.label);
-    setPrompt(quickChat.prompt);
-    setShortcut(quickChat.shortcut ?? "");
-    setAnswer(quickChat.answer ?? "");
-    setSortOrder(String(quickChat.sort_order));
-    setStatus(quickChat.status);
+    setForm({
+      categoryId: quickChat.category_id ?? "",
+      shortcut: quickChat.shortcut ?? "",
+      title: quickChat.title,
+      message: quickChat.message,
+      status: quickChat.status,
+    });
     setFormError(null);
     setFormOpen(true);
   }
@@ -124,44 +149,33 @@ export function QuickChatSection() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
-    if (!label.trim()) {
-      setFormError("Label wajib diisi.");
+    if (!form.title.trim()) {
+      setFormError("Judul wajib diisi.");
       return;
     }
-    if (!prompt.trim()) {
-      setFormError("Prompt wajib diisi.");
+    if (!form.message.trim()) {
+      setFormError("Pesan wajib diisi.");
       return;
     }
-    const trimmedShortcut = shortcut.trim().toLowerCase();
-    const trimmedAnswer = answer.trim();
-    if (trimmedShortcut) {
-      if (!trimmedShortcut.startsWith("/") || trimmedShortcut.includes(" ")) {
+    const shortcut = form.shortcut.trim().toLowerCase();
+    if (shortcut) {
+      if (!shortcut.startsWith("/") || shortcut.includes(" ")) {
         setFormError('Pintasan harus diawali "/" dan tanpa spasi.');
         return;
       }
-      if (trimmedShortcut.length > 40) {
+      if (shortcut.length > 40) {
         setFormError("Pintasan maksimal 40 karakter.");
         return;
       }
-      if (!trimmedAnswer) {
-        setFormError("Balasan instan wajib diisi bila pintasan diisi.");
-        return;
-      }
-    }
-    const parsedSortOrder = Number.parseInt(sortOrder, 10);
-    if (Number.isNaN(parsedSortOrder) || parsedSortOrder < 0) {
-      setFormError("Urutan harus berupa angka 0 atau lebih.");
-      return;
     }
     setSaving(true);
     try {
       const payload = {
-        label: label.trim(),
-        prompt: prompt.trim(),
-        shortcut: trimmedShortcut,
-        answer: trimmedAnswer,
-        sort_order: parsedSortOrder,
-        status,
+        category_id: form.categoryId || null,
+        shortcut,
+        title: form.title.trim(),
+        message: form.message.trim(),
+        status: form.status,
       };
       if (editing) {
         await updateQuickChat(editing.id, payload);
@@ -195,6 +209,11 @@ export function QuickChatSection() {
     }
   }
 
+  const categoryOptions: SelectOption[] = categories.map((category) => ({
+    value: category.id,
+    label: category.name,
+  }));
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -204,14 +223,20 @@ export function QuickChatSection() {
             Tombol pertanyaan siap pakai yang tampil di portal karyawan
           </p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="h-4 w-4" />
-          Tambah Chat Cepat
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={() => setTagsOpen(true)}>
+            <Tags className="h-4 w-4" />
+            Kelola Kategori
+          </Button>
+          <Button onClick={openCreate}>
+            <Plus className="h-4 w-4" />
+            Tambah Chat Cepat
+          </Button>
+        </div>
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 p-4">
+        <div className="space-y-3 border-b border-slate-100 p-4">
           {notice ? (
             <Notice
               type={notice.type}
@@ -219,6 +244,35 @@ export function QuickChatSection() {
               onClose={() => setNotice(null)}
             />
           ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveCategory("")}
+              className={cn(
+                "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                activeCategory === ""
+                  ? "bg-indigo-500 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              )}
+            >
+              Semua
+            </button>
+            {categories.map((category) => (
+              <button
+                key={category.id}
+                type="button"
+                onClick={() => setActiveCategory(category.id)}
+                className={cn(
+                  "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                  activeCategory === category.id
+                    ? "bg-indigo-500 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                )}
+              >
+                {category.name}
+              </button>
+            ))}
+          </div>
         </div>
 
         {error ? (
@@ -234,7 +288,7 @@ export function QuickChatSection() {
             <Spinner />
             Memuat chat cepat...
           </div>
-        ) : quickChats.length === 0 ? (
+        ) : filteredQuickChats.length === 0 ? (
           <EmptyState
             title="Belum ada chat cepat"
             description="Tambahkan pertanyaan siap pakai agar pengguna cepat memulai percakapan."
@@ -246,66 +300,69 @@ export function QuickChatSection() {
             }
           />
         ) : (
-          <>
-            <Table>
-              <TableHead
-                columns={["Label", "Prompt", "Pintasan", "Dipakai", "Urutan", "Status", "Aksi"]}
-              />
-              <TableBody>
-                {quickChats.map((quickChat) => (
-                  <TableRow key={quickChat.id}>
-                    <TableCell className="font-medium text-slate-900">
-                      {quickChat.label}
-                    </TableCell>
-                    <TableCell className="max-w-md">
-                      <p className="line-clamp-2 text-slate-500">
-                        {quickChat.prompt}
-                      </p>
-                    </TableCell>
-                    <TableCell>
-                      {quickChat.shortcut ? (
-                        <code className="rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-indigo-700">
-                          {quickChat.shortcut}
-                        </code>
-                      ) : (
-                        <span className="text-slate-400">-</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-slate-500">
-                      {quickChat.usage_count ?? 0}x
-                    </TableCell>
-                    <TableCell className="text-slate-500">
-                      {quickChat.sort_order}
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={quickChat.status} />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          title="Ubah"
-                          onClick={() => openEdit(quickChat)}
-                          className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Hapus"
-                          onClick={() => setDeleteTarget(quickChat)}
-                          className="rounded-lg p-1.5 text-rose-500 transition-colors hover:bg-rose-50"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            <Pagination meta={meta} disabled={loading} onPageChange={setPage} />
-          </>
+          <Table>
+            <TableHead
+              columns={["Judul", "Pesan", "Pintasan", "Kategori", "Dipakai", "Status", "Aksi"]}
+            />
+            <TableBody>
+              {filteredQuickChats.map((quickChat) => (
+                <TableRow key={quickChat.id}>
+                  <TableCell className="font-medium text-slate-900">
+                    {quickChat.title}
+                  </TableCell>
+                  <TableCell className="max-w-md">
+                    <p className="line-clamp-2 text-slate-500">
+                      {quickChat.message}
+                    </p>
+                  </TableCell>
+                  <TableCell>
+                    {quickChat.shortcut ? (
+                      <code className="rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-indigo-700">
+                        {quickChat.shortcut}
+                      </code>
+                    ) : (
+                      <span className="text-slate-400">-</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {quickChat.category_id ? (
+                      <Badge tone="sky">
+                        {categoryNameById.get(quickChat.category_id) ?? "-"}
+                      </Badge>
+                    ) : (
+                      <span className="text-slate-400">-</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-slate-500">
+                    {quickChat.usage_count ?? 0}x
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge status={quickChat.status} />
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        title="Ubah"
+                        onClick={() => openEdit(quickChat)}
+                        className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Hapus"
+                        onClick={() => setDeleteTarget(quickChat)}
+                        className="rounded-lg p-1.5 text-rose-500 transition-colors hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         )}
       </div>
 
@@ -331,66 +388,263 @@ export function QuickChatSection() {
             </p>
           ) : null}
           <Input
-            label="Label"
-            name="label"
+            label="Judul"
+            name="title"
             placeholder="Contoh: Aturan cuti tahunan"
-            value={label}
-            onChange={(event) => setLabel(event.target.value)}
+            value={form.title}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, title: event.target.value }))
+            }
           />
           <Textarea
-            label="Prompt"
-            name="prompt"
+            label="Pesan"
+            name="message"
             rows={3}
             placeholder="Contoh: Bagaimana aturan cuti tahunan di perusahaan?"
-            value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
+            value={form.message}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, message: event.target.value }))
+            }
+          />
+          <Select
+            label="Kategori (opsional)"
+            name="category_id"
+            placeholder="Tanpa Kategori"
+            options={categoryOptions}
+            value={form.categoryId}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, categoryId: event.target.value }))
+            }
           />
           <Input
             label="Pintasan (opsional)"
             name="shortcut"
             placeholder="/salam"
-            value={shortcut}
-            onChange={(event) => setShortcut(event.target.value)}
+            value={form.shortcut}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, shortcut: event.target.value }))
+            }
           />
           <p className="-mt-2 text-xs text-slate-400">
             Bila diisi, mengirim teks pintasan ini di portal langsung dibalas
-            balasan instan (tanpa AI) dan menaikkan hitungan pemakaian.
+            pesan ini (tanpa AI) dan menaikkan hitungan pemakaian.
           </p>
-          <Textarea
-            label="Balasan Instan (wajib bila pintasan diisi)"
-            name="answer"
-            rows={3}
-            placeholder="Balasan templat yang dikirim saat pintasan dipakai"
-            value={answer}
-            onChange={(event) => setAnswer(event.target.value)}
-          />
-          <Input
-            label="Urutan"
-            name="sort_order"
-            type="number"
-            min={0}
-            placeholder="1"
-            value={sortOrder}
-            onChange={(event) => setSortOrder(event.target.value)}
-          />
           <Select
             label="Status"
             name="status"
             options={STATUS_OPTIONS}
-            value={status}
-            onChange={(event) => setStatus(event.target.value)}
+            value={form.status}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, status: event.target.value }))
+            }
           />
         </form>
       </Modal>
 
+      <QuickChatCategoryModal
+        open={tagsOpen}
+        categories={categories}
+        onClose={() => setTagsOpen(false)}
+        onChanged={refresh}
+      />
+
       <ConfirmDialog
         open={deleteTarget !== null}
         title="Hapus Chat Cepat"
-        message={`Chat cepat "${deleteTarget?.label ?? ""}" akan dihapus secara permanen. Lanjutkan?`}
+        message={`Chat cepat "${deleteTarget?.title ?? ""}" akan dihapus secara permanen. Lanjutkan?`}
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
       />
     </div>
+  );
+}
+
+/** Tag manager for cilo.quick_chat_categories (Master Chat Cepat filter). */
+function QuickChatCategoryModal({
+  open,
+  categories,
+  onClose,
+  onChanged,
+}: {
+  open: boolean;
+  categories: QuickChatCategory[];
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [sortOrder, setSortOrder] = useState("0");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<QuickChatCategory | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setName("");
+      setSortOrder(String(categories.length));
+      setEditingId(null);
+      setError(null);
+    }
+    // Reset only when the modal opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  function startEdit(category: QuickChatCategory) {
+    setEditingId(category.id);
+    setName(category.name);
+    setSortOrder(String(category.sort_order));
+    setError(null);
+  }
+
+  function resetForm() {
+    setEditingId(null);
+    setName("");
+    setSortOrder(String(categories.length));
+    setError(null);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("Nama kategori wajib diisi.");
+      return;
+    }
+    const parsedSort = Number.parseInt(sortOrder, 10);
+    if (Number.isNaN(parsedSort)) {
+      setError("Urutan harus berupa angka.");
+      return;
+    }
+    setSaving(true);
+    try {
+      if (editingId) {
+        await updateQuickChatCategory(editingId, {
+          name: trimmed,
+          sort_order: parsedSort,
+        });
+      } else {
+        await createQuickChatCategory({ name: trimmed, sort_order: parsedSort });
+      }
+      resetForm();
+      onChanged();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    setSaving(true);
+    try {
+      await deleteQuickChatCategory(deleteTarget.id);
+      setDeleteTarget(null);
+      onChanged();
+    } catch (err) {
+      setError(getErrorMessage(err));
+      setDeleteTarget(null);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <Modal
+        open={open}
+        title="Kategori Chat Cepat"
+        description="Tag filter untuk Master Chat Cepat."
+        onClose={onClose}
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {error ? (
+            <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
+              {error}
+            </p>
+          ) : null}
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <Input
+                label="Nama"
+                name="quick-chat-category-name"
+                placeholder="Contoh: Kepegawaian"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+            <div className="w-24">
+              <Input
+                label="Urutan"
+                name="quick-chat-category-sort"
+                type="number"
+                min={0}
+                value={sortOrder}
+                onChange={(event) => setSortOrder(event.target.value)}
+              />
+            </div>
+            <Button type="submit" loading={saving}>
+              {editingId ? "Ubah" : "Tambah"}
+            </Button>
+            {editingId ? (
+              <Button type="button" variant="secondary" onClick={resetForm}>
+                Batal
+              </Button>
+            ) : null}
+          </div>
+          {categories.length === 0 ? (
+            <p className="py-4 text-center text-sm text-slate-500">
+              Belum ada kategori chat cepat.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-100">
+              {categories.map((category) => (
+                <div
+                  key={category.id}
+                  className="flex items-center justify-between gap-3 px-3 py-2"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-slate-800">
+                      {category.name}
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      Urutan {category.sort_order}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      title="Ubah"
+                      onClick={() => startEdit(category)}
+                      className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Hapus"
+                      onClick={() => setDeleteTarget(category)}
+                      className="rounded-lg p-1.5 text-rose-500 transition-colors hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Hapus Kategori Chat Cepat"
+        message={`Kategori "${deleteTarget?.name ?? ""}" akan dihapus. Kategori yang masih dipakai chat cepat tidak dapat dihapus.`}
+        loading={saving}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+      />
+    </>
   );
 }

@@ -34,6 +34,7 @@ type DocumentFilter struct {
 	PageSize   int64
 }
 
+// IngestJob is the payload pushed to the Redis queue:ingest list.
 type IngestJob struct {
 	DocumentID string `json:"document_id"`
 	Action     string `json:"action"`

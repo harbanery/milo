@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
+	"math"
 	"strings"
 	"time"
 
@@ -29,7 +29,6 @@ const (
 	vectorSearchLimit = 6
 	faqSearchLimit    = 3
 	historyLimit      = 100
-	faqMatchScore     = 0.9
 )
 
 const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
@@ -44,7 +43,6 @@ type ChatUseCase interface {
 	SendMessage(c *fiber.Ctx) error
 	ListConversations(c *fiber.Ctx) error
 	GetConversation(c *fiber.Ctx) error
-	Feedback(c *fiber.Ctx) error
 }
 
 type chatUseCase struct {
@@ -82,10 +80,8 @@ func NewChatUseCase(
 
 // Welcome handles GET /v1/portal/welcome and GET /v1/mobile/welcome
 // (DROID.md): the opening messages of a new conversation and the quick-chat
-// chips, both served by the backend (not a "/salam" command). The
-// greeting/intro texts come from settings (welcome_greeting, welcome_intro)
-// with {first_name}/{name} placeholders rendered from the requester's
-// identity: "ARIF RACHMAN" is addressed as "Halo, Arif! 👋".
+// chips, both served by the backend (not a "/salam" command). The greeting
+// addresses the requester by first name: "ARIF RACHMAN" -> "Halo, Arif! 👋".
 func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 	user, err := u.resolveRequester(c)
 	if err != nil {
@@ -98,8 +94,8 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 		quickChats = []entity.QuickChat{}
 	}
 
-	greeting := renderWelcomeTemplate(u.settingString("welcome_greeting", "Halo, {first_name}! 👋"), user.Name)
-	intro := renderWelcomeTemplate(u.settingString("welcome_intro", "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊"), user.Name)
+	greeting := "Halo" + greetName(user.Name) + "! 👋"
+	intro := "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊"
 
 	return helper.OK(c, "ok", WelcomeResponse{
 		Greeting:   greeting,
@@ -108,23 +104,28 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 	})
 }
 
+// greetName renders the ", Arif" suffix from a full name (empty when absent).
+func greetName(name string) string {
+	first := helper.FirstName(name)
+	if first == "" {
+		return ""
+	}
+	return ", " + first
+}
+
 // resolveRequester maps the request identity to a users row for both token
 // kinds (DROID.md): the mobile path sends the external C-Office token whose
 // body holds {fullname, email, nik, userRole} (unverified decode, users are
-// copied on first sight like an SSO login); portal requests carry the
-// internal verified token whose sub is the user uuid.
+// copied on first sight); portal requests carry the internal verified token.
 func (u *chatUseCase) resolveRequester(c *fiber.Ctx) (*entity.User, error) {
 	if mobile := middleware.GetMobileClaims(c); mobile != nil {
 		user, err := u.Repo.FindUserByNIK(mobile.NIK)
 		if err == nil {
 			if mobile.Fullname != "" && mobile.Fullname != user.Name {
 				user.Name = mobile.Fullname
-			}
-			if mobile.Email != "" && mobile.Email != user.Email {
-				user.Email = mobile.Email
-			}
-			if err := u.Repo.SaveUser(user); err != nil {
-				u.Log.Warnf("failed to refresh mobile user profile: %v", err)
+				if err := u.Repo.SaveUser(user); err != nil {
+					u.Log.Warnf("failed to refresh mobile user profile: %v", err)
+				}
 			}
 			return user, nil
 		}
@@ -133,31 +134,11 @@ func (u *chatUseCase) resolveRequester(c *fiber.Ctx) (*entity.User, error) {
 			return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat profil pengguna")
 		}
 
-		email := strings.ToLower(mobile.Email)
-		if email != "" {
-			if user, err := u.Repo.FindUserByEmail(email); err == nil {
-				user.NIK = mobile.NIK
-				if mobile.Fullname != "" {
-					user.Name = mobile.Fullname
-				}
-				if err := u.Repo.SaveUser(user); err != nil {
-					u.Log.Warnf("failed to attach nik to existing user: %v", err)
-				}
-				return user, nil
-			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-				u.Log.Errorf("failed to find user by email: %v", err)
-				return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat profil pengguna")
-			}
-		}
-
-		if email == "" {
-			email = mobile.NIK + "@mobile.cilo.local"
-		}
 		user = &entity.User{
 			SsoID:    "c-office:" + mobile.NIK,
-			Email:    email,
 			NIK:      mobile.NIK,
 			Name:     mobile.Fullname,
+			Role:     entity.RoleEmployee,
 			IsActive: true,
 		}
 		if err := u.Repo.SaveUser(user); err != nil {
@@ -186,31 +167,14 @@ func (u *chatUseCase) resolveRequester(c *fiber.Ctx) (*entity.User, error) {
 	return user, nil
 }
 
-// settingString reads a string setting, falling back to def when missing.
-func (u *chatUseCase) settingString(key string, def string) string {
-	setting, err := u.SettingRepo.FindByKey(key)
-	if err != nil || strings.TrimSpace(setting.Value) == "" {
-		return def
-	}
-	return setting.Value
-}
-
-// renderWelcomeTemplate substitutes {first_name}/{name} placeholders; the
-// display first name is title-cased so "ARIF RACHMAN" greets as "Arif".
-func renderWelcomeTemplate(template string, name string) string {
-	full := strings.TrimSpace(name)
-	replacer := strings.NewReplacer("{first_name}", helper.FirstName(full), "{name}", full)
-	return replacer.Replace(template)
-}
-
-// SendMessage handles POST /v1/chat and POST /v1/mobile/chat (SPEC section
-// 4 RAG flow).
+// SendMessage handles POST /v1/chat and POST /v1/mobile/chat (DROID.md RAG
+// flow). The response carries an ordered bubbles[] array so the client can
+// render each part as its own bubble.
 func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	user, err := u.resolveRequester(c)
 	if err != nil {
 		return err
 	}
-	userID := user.ID
 
 	request := new(ChatRequest)
 	if err := c.BodyParser(request); err != nil {
@@ -225,16 +189,16 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
 	}
 
-	conversation, err := u.resolveConversation(userID, request.ConversationID, message)
+	conversation, err := u.resolveConversation(user.ID, request.ConversationID, message)
 	if err != nil {
 		return err
 	}
 
 	userMessage := &entity.Message{
 		ConversationID: conversation.ID,
-		Role:           "user",
-		Content:        message,
-		Answered:       false,
+		Sender:         entity.SenderUser,
+		Text:           message,
+		Unanswered:     false,
 	}
 	if err := u.Repo.CreateMessage(userMessage); err != nil {
 		u.Log.Errorf("failed to save user message: %v", err)
@@ -264,44 +228,48 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		}
 		u.writeAnswerCache(context.Background(), cacheKey, answer)
 	} else {
-		// DROID.md source enum: a cached reply is always tagged CACHE,
-		// whatever produced it originally.
-		answer.Source = "cache"
+		// DROID.md source enum: a cached reply is always tagged CACHE.
+		answer.Source = entity.SourceCache
 	}
 
 	assistantMessage := &entity.Message{
 		ConversationID: conversation.ID,
-		Role:           "assistant",
-		Content:        answer.Answer,
-		Answered:       answer.Answered,
+		Sender:         entity.SenderBot,
+		Text:           answer.Answer,
 		Source:         answer.Source,
+		Confidence:     answer.Confidence,
+		Unanswered:     !answer.Answered,
+		CacheHit:       hit,
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
 		u.Log.Errorf("failed to save assistant message: %v", err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
 	}
 
-	if err := u.Repo.CreateCitations(toCitations(assistantMessage.ID, conversation.ID, answer.Citations)); err != nil {
+	if err := u.Repo.CreateCitations(u.toCitations(assistantMessage.ID, answer)); err != nil {
 		u.Log.Errorf("failed to save citations: %v", err)
 	}
 
-	if err := u.Repo.UpdateMessageAnswered(userMessage.ID, answer.Answered); err != nil {
-		u.Log.Warnf("failed to update answered flag: %v", err)
+	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, !answer.Answered); err != nil {
+		u.Log.Warnf("failed to update unanswered flag: %v", err)
 	}
 
-	now := time.Now()
-	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, now); err != nil {
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, answer.Answered); err != nil {
 		u.Log.Warnf("failed to update conversation stats: %v", err)
 	}
 
 	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
 		ConversationID: conversation.ID.String(),
 		MessageID:      assistantMessage.ID.String(),
+		Sender:         entity.SenderBot,
 		Answer:         answer.Answer,
 		Answered:       answer.Answered,
 		Source:         answer.Source,
+		Confidence:     answer.Confidence,
+		Bubbles:        answer.Bubbles,
 		Citations:      withCitations(answer.Citations),
-		Fallback:       answer.Fallback,
+		ContactCard:    answer.ContactCard,
+		CreatedAt:      assistantMessage.CreatedAt,
 	})
 }
 
@@ -314,31 +282,37 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, conversation *entity.Conversat
 
 	assistantMessage := &entity.Message{
 		ConversationID: conversation.ID,
-		Role:           "assistant",
-		Content:        quickChat.Answer,
-		Answered:       true,
-		Source:         "shortcut",
+		Sender:         entity.SenderBot,
+		Text:           quickChat.Message,
+		Source:         entity.SourceShortcut,
+		Confidence:     1,
+		QuickChatID:    &quickChat.ID,
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
 		u.Log.Errorf("failed to save shortcut answer: %v", err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
 	}
 
-	if err := u.Repo.UpdateMessageAnswered(userMessage.ID, true); err != nil {
-		u.Log.Warnf("failed to update answered flag: %v", err)
+	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, false); err != nil {
+		u.Log.Warnf("failed to update unanswered flag: %v", err)
 	}
-
-	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, time.Now()); err != nil {
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, true); err != nil {
 		u.Log.Warnf("failed to update conversation stats: %v", err)
 	}
+
+	bubbles := []Bubble{{Type: BubbleText, Text: quickChat.Message}}
 
 	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
 		ConversationID: conversation.ID.String(),
 		MessageID:      assistantMessage.ID.String(),
-		Answer:         quickChat.Answer,
+		Sender:         entity.SenderBot,
+		Answer:         quickChat.Message,
 		Answered:       true,
-		Source:         "shortcut",
+		Source:         entity.SourceShortcut,
+		Confidence:     1,
+		Bubbles:        bubbles,
 		Citations:      []CitationData{},
+		CreatedAt:      assistantMessage.CreatedAt,
 	})
 }
 
@@ -360,8 +334,7 @@ func (u *chatUseCase) resolveConversation(userID uuid.UUID, conversationID *stri
 
 	conversation := &entity.Conversation{
 		UserID: userID,
-		Title:  helper.Truncate(message, 40),
-		Status: "open",
+		Status: entity.ConversationPartial,
 	}
 	if err := u.Repo.CreateConversation(conversation); err != nil {
 		u.Log.Errorf("failed to create conversation: %v", err)
@@ -400,20 +373,31 @@ func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer c
 	}
 }
 
-// generateAnswer runs the RAG pipeline: embed, vector search, FAQ match,
-// threshold check, then Gemini generation (or the fallback answer).
+// generateAnswer runs the RAG pipeline (DROID.md): embed the question with
+// LLM-2, search documents + FAQs, apply the threshold, then let LLM-1 compose
+// the answer (or serve the structured fallback below the threshold).
 func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cachedAnswer, error) {
-	threshold := float64(u.getSettingInt("answer_threshold", 55))
+	threshold := float64(u.SettingRepo.Threshold())
 
 	chunks := []VectorResult{}
+	faqs := []FaqVectorResult{}
+
 	if embedding, err := u.Gemini.EmbedQuery(ctx, message); err != nil {
-		u.Log.Warnf("embedding failed, falling back to FAQ matching: %v", err)
+		u.Log.Warnf("embedding failed, falling back to FAQ keyword matching: %v", err)
+		if keywordFaqs, kerr := u.Repo.SearchFAQs(message, faqSearchLimit); kerr == nil {
+			faqs = keywordFaqs
+		}
 	} else if len(embedding) > 0 {
-		results, err := u.Repo.VectorSearch(pgvector.NewVector(embedding), vectorSearchLimit)
-		if err != nil {
-			u.Log.Warnf("vector search failed (pgvector unavailable?), falling back to FAQ matching: %v", err)
+		vector := pgvector.NewVector(embedding)
+		if results, err := u.Repo.VectorSearch(vector, vectorSearchLimit); err != nil {
+			u.Log.Warnf("vector search failed: %v", err)
 		} else {
 			chunks = results
+		}
+		if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit); err != nil {
+			u.Log.Warnf("faq vector search failed: %v", err)
+		} else {
+			faqs = results
 		}
 	}
 
@@ -423,20 +407,21 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 			matchedChunks = append(matchedChunks, chunk)
 		}
 	}
-
-	faqs, err := u.Repo.SearchFAQs(message, faqSearchLimit)
-	if err != nil {
-		u.Log.Warnf("faq search failed: %v", err)
-		faqs = nil
+	matchedFaqs := make([]FaqVectorResult, 0, len(faqs))
+	for _, faq := range faqs {
+		if faq.Score*100 >= threshold {
+			matchedFaqs = append(matchedFaqs, faq)
+		}
 	}
 
-	if len(matchedChunks) == 0 && len(faqs) == 0 {
+	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
 		return u.buildFallbackAnswer(message)
 	}
 
-	prompt := buildPrompt(message, matchedChunks, faqs)
+	confidence := bestConfidence(matchedChunks, matchedFaqs)
+	prompt := buildPrompt(message, matchedChunks, matchedFaqs)
 
-	timeout := time.Duration(u.getSettingInt("response_timeout", 30)) * time.Second
+	timeout := time.Duration(u.SettingRepo.TimeoutSeconds()) * time.Second
 	genCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -445,125 +430,204 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 		return cachedAnswer{}, fmt.Errorf("gemini generateContent failed: %w", err)
 	}
 
-	citations := make([]CitationData, 0, len(matchedChunks)+len(faqs))
+	citations := make([]CitationData, 0, len(matchedChunks)+len(matchedFaqs))
 	for _, chunk := range matchedChunks {
 		citations = append(citations, CitationData{
-			SourceType: "document",
-			SourceID:   chunk.DocumentID.String(),
-			Title:      chunk.DocumentTitle,
-			Snippet:    helper.Truncate(chunk.Content, 300),
-			URL:        chunk.DocumentURL,
-			Score:      chunk.Score,
+			SourceType:      "document",
+			SourceID:        chunk.ID.String(),
+			DocumentTitle:   chunk.DocumentTitle,
+			DocumentVersion: chunk.DocumentVersion,
+			PageNumber:      chunk.PageNumber,
+			Bab:             chunk.Bab,
+			Pasal:           chunk.Pasal,
+			Title:           chunk.DocumentTitle,
+			Snippet:         helper.Truncate(chunk.Content, 300),
+			URL:             chunk.DocumentURL,
+			Score:           chunk.Score,
 		})
 	}
-	for _, faq := range faqs {
+	for _, faq := range matchedFaqs {
 		citations = append(citations, CitationData{
 			SourceType: "faq",
 			SourceID:   faq.ID.String(),
 			Title:      faq.Question,
 			Snippet:    helper.Truncate(faq.Answer, 300),
-			URL:        "",
-			Score:      faqMatchScore,
+			Score:      faq.Score,
 		})
 	}
 
-	// DROID.md source enum: rag when document chunks matched, faq when only
-	// FAQ entries matched.
-	source := "faq"
+	source := entity.SourceFAQ
 	if len(matchedChunks) > 0 {
-		source = "rag"
+		source = entity.SourceRAG
+	}
+
+	// Success layout (DROID.md): each answer paragraph becomes its own
+	// bubble, followed by an optional quick-chat block when the matched
+	// category has quick chats available.
+	bubbles := textBubbles(answer)
+	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, QuickChats: quickChats})
 	}
 
 	return cachedAnswer{
-		Answer:    answer,
-		Answered:  true,
-		Source:    source,
-		Citations: citations,
+		Answer:     answer,
+		Answered:   true,
+		Source:     source,
+		Confidence: confidence,
+		Bubbles:    bubbles,
+		Citations:  citations,
 	}, nil
 }
 
-// Fallback bubble copy (DROID.md): the apology quotes the user's question;
-// the quick-chat hint embeds the ACTUAL quick-chat labels via the
-// {quick_chats} placeholder (not the literal words "Quick Chat"); the last
-// part offers the SDM contact route.
+// categoryQuickChats returns the quick chats whose Master Chat Cepat tag
+// relates to the matched category (DROID.md: the success quick-chat block is
+// optional depending on the category). quick_chats.category_id references
+// quick_chat_categories, so the link to the document/FAQ category is by name.
+func (u *chatUseCase) categoryQuickChats(chunks []VectorResult, faqs []FaqVectorResult) []entity.QuickChat {
+	categoryID := firstCategoryID(chunks, faqs)
+	if categoryID == nil {
+		return nil
+	}
+
+	category, err := u.Repo.FindCategoryByID(*categoryID)
+	if err != nil {
+		u.Log.Warnf("failed to load matched category %s: %v", categoryID, err)
+		return nil
+	}
+
+	quickChats, err := u.Repo.ListActiveQuickChatsByTagMatch(category.Name)
+	if err != nil {
+		u.Log.Warnf("failed to load quick chats for category %q: %v", category.Name, err)
+		return nil
+	}
+	return quickChats
+}
+
+func firstCategoryID(chunks []VectorResult, faqs []FaqVectorResult) *uuid.UUID {
+	for _, chunk := range chunks {
+		if chunk.CategoryID != nil {
+			return chunk.CategoryID
+		}
+	}
+	for _, faq := range faqs {
+		if faq.CategoryID != nil {
+			return faq.CategoryID
+		}
+	}
+	return nil
+}
+
+// textBubbles splits an answer into one bubble per paragraph.
+func textBubbles(text string) []Bubble {
+	parts := splitParagraphs(text)
+	if len(parts) == 0 {
+		return []Bubble{{Type: BubbleText, Text: text}}
+	}
+	bubbles := make([]Bubble, 0, len(parts))
+	for _, part := range parts {
+		bubbles = append(bubbles, Bubble{Type: BubbleText, Text: part})
+	}
+	return bubbles
+}
+
+// splitParagraphs splits on blank lines, trimming each part.
+func splitParagraphs(text string) []string {
+	raw := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n")
+	parts := make([]string, 0, len(raw))
+	for _, part := range raw {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return parts
+}
+
+// Fallback copies (DROID.md): the apology quotes the user's question; the
+// quick-chat hint embeds the ACTUAL quick-chat labels via {quick_chats} (not
+// the literal words "Quick Chat"); the last bubble points to the SDM contact.
 const (
 	fallbackApologyFormat = "Mohon maaf ya, Bpk. 🙏 Data atau informasi mengenai %q saat ini belum tersedia di sistem basis data Cilo."
 	fallbackQuickChatHint = "Kamu bisa coba tanyakan seputar {quick_chats}! 😊"
-	fallbackContactHint   = "Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM"
+	fallbackContactHint   = "Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM."
 )
 
-// renderQuickChatHint replaces the {quick_chats} placeholder with the actual
-// quick-chat labels ("data-data Quick Chat", DROID.md) for plain-text use.
+// renderQuickChatHint replaces {quick_chats} with the actual quick-chat labels.
 func renderQuickChatHint(template string, quickChats []entity.QuickChat) string {
 	if len(quickChats) == 0 {
 		return strings.ReplaceAll(template, "{quick_chats}", "Quick Chat")
 	}
 	labels := make([]string, 0, len(quickChats))
 	for _, quickChat := range quickChats {
-		labels = append(labels, quickChat.Label)
+		labels = append(labels, quickChat.Title)
 	}
 	return strings.ReplaceAll(template, "{quick_chats}", strings.Join(labels, ", "))
 }
 
 // buildFallbackAnswer composes the unanswered reply (DROID.md flowchart step
-// A.5): AI does not guess below the threshold — the bubble apologizes
-// quoting the question, suggests the quick chats (their labels embedded in
-// the hint), and points to the SDM contact card. Answer carries all parts
-// as plain text (storage + simple clients); Fallback carries the same parts
-// structured for rich clients (quick_chat_hint keeps the {quick_chats}
-// placeholder for inline-link rendering).
+// A.5) as four ordered parts: apology, quick-chat hint, the quick-chat block,
+// and the Human Capital contact bubble. Answer carries the same parts joined
+// for plain-text clients.
 func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) {
 	apology := fmt.Sprintf(fallbackApologyFormat, strings.TrimSpace(message))
-	fallback := &FallbackData{
-		Apology:       apology,
-		QuickChatHint: fallbackQuickChatHint,
-		ContactHint:   fallbackContactHint,
-	}
-	if quickChats, err := u.Repo.ListActiveQuickChats(); err == nil {
-		fallback.QuickChats = quickChats
+
+	quickChats := []entity.QuickChat{}
+	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
+		quickChats = list
 	} else {
 		u.Log.Warnf("failed to list quick chats for fallback: %v", err)
-		fallback.QuickChats = []entity.QuickChat{}
+	}
+
+	bubbles := []Bubble{
+		{Type: BubbleText, Text: apology},
+		{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats},
+	}
+	if len(quickChats) > 0 {
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, QuickChats: quickChats})
+	}
+
+	var contactCard *ContactCardData
+	contactHint := fallbackContactHint
+	if contact, err := u.Repo.FindContactCategory(); err == nil {
+		contactCard = &ContactCardData{
+			CategoryName: contact.Name,
+			ContactName:  contact.ContactName,
+			Phone:        contact.Phone,
+			ServiceHours: contact.ServiceHours,
+			Description:  contact.Description,
+		}
+	}
+	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: contactHint, Contact: contactCard})
+
+	citations := []CitationData{}
+	if contactCard != nil {
+		citations = append(citations, CitationData{
+			SourceType: "contact",
+			Title:      contactCard.CategoryName,
+			Snippet:    strings.TrimSpace(contactCard.Description + " — " + contactCard.Phone),
+		})
 	}
 
 	answer := cachedAnswer{
-		Answer:    apology + "\n\n" + renderQuickChatHint(fallbackQuickChatHint, fallback.QuickChats) + "\n\n" + fallbackContactHint + ".",
-		Answered:  false,
-		Source:    "fallback",
-		Citations: []CitationData{},
-		Fallback:  fallback,
+		Answer:      apology + "\n\n" + renderQuickChatHint(fallbackQuickChatHint, quickChats) + "\n\n" + contactHint,
+		Answered:    false,
+		Source:      entity.SourceFallback,
+		Confidence:  0,
+		Bubbles:     bubbles,
+		Citations:   citations,
+		ContactCard: contactCard,
 	}
-
-	contact, err := u.Repo.FindContactCategory()
-	if err != nil {
-		return answer, nil
-	}
-
-	fallback.Contact = &FallbackContact{
-		ID:          contact.ID.String(),
-		Name:        contact.Name,
-		Description: contact.Description,
-		Phone:       contact.Phone,
-	}
-	answer.Citations = append(answer.Citations, CitationData{
-		SourceType: "contact",
-		SourceID:   contact.ID.String(),
-		Title:      contact.Name,
-		Snippet:    strings.TrimSpace(contact.Description + " — " + contact.Phone),
-		URL:        "",
-		Score:      0,
-	})
 
 	return answer, nil
 }
 
-func buildPrompt(message string, chunks []VectorResult, faqs []entity.Faq) string {
+func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult) string {
 	var builder strings.Builder
 
 	sourceIndex := 0
 	for _, chunk := range chunks {
 		sourceIndex++
-		fmt.Fprintf(&builder, "[Sumber %d] %s (chunk %d)\n%s\n\n", sourceIndex, chunk.DocumentTitle, chunk.ChunkIndex, chunk.Content)
+		fmt.Fprintf(&builder, "[Sumber %d] %s (halaman %d, chunk %d)\n%s\n\n", sourceIndex, chunk.DocumentTitle, chunk.PageNumber, chunk.ChunkIndex, chunk.Content)
 	}
 	for _, faq := range faqs {
 		sourceIndex++
@@ -573,35 +637,49 @@ func buildPrompt(message string, chunks []VectorResult, faqs []entity.Faq) strin
 	return "Pertanyaan: " + message + "\n\nKonteks:\n" + strings.TrimRight(builder.String(), "\n")
 }
 
-func (u *chatUseCase) getSettingInt(key string, fallback int) int {
-	setting, err := u.SettingRepo.FindByKey(key)
-	if err != nil || setting == nil {
-		return fallback
+// bestConfidence returns the highest similarity score (0-1, 2 decimals).
+func bestConfidence(chunks []VectorResult, faqs []FaqVectorResult) float64 {
+	best := 0.0
+	for _, chunk := range chunks {
+		if chunk.Score > best {
+			best = chunk.Score
+		}
 	}
-	value, err := strconv.Atoi(strings.TrimSpace(setting.Value))
-	if err != nil {
-		return fallback
+	for _, faq := range faqs {
+		if faq.Score > best {
+			best = faq.Score
+		}
 	}
-	return value
+	return math.Round(best*100) / 100
 }
 
-func toCitations(messageID uuid.UUID, conversationID uuid.UUID, data []CitationData) []entity.Citation {
-	citations := make([]entity.Citation, 0, len(data))
-	for _, item := range data {
-		sourceID := uuid.Nil
-		if parsed, err := uuid.Parse(item.SourceID); err == nil {
-			sourceID = parsed
+// toCitations converts the answer citations into message_citations rows
+// (DROID.md: chunk_id for documents, faq_id for FAQs, position for ordering).
+func (u *chatUseCase) toCitations(messageID uuid.UUID, answer cachedAnswer) []entity.MessageCitation {
+	citations := make([]entity.MessageCitation, 0, len(answer.Citations))
+	for index, item := range answer.Citations {
+		row := entity.MessageCitation{
+			MessageID:       messageID,
+			DocumentTitle:   item.DocumentTitle,
+			DocumentVersion: item.DocumentVersion,
+			PageNumber:      item.PageNumber,
+			Bab:             item.Bab,
+			Pasal:           item.Pasal,
+			Snippet:         item.Snippet,
+			Position:        int16(index + 1),
 		}
-		citations = append(citations, entity.Citation{
-			MessageID:      messageID,
-			ConversationID: conversationID,
-			SourceType:     item.SourceType,
-			SourceID:       sourceID,
-			Title:          item.Title,
-			Snippet:        item.Snippet,
-			URL:            item.URL,
-			Score:          item.Score,
-		})
+		if item.SourceType == "faq" {
+			if id, err := uuid.Parse(item.SourceID); err == nil {
+				row.FaqID = &id
+			}
+		} else if item.SourceType == "document" {
+			if id, err := uuid.Parse(item.SourceID); err == nil {
+				row.ChunkID = &id
+			}
+		} else {
+			continue // contact citations are not persisted
+		}
+		citations = append(citations, row)
 	}
 	return citations
 }
@@ -620,21 +698,31 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	userID := user.ID
 
-	conversations, err := u.Repo.ListUserConversations(userID, historyLimit)
+	conversations, err := u.Repo.ListUserConversations(user.ID, historyLimit)
 	if err != nil {
 		u.Log.Errorf("failed to list conversations: %v", err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
 	}
 
 	items := make([]ChatHistoryItem, 0, len(conversations))
+	conversationIDs := make([]uuid.UUID, 0, len(conversations))
+	for _, conversation := range conversations {
+		conversationIDs = append(conversationIDs, conversation.ID)
+	}
+	titles, err := u.Repo.FirstUserMessages(conversationIDs)
+	if err != nil {
+		u.Log.Warnf("failed to load conversation titles: %v", err)
+		titles = map[uuid.UUID]string{}
+	}
 	for _, conversation := range conversations {
 		items = append(items, ChatHistoryItem{
 			ID:            conversation.ID,
-			Title:         conversation.Title,
-			LastMessageAt: conversation.LastMessageAt,
-			MessageCount:  conversation.MessageCount,
+			Code:          conversation.Code,
+			Title:         helper.Truncate(titles[conversation.ID], 60),
+			Status:        conversation.Status,
+			LastMessageAt: conversation.StartedAt,
+			MessageCount:  conversation.TotalMessages,
 		})
 	}
 
@@ -648,7 +736,6 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	userID := user.ID
 
 	conversationID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
@@ -656,7 +743,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	}
 
 	conversation, err := u.Repo.FindConversationByID(conversationID)
-	if err != nil || conversation.UserID != userID {
+	if err != nil || conversation.UserID != user.ID {
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
 
@@ -678,23 +765,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	}
 	citationsByMessage := map[uuid.UUID][]CitationData{}
 	for _, citation := range citations {
-		citationsByMessage[citation.MessageID] = append(citationsByMessage[citation.MessageID], CitationData{
-			SourceType: citation.SourceType,
-			SourceID:   citation.SourceID.String(),
-			Title:      citation.Title,
-			Snippet:    citation.Snippet,
-			URL:        citation.URL,
-			Score:      citation.Score,
-		})
-	}
-
-	feedbacks, err := u.Repo.FindFeedbacksByMessageIDs(messageIDs)
-	if err != nil {
-		u.Log.Warnf("failed to list feedbacks: %v", err)
-	}
-	feedbackByMessage := map[uuid.UUID]string{}
-	for _, feedback := range feedbacks {
-		feedbackByMessage[feedback.MessageID] = feedback.Rating
+		citationsByMessage[citation.MessageID] = append(citationsByMessage[citation.MessageID], citationToData(citation))
 	}
 
 	items := make([]MessageItem, 0, len(messages))
@@ -703,16 +774,17 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		if messageCitations == nil {
 			messageCitations = []CitationData{}
 		}
-
-		var feedback *string
-		if rating, ok := feedbackByMessage[message.ID]; ok {
-			feedback = &rating
-		}
-
 		items = append(items, MessageItem{
-			Message:   message,
-			Citations: messageCitations,
-			Feedback:  feedback,
+			ID:         message.ID,
+			Sender:     message.Sender,
+			Text:       message.Text,
+			Source:     message.Source,
+			Confidence: message.Confidence,
+			Unanswered: message.Unanswered,
+			CacheHit:   message.CacheHit,
+			CreatedAt:  message.CreatedAt,
+			Bubbles:    u.buildHistoryBubbles(message, messageCitations, conversationID),
+			Citations:  messageCitations,
 		})
 	}
 
@@ -722,59 +794,51 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	})
 }
 
-// Feedback handles POST /v1/chat/feedback and POST /v1/mobile/feedback.
-func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
-	user, err := u.resolveRequester(c)
-	if err != nil {
-		return err
+// citationToData maps a stored citation row back to the client payload.
+func citationToData(citation entity.MessageCitation) CitationData {
+	data := CitationData{
+		DocumentTitle:   citation.DocumentTitle,
+		DocumentVersion: citation.DocumentVersion,
+		PageNumber:      citation.PageNumber,
+		Bab:             citation.Bab,
+		Pasal:           citation.Pasal,
+		Title:           citation.DocumentTitle,
+		Snippet:         citation.Snippet,
 	}
-	userID := user.ID
-
-	request := new(FeedbackRequest)
-	if err := c.BodyParser(request); err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
-	}
-	if err := u.Validate.Struct(request); err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
-	}
-
-	messageID, err := uuid.Parse(request.MessageID)
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "message_id tidak valid")
-	}
-
-	message, err := u.Repo.FindMessageByID(messageID)
-	if err != nil {
-		return fiber.NewError(fiber.StatusNotFound, "Pesan tidak ditemukan")
-	}
-
-	conversation, err := u.Repo.FindConversationByID(message.ConversationID)
-	if err != nil || conversation.UserID != userID {
-		return fiber.NewError(fiber.StatusNotFound, "Pesan tidak ditemukan")
-	}
-
-	if existing, err := u.Repo.FindFeedbackByMessageID(messageID); err == nil && existing != nil {
-		if err := u.Repo.UpdateFeedbackRating(existing.ID, request.Rating); err != nil {
-			u.Log.Errorf("failed to update feedback: %v", err)
-			return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan feedback")
-		}
-	} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		u.Log.Errorf("failed to query feedback: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan feedback")
+	if citation.FaqID != nil {
+		data.SourceType = "faq"
+		data.SourceID = citation.FaqID.String()
+	} else if citation.ChunkID != nil {
+		data.SourceType = "document"
+		data.SourceID = citation.ChunkID.String()
 	} else {
-		feedback := &entity.Feedback{
-			MessageID:      messageID,
-			ConversationID: message.ConversationID,
-			Rating:         request.Rating,
-		}
-		if err := u.Repo.CreateFeedback(feedback); err != nil {
-			u.Log.Errorf("failed to create feedback: %v", err)
-			return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan feedback")
-		}
+		data.SourceType = "contact"
+		data.Title = citation.DocumentTitle
+	}
+	return data
+}
+
+// buildHistoryBubbles reconstructs the ordered bubbles of a stored message so
+// history replay matches the live chat layout.
+func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []CitationData, conversationID uuid.UUID) []Bubble {
+	if message.Sender == entity.SenderUser {
+		return []Bubble{{Type: BubbleText, Text: message.Text}}
 	}
 
-	return helper.OK(c, "Feedback berhasil disimpan", fiber.Map{
-		"message_id": messageID.String(),
-		"rating":     request.Rating,
-	})
+	if message.Unanswered {
+		bubbles := textBubbles(message.Text)
+		quickChats, err := u.Repo.ListActiveQuickChats()
+		if err == nil && len(quickChats) > 0 {
+			// Insert the quick-chat block before the final contact bubble.
+			if len(bubbles) > 0 {
+				last := bubbles[len(bubbles)-1]
+				bubbles = bubbles[:len(bubbles)-1]
+				bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, QuickChats: quickChats})
+				bubbles = append(bubbles, last)
+			}
+		}
+		return bubbles
+	}
+
+	return textBubbles(message.Text)
 }

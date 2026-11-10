@@ -9,7 +9,7 @@ Monorepo berisi 3 aplikasi (worker ingest berjalan di dalam cilo-api sebagai pro
 | **cilo-portal** | Next.js 16 | 3082 | Portal karyawan: Chat, Sitasi, Kartu Kontak, Chat Cepat. |
 
 Dokumen penting:
-- **[docs/SPEC.md](docs/SPEC.md)** — spesifikasi teknis lengkap (skema 15 tabel, kontrak API, alur RAG, struktur folder).
+- **[docs/SPEC.md](docs/SPEC.md)** — spesifikasi teknis lengkap (skema 14 tabel, kontrak API, alur RAG/bubbles, struktur folder).
 - **[DEPLOY.md](DEPLOY.md)** — panduan deploy ke Dokploy.
 - **API docs** — Swagger UI di `http://localhost:3081/swagger` (spec: `GET /swagger.json`), koleksi Postman siap pakai di [cilo-api/docs/postman_collection.json](cilo-api/docs/postman_collection.json).
 
@@ -65,6 +65,6 @@ Admin awal di-seed dari `ADMIN_EMAIL`/`ADMIN_PASSWORD` (default `admin@cilo.id` 
 
 1. Login ke cilo-admin → **Knowledge Base** → unggah dokumen (PDF/DOCX/XLSX/TXT, maks 25 MB)
    atau tambahkan FAQ.
-2. Worker (di dalam cilo-api) otomatis mengindeks: `pending → processing → indexed`;
-   progresnya terlihat di bel **Notifikasi** admin.
+2. Worker (di dalam cilo-api) otomatis mengindeks: `PERLU_DIPROSES → DIPROSES → AKTIF` (atau `GAGAL`);
+   progresnya terlihat di bel **Notifikasi** admin dan kartu "Worker Indeks" di dashboard.
 3. Uji di portal — jawaban disertai chip **sumber/sitasi**.

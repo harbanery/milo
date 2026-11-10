@@ -1,17 +1,19 @@
 import { apiGet, apiPut } from "@/lib/http";
-import type { Setting } from "@/types";
+import type { SystemSettings } from "@/types";
 
-export interface SettingInput {
-  key: string;
-  value: string;
+/** Mirrors setting.UpdateSettingsRequest — every field is optional. */
+export interface SystemSettingsInput {
+  threshold?: number;
+  timeout_seconds?: number;
+  page_size?: number;
 }
 
-export function getSettings(): Promise<Setting[]> {
-  return apiGet<Setting[]>("/admin/settings");
+export function getSettings(): Promise<SystemSettings> {
+  return apiGet<SystemSettings>("/admin/settings");
 }
 
-export async function updateSettings(
-  settings: SettingInput[]
-): Promise<void> {
-  await apiPut<unknown>("/admin/settings", { settings });
+export function updateSettings(
+  payload: SystemSettingsInput
+): Promise<SystemSettings> {
+  return apiPut<SystemSettings>("/admin/settings", payload);
 }

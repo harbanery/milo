@@ -20,6 +20,11 @@ type QuickChatUseCase interface {
 	Update(c *fiber.Ctx) error
 	Delete(c *fiber.Ctx) error
 	PortalList(c *fiber.Ctx) error
+
+	ListCategories(c *fiber.Ctx) error
+	CreateCategory(c *fiber.Ctx) error
+	UpdateCategory(c *fiber.Ctx) error
+	DeleteCategory(c *fiber.Ctx) error
 }
 
 type quickChatUseCase struct {
@@ -66,20 +71,25 @@ func (u *quickChatUseCase) Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
 	}
 
-	quickChat := &entity.QuickChat{
-		Label:     strings.TrimSpace(request.Label),
-		Prompt:    strings.TrimSpace(request.Prompt),
-		SortOrder: request.SortOrder,
-		Status:    "active",
-	}
-	if err := u.applyShortcut(quickChat, request.Shortcut, request.Answer, uuid.Nil); err != nil {
+	shortcut, err := u.normalizeShortcut(request.Shortcut, uuid.Nil, true)
+	if err != nil {
 		return err
 	}
-	if request.Status != "" {
-		if request.Status != "active" && request.Status != "inactive" {
-			return fiber.NewError(fiber.StatusBadRequest, "Status harus active atau inactive")
-		}
-		quickChat.Status = request.Status
+	categoryID, err := u.resolveCategory(request.CategoryID)
+	if err != nil {
+		return err
+	}
+	status, err := normalizeQuickChatStatus(request.Status)
+	if err != nil {
+		return err
+	}
+
+	quickChat := &entity.QuickChat{
+		CategoryID: categoryID,
+		Shortcut:   shortcut,
+		Title:      strings.TrimSpace(request.Title),
+		Message:    strings.TrimSpace(request.Message),
+		Status:     status,
 	}
 
 	if err := u.Repo.Create(quickChat); err != nil {
@@ -87,7 +97,7 @@ func (u *quickChatUseCase) Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan chat cepat")
 	}
 
-	u.Audit.Record(c, "quick_chats", "create_quick_chat", quickChat.ID.String(), "success", map[string]any{"label": quickChat.Label})
+	u.Audit.Record(c, entity.AuditModuleSettings, "create_quick_chat", quickChat.ID.String(), entity.AuditResultSuccess, map[string]any{"title": quickChat.Title})
 
 	return helper.Created(c, "Chat cepat berhasil dibuat", quickChat)
 }
@@ -109,41 +119,40 @@ func (u *quickChatUseCase) Update(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "Chat cepat tidak ditemukan")
 	}
 
-	if request.Label != nil {
-		label := strings.TrimSpace(*request.Label)
-		if label == "" {
-			return fiber.NewError(fiber.StatusBadRequest, "Label tidak boleh kosong")
+	if request.Title != nil {
+		title := strings.TrimSpace(*request.Title)
+		if title == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "Judul tidak boleh kosong")
 		}
-		quickChat.Label = label
+		quickChat.Title = title
 	}
-	if request.Prompt != nil {
-		prompt := strings.TrimSpace(*request.Prompt)
-		if prompt == "" {
-			return fiber.NewError(fiber.StatusBadRequest, "Prompt tidak boleh kosong")
+	if request.Message != nil {
+		message := strings.TrimSpace(*request.Message)
+		if message == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
 		}
-		quickChat.Prompt = prompt
+		quickChat.Message = message
 	}
-	if request.SortOrder != nil {
-		quickChat.SortOrder = *request.SortOrder
-	}
-	if request.Shortcut != nil || request.Answer != nil {
-		shortcut := quickChat.Shortcut
-		answer := quickChat.Answer
-		if request.Shortcut != nil {
-			shortcut = *request.Shortcut
-		}
-		if request.Answer != nil {
-			answer = *request.Answer
-		}
-		if err := u.applyShortcut(quickChat, shortcut, answer, quickChat.ID); err != nil {
+	if request.Shortcut != nil {
+		shortcut, err := u.normalizeShortcut(*request.Shortcut, quickChat.ID, false)
+		if err != nil {
 			return err
 		}
+		quickChat.Shortcut = shortcut
+	}
+	if request.CategoryID != nil {
+		categoryID, err := u.resolveCategory(*request.CategoryID)
+		if err != nil {
+			return err
+		}
+		quickChat.CategoryID = categoryID
 	}
 	if request.Status != nil {
-		if *request.Status != "active" && *request.Status != "inactive" {
-			return fiber.NewError(fiber.StatusBadRequest, "Status harus active atau inactive")
+		status, err := normalizeQuickChatStatus(*request.Status)
+		if err != nil {
+			return err
 		}
-		quickChat.Status = *request.Status
+		quickChat.Status = status
 	}
 
 	if err := u.Repo.Save(quickChat); err != nil {
@@ -151,7 +160,7 @@ func (u *quickChatUseCase) Update(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan chat cepat")
 	}
 
-	u.Audit.Record(c, "quick_chats", "update_quick_chat", quickChat.ID.String(), "success", map[string]any{"label": quickChat.Label})
+	u.Audit.Record(c, entity.AuditModuleSettings, "update_quick_chat", quickChat.ID.String(), entity.AuditResultSuccess, map[string]any{"title": quickChat.Title})
 
 	return helper.OK(c, "Chat cepat berhasil diperbarui", quickChat)
 }
@@ -173,7 +182,7 @@ func (u *quickChatUseCase) Delete(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus chat cepat")
 	}
 
-	u.Audit.Record(c, "quick_chats", "delete_quick_chat", id.String(), "success", map[string]any{"label": quickChat.Label})
+	u.Audit.Record(c, entity.AuditModuleSettings, "delete_quick_chat", id.String(), entity.AuditResultSuccess, map[string]any{"title": quickChat.Title})
 
 	return helper.OK(c, "Chat cepat berhasil dihapus", nil)
 }
@@ -188,37 +197,178 @@ func (u *quickChatUseCase) PortalList(c *fiber.Ctx) error {
 	return helper.OK(c, "ok", quickChats)
 }
 
-// applyShortcut validates and assigns the optional instant-reply pair
-// (DROID.md flowchart step A.2): shortcut must be unique, lowercase, start
-// with "/" and be at most 40 chars; a filled shortcut requires a non-empty
-// template answer. An empty shortcut clears the instant reply.
-func (u *quickChatUseCase) applyShortcut(quickChat *entity.QuickChat, shortcut string, answer string, excludeID uuid.UUID) error {
+// ListCategories handles GET /v1/admin/quick-chat-categories.
+func (u *quickChatUseCase) ListCategories(c *fiber.Ctx) error {
+	categories, err := u.Repo.FindAllCategories()
+	if err != nil {
+		u.Log.Errorf("failed to list quick chat categories: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat kategori chat cepat")
+	}
+	return helper.OK(c, "ok", categories)
+}
+
+// CreateCategory handles POST /v1/admin/quick-chat-categories.
+func (u *quickChatUseCase) CreateCategory(c *fiber.Ctx) error {
+	request := new(CreateQuickChatCategoryRequest)
+	if err := c.BodyParser(request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
+	}
+	if err := u.Validate.Struct(request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
+	}
+
+	name := strings.TrimSpace(request.Name)
+	taken, err := u.Repo.CategoryNameTaken(name, uuid.Nil)
+	if err != nil {
+		u.Log.Errorf("failed to check quick chat category name: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
+	}
+	if taken {
+		return fiber.NewError(fiber.StatusConflict, "Nama kategori sudah digunakan")
+	}
+
+	category := &entity.QuickChatCategory{Name: name, SortOrder: request.SortOrder}
+	if err := u.Repo.CreateCategory(category); err != nil {
+		u.Log.Errorf("failed to create quick chat category: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
+	}
+
+	u.Audit.Record(c, entity.AuditModuleSettings, "create_quick_chat_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
+
+	return helper.Created(c, "Kategori chat cepat berhasil dibuat", category)
+}
+
+// UpdateCategory handles PUT /v1/admin/quick-chat-categories/:id.
+func (u *quickChatUseCase) UpdateCategory(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
+	}
+
+	request := new(UpdateQuickChatCategoryRequest)
+	if err := c.BodyParser(request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
+	}
+
+	category, err := u.Repo.FindCategoryByID(id)
+	if err != nil {
+		return fiber.NewError(fiber.StatusNotFound, "Kategori tidak ditemukan")
+	}
+
+	if request.Name != nil {
+		name := strings.TrimSpace(*request.Name)
+		if name == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "Nama kategori tidak boleh kosong")
+		}
+		taken, err := u.Repo.CategoryNameTaken(name, category.ID)
+		if err != nil {
+			u.Log.Errorf("failed to check quick chat category name: %v", err)
+			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
+		}
+		if taken {
+			return fiber.NewError(fiber.StatusConflict, "Nama kategori sudah digunakan")
+		}
+		category.Name = name
+	}
+	if request.SortOrder != nil {
+		category.SortOrder = *request.SortOrder
+	}
+
+	if err := u.Repo.SaveCategory(category); err != nil {
+		u.Log.Errorf("failed to update quick chat category %s: %v", id, err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
+	}
+
+	u.Audit.Record(c, entity.AuditModuleSettings, "update_quick_chat_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
+
+	return helper.OK(c, "Kategori chat cepat berhasil diperbarui", category)
+}
+
+// DeleteCategory handles DELETE /v1/admin/quick-chat-categories/:id.
+func (u *quickChatUseCase) DeleteCategory(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
+	}
+
+	category, err := u.Repo.FindCategoryByID(id)
+	if err != nil {
+		return fiber.NewError(fiber.StatusNotFound, "Kategori tidak ditemukan")
+	}
+
+	var count int64
+	if err := u.DB.Model(&entity.QuickChat{}).Where("category_id = ?", id).Count(&count).Error; err != nil {
+		u.Log.Errorf("failed to count quick chats for category %s: %v", id, err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memeriksa chat cepat")
+	}
+	if count > 0 {
+		return fiber.NewError(fiber.StatusConflict, "Kategori masih digunakan oleh chat cepat dan tidak dapat dihapus")
+	}
+
+	if err := u.Repo.DeleteCategory(id); err != nil {
+		u.Log.Errorf("failed to delete quick chat category %s: %v", id, err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus kategori")
+	}
+
+	u.Audit.Record(c, entity.AuditModuleSettings, "delete_quick_chat_category", id.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
+
+	return helper.OK(c, "Kategori chat cepat berhasil dihapus", nil)
+}
+
+// normalizeShortcut validates the optional instant-reply command (DROID.md
+// flowchart step A.2): it must start with "/", have no spaces, be at most 40
+// chars, and be unique when non-empty. When `required` is false an empty
+// shortcut is allowed (clears the instant reply).
+func (u *quickChatUseCase) normalizeShortcut(shortcut string, excludeID uuid.UUID, required bool) (string, error) {
 	shortcut = strings.ToLower(strings.TrimSpace(shortcut))
-	answer = strings.TrimSpace(answer)
 
 	if shortcut == "" {
-		quickChat.Shortcut = ""
-		quickChat.Answer = answer
-		return nil
+		if required {
+			return "", fiber.NewError(fiber.StatusBadRequest, "Pintasan wajib diisi")
+		}
+		return "", nil
 	}
 
 	if !strings.HasPrefix(shortcut, "/") || len(shortcut) > 40 || strings.ContainsAny(shortcut, " \t\n") {
-		return fiber.NewError(fiber.StatusBadRequest, "Pintasan harus diawali \"/\", tanpa spasi, maksimal 40 karakter")
-	}
-	if answer == "" {
-		return fiber.NewError(fiber.StatusBadRequest, "Balasan instan wajib diisi bila pintasan diisi")
+		return "", fiber.NewError(fiber.StatusBadRequest, "Pintasan harus diawali \"/\", tanpa spasi, maksimal 40 karakter")
 	}
 
 	taken, err := u.Repo.ShortcutTaken(shortcut, excludeID)
 	if err != nil {
 		u.Log.Errorf("failed to check shortcut uniqueness: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi pintasan")
+		return "", fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi pintasan")
 	}
 	if taken {
-		return fiber.NewError(fiber.StatusConflict, "Pintasan sudah dipakai chat cepat lain")
+		return "", fiber.NewError(fiber.StatusConflict, "Pintasan sudah dipakai chat cepat lain")
 	}
 
-	quickChat.Shortcut = shortcut
-	quickChat.Answer = answer
-	return nil
+	return shortcut, nil
+}
+
+// resolveCategory validates an optional quick_chat_categories id.
+func (u *quickChatUseCase) resolveCategory(raw string) (*uuid.UUID, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "category_id tidak valid")
+	}
+	if _, err := u.Repo.FindCategoryByID(id); err != nil {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "Kategori tidak ditemukan")
+	}
+	return &id, nil
+}
+
+// normalizeQuickChatStatus validates the quick_chats.status enum.
+func normalizeQuickChatStatus(status string) (string, error) {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "", entity.QuickChatActive, "ACTIVE":
+		return entity.QuickChatActive, nil
+	case entity.QuickChatInactive, "INACTIVE":
+		return entity.QuickChatInactive, nil
+	default:
+		return "", fiber.NewError(fiber.StatusBadRequest, "Status harus AKTIF atau NONAKTIF")
+	}
 }

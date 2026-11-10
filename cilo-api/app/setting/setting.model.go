@@ -1,12 +1,15 @@
 package setting
 
-type SettingItem struct {
-	Key   string `json:"key" validate:"required"`
-	Value any    `json:"value"`
+type UpdateSettingsRequest struct {
+	Threshold      *int `json:"threshold"`
+	TimeoutSeconds *int `json:"timeout_seconds"`
+	PageSize       *int `json:"page_size"`
 }
 
-type UpdateSettingsRequest struct {
-	Settings []SettingItem `json:"settings" validate:"required,min=1,dive"`
+type SystemSettingsData struct {
+	Threshold      int `json:"threshold"`
+	TimeoutSeconds int `json:"timeout_seconds"`
+	PageSize       int `json:"page_size"`
 }
 
 type PortalConfigResponse struct {

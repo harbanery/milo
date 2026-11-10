@@ -87,7 +87,7 @@ export function ChatHeader({
                     {user?.name ?? "Pengguna"}
                   </p>
                   <p className="truncate text-xs text-slate-500">
-                    {user?.email ?? "-"}
+                    {user?.nik ? `NIK ${user.nik}` : user?.unit || "-"}
                   </p>
                 </div>
                 <div className="p-1.5">

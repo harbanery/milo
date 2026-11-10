@@ -2,12 +2,15 @@ package document
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/cloudinary/cloudinary-go/v2/api/uploader"
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
@@ -118,7 +121,7 @@ func (u *documentUseCase) Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Judul dokumen wajib diisi")
 	}
 	if request.Version == "" {
-		request.Version = "1"
+		request.Version = "v1.0"
 	}
 
 	fileHeader, err := c.FormFile("file")
@@ -172,38 +175,41 @@ func (u *documentUseCase) Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal mengunggah file")
 	}
 
-	var createdBy *uuid.UUID
+	var uploadedBy *uuid.UUID
 	if claims := middleware.GetClaims(c); claims != nil {
 		if parsed, err := uuid.Parse(claims.Sub); err == nil {
-			createdBy = &parsed
+			uploadedBy = &parsed
 		}
 	}
 
 	document := &entity.Document{
-		CategoryID:   categoryID,
-		Title:        request.Title,
-		Description:  request.Description,
-		Version:      request.Version,
-		FileName:     fileHeader.Filename,
-		FileURL:      upload.SecureURL,
-		FilePublicID: upload.PublicID,
-		FileType:     extension,
-		MimeType:     fileHeader.Header.Get("Content-Type"),
-		FileSize:     fileHeader.Size,
-		ChunkCount:   0,
-		IndexStatus:  "pending",
-		CreatedBy:    createdBy,
+		Title:          request.Title,
+		CategoryID:     categoryID,
+		Version:        request.Version,
+		Description:    request.Description,
+		FileName:       fileHeader.Filename,
+		S3Key:          upload.PublicID,
+		FileURL:        upload.SecureURL,
+		MimeType:       fileHeader.Header.Get("Content-Type"),
+		SizeBytes:      fileHeader.Size,
+		ChecksumSHA256: uploadChecksum(upload),
+		Status:         entity.DocumentPending,
+		UploadedBy:     uploadedBy,
 	}
 	if err := u.Repo.Create(document); err != nil {
 		u.Log.Errorf("failed to create document: %v", err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan dokumen")
 	}
 
+	if err := u.Repo.CreateIngestJob(document.ID); err != nil {
+		u.Log.Warnf("failed to record ingest job for document %s: %v", document.ID, err)
+	}
+
 	if err := u.pushIngestJob(document.ID, "ingest"); err != nil {
 		u.Log.Errorf("failed to enqueue ingest job for document %s: %v", document.ID, err)
 	}
 
-	u.Audit.Record(c, "documents", "create_document", document.ID.String(), "success", map[string]any{
+	u.Audit.Record(c, entity.AuditModuleKnowledgeBase, "create_document", document.ID.String(), entity.AuditResultSuccess, map[string]any{
 		"title":     document.Title,
 		"file_name": document.FileName,
 		"folder":    documentsPath,
@@ -287,7 +293,7 @@ func (u *documentUseCase) Update(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan dokumen")
 	}
 
-	u.Audit.Record(c, "documents", "update_document", document.ID.String(), "success", map[string]any{
+	u.Audit.Record(c, entity.AuditModuleKnowledgeBase, "update_document", document.ID.String(), entity.AuditResultSuccess, map[string]any{
 		"title": document.Title,
 	})
 
@@ -306,9 +312,9 @@ func (u *documentUseCase) Delete(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "Dokumen tidak ditemukan")
 	}
 
-	if document.FilePublicID != "" && u.Cloudinary != nil {
-		resourceType := cloudinaryResourceType(document.FileType)
-		if err := u.Cloudinary.DestroyAsset(c.Context(), document.FilePublicID, resourceType); err != nil {
+	if document.S3Key != "" && u.Cloudinary != nil {
+		resourceType := cloudinaryResourceType(fileExtension(document))
+		if err := u.Cloudinary.DestroyAsset(c.Context(), document.S3Key, resourceType); err != nil {
 			u.Log.Errorf("failed to destroy cloudinary asset for document %s: %v", id, err)
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus file dari Cloudinary")
 		}
@@ -319,7 +325,7 @@ func (u *documentUseCase) Delete(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus dokumen")
 	}
 
-	u.Audit.Record(c, "documents", "delete_document", id.String(), "success", map[string]any{
+	u.Audit.Record(c, entity.AuditModuleKnowledgeBase, "delete_document", id.String(), entity.AuditResultSuccess, map[string]any{
 		"title": document.Title,
 	})
 
@@ -343,14 +349,14 @@ func (u *documentUseCase) Reindex(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus chunk lama")
 	}
 
-	updates := map[string]any{
-		"index_status": "pending",
-		"chunk_count":  0,
-		"indexed_at":   nil,
-	}
-	if err := u.DB.Model(&entity.Document{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+	if err := u.DB.Model(&entity.Document{}).Where("id = ?", id).
+		Update("status", entity.DocumentPending).Error; err != nil {
 		u.Log.Errorf("failed to reset document status %s: %v", id, err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memperbarui status dokumen")
+	}
+
+	if err := u.Repo.CreateIngestJob(id); err != nil {
+		u.Log.Warnf("failed to record reindex job for document %s: %v", id, err)
 	}
 
 	if err := u.pushIngestJob(id, "reindex"); err != nil {
@@ -358,13 +364,13 @@ func (u *documentUseCase) Reindex(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal mengantrean pekerjaan reindex")
 	}
 
-	u.Audit.Record(c, "documents", "reindex_document", id.String(), "success", map[string]any{
+	u.Audit.Record(c, entity.AuditModuleKnowledgeBase, "reindex_document", id.String(), entity.AuditResultSuccess, map[string]any{
 		"title": document.Title,
 	})
 
 	return helper.OK(c, "Dokumen berhasil diantrean untuk index ulang", fiber.Map{
-		"document_id":  id.String(),
-		"index_status": "pending",
+		"document_id": id.String(),
+		"status":      entity.DocumentPending,
 	})
 }
 
@@ -398,6 +404,11 @@ func toDocumentData(u *documentUseCase, document *entity.Document) DocumentData 
 	return data
 }
 
+// fileExtension derives the lowercase extension from the stored file name.
+func fileExtension(document *entity.Document) string {
+	return strings.ToLower(strings.TrimPrefix(filepath.Ext(document.FileName), "."))
+}
+
 // cloudinaryResourceType maps a file extension to the Cloudinary asset type
 // used for resource_type "auto" uploads (pdf is stored as image, others as raw).
 func cloudinaryResourceType(fileType string) string {
@@ -405,4 +416,14 @@ func cloudinaryResourceType(fileType string) string {
 		return "image"
 	}
 	return "raw"
+}
+
+// uploadChecksum returns the Cloudinary etag (its content hash) hashed into a
+// 64-char checksum_sha256 value, or an empty string when unavailable.
+func uploadChecksum(upload *uploader.UploadResult) string {
+	if upload == nil || upload.Etag == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(upload.Etag))
+	return hex.EncodeToString(sum[:])
 }

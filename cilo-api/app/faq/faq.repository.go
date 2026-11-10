@@ -35,6 +35,9 @@ func (r *faqRepository) FindAll(filter FaqFilter) ([]FaqData, int64, error) {
 		like := "%" + helper.EscapeLike(filter.Search) + "%"
 		base = base.Where("cilo.faqs.question ILIKE ? OR cilo.faqs.answer ILIKE ?", like, like)
 	}
+	if filter.Status != "" {
+		base = base.Where("cilo.faqs.status = ?", filter.Status)
+	}
 
 	var total int64
 	if err := base.Count(&total).Error; err != nil {

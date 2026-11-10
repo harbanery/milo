@@ -7,11 +7,18 @@ export interface CategoryListParams {
   page_size?: number;
 }
 
+/** Mirrors category.CreateCategoryRequest / UpdateCategoryRequest. */
 export interface CategoryPayload {
-  name: string;
-  description: string;
-  phone: string;
-  status: string;
+  code?: string;
+  name?: string;
+  contact_name?: string;
+  phone?: string;
+  service_hours?: string;
+  description?: string;
+  status?: string;
+  color?: string;
+  icon?: string;
+  is_default?: boolean;
 }
 
 export function listCategories(

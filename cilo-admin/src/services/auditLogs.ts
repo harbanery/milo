@@ -4,7 +4,8 @@ import type { AuditLog } from "@/types";
 export interface AuditLogListParams {
   module?: string;
   action?: string;
-  status?: string;
+  /** Backend accepts ?result= (alias ?status=). */
+  result?: string;
   start?: string;
   end?: string;
   page?: number;

@@ -15,10 +15,12 @@ import { formatTanggal } from "@/utils/helpers";
 const POLL_INTERVAL_MS = 60_000;
 
 function typeIcon(type: Notification["type"]) {
-  if (type === "index_done")
+  if (type === "INDEKS_SELESAI")
     return <CircleCheck className="h-4 w-4 text-emerald-600" />;
-  if (type === "index_failed")
+  if (type === "INDEKS_GAGAL")
     return <CircleAlert className="h-4 w-4 text-rose-600" />;
+  if (type === "FAQ_PERLU_TINJAUAN")
+    return <CircleAlert className="h-4 w-4 text-amber-600" />;
   return <Info className="h-4 w-4 text-indigo-600" />;
 }
 

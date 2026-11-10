@@ -6,9 +6,9 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -53,8 +53,8 @@ func NewDatabase(viper *viper.Viper, log *logrus.Logger) *gorm.DB {
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 
 	ensureSchema(db, schema, log)
-	vectorOK := ensureVectorExtension(db, log)
-	migrateSchema(db, log, vectorOK)
+	ensureVectorExtension(db, log)
+	migrateSchema(db, log)
 	seedDatabase(db, viper, log)
 
 	return db
@@ -77,62 +77,136 @@ func ensureSchema(db *gorm.DB, schema string, log *logrus.Logger) {
 	}
 }
 
-func ensureVectorExtension(db *gorm.DB, log *logrus.Logger) bool {
+// ensureVectorExtension installs the pgvector extension. The DROID.md schema
+// stores the embeddings on document_chunks.embedding and faqs.embedding, so the
+// extension is mandatory: without it those tables cannot be created.
+func ensureVectorExtension(db *gorm.DB, log *logrus.Logger) {
 	if err := db.Exec("CREATE EXTENSION IF NOT EXISTS vector").Error; err != nil {
-		log.Warnf("pgvector extension is not available: %v", err)
-		log.Warn("continuing WITHOUT vector support: chunk embeddings table is skipped and semantic search will fall back to FAQ matching")
-		return false
+		log.Errorf("pgvector extension is not available: %v", err)
+		log.Fatal("pgvector is required by the cilo schema (document_chunks.embedding, faqs.embedding). " +
+			"Install it on the database server: Docker -> use image pgvector/pgvector (same Postgres major version); " +
+			"Debian/Ubuntu -> apt-get install postgresql-<major>-pgvector, then restart cilo-api. " +
+			"Verify with: go run ./tools/dbcheck")
 	}
-	return true
 }
 
-func migrateSchema(db *gorm.DB, log *logrus.Logger, vectorOK bool) {
-	targets := []any{
-		&entity.Admin{},
-		&entity.User{},
-		&entity.Category{},
-		&entity.Document{},
-		&entity.DocumentChunk{},
-		&entity.Faq{},
-		&entity.Conversation{},
-		&entity.Message{},
-		&entity.Citation{},
-		&entity.AuditLog{},
-		&entity.QuickChat{},
-		&entity.Setting{},
-		&entity.Feedback{},
-		&entity.Notification{},
-	}
-	if vectorOK {
-		targets = append(targets, &entity.ChunkEmbedding{})
+// obsoleteTables are tables created by earlier schema revisions that are no
+// longer part of the DROID.md 14-table design. They are dropped on migration
+// so the schema stays exact.
+var obsoleteTables = []string{
+	"cilo.chunk_embeddings",
+	"cilo.citations",
+	"cilo.feedbacks",
+	"cilo.settings",
+	"cilo.admins",
+}
+
+// migrateSchema brings the cilo schema to the DROID.md 14-table design.
+//
+// Earlier revisions used different column names (messages.role/content,
+// documents.index_status, ...). GORM's AutoMigrate adds columns but never
+// renames them, so when an incompatible table is detected the affected schema
+// is dropped first and recreated (DROID.md explicitly allows resetting the
+// dev database). Detection is idempotent: once the new schema is in place no
+// further drops happen.
+func migrateSchema(db *gorm.DB, log *logrus.Logger) {
+	for _, table := range obsoleteTables {
+		if err := db.Migrator().DropTable(table); err != nil {
+			log.Warnf("failed to drop obsolete table %s: %v", table, err)
+		}
 	}
 
+	if needsSchemaReset(db) {
+		log.Warn("incompatible cilo schema detected (pre-DROID.md layout): dropping and recreating the 14 tables")
+		if err := db.Migrator().DropTable(knownTables()...); err != nil {
+			log.Fatalf("failed to reset cilo schema: %v", err)
+		}
+	}
+
+	targets := knownTables()
 	if err := db.AutoMigrate(targets...); err != nil {
 		log.Fatalf("failed to migrate database: %v", err)
 	}
 
-	// Partial unique index for quick-chat shortcuts: an empty shortcut means
-	// "no instant reply" and may repeat; non-empty shortcuts must be unique
-	// (case-insensitive, DROID.md flowchart step A.2).
-	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS quick_chats_shortcut_unique ON cilo.quick_chats (LOWER(shortcut)) WHERE shortcut <> ''`).Error; err != nil {
+	// HNSW cosine indexes for fast semantic search (DROID.md: similarity
+	// search over document_chunks.embedding and faqs.embedding).
+	if err := db.Exec(`CREATE INDEX IF NOT EXISTS document_chunks_embedding_hnsw
+		ON cilo.document_chunks USING hnsw (embedding vector_cosine_ops)`).Error; err != nil {
+		log.Warnf("could not create document_chunks hnsw index: %v", err)
+	}
+	if err := db.Exec(`CREATE INDEX IF NOT EXISTS faqs_embedding_hnsw
+		ON cilo.faqs USING hnsw (embedding vector_cosine_ops)`).Error; err != nil {
+		log.Warnf("could not create faqs hnsw index: %v", err)
+	}
+
+	// Partial unique indexes for nullable-unique fields: empty values may
+	// repeat, non-empty values must be unique.
+	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS quick_chats_shortcut_unique
+		ON cilo.quick_chats (LOWER(shortcut)) WHERE shortcut <> ''`).Error; err != nil {
 		log.Warnf("could not create quick_chats shortcut unique index: %v", err)
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_nik_unique
+		ON cilo.users (nik) WHERE nik <> ''`).Error; err != nil {
+		log.Warnf("could not create users nik unique index: %v", err)
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS categories_code_unique
+		ON cilo.categories (code) WHERE code <> ''`).Error; err != nil {
+		log.Warnf("could not create categories code unique index: %v", err)
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS conversations_code_unique
+		ON cilo.conversations (code) WHERE code <> ''`).Error; err != nil {
+		log.Warnf("could not create conversations code unique index: %v", err)
 	}
 
 	log.Infof("database migration completed (%d tables)", len(targets))
 }
 
+// knownTables returns the 14 DROID.md tables as GORM models.
+func knownTables() []any {
+	return []any{
+		&entity.User{},
+		&entity.Category{},
+		&entity.QuickChatCategory{},
+		&entity.QuickChat{},
+		&entity.SystemSetting{},
+		&entity.Conversation{},
+		&entity.Message{},
+		&entity.MessageCitation{},
+		&entity.Document{},
+		&entity.DocumentChunk{},
+		&entity.IngestJob{},
+		&entity.Faq{},
+		&entity.AuditLog{},
+		&entity.Notification{},
+	}
+}
+
+// needsSchemaReset reports whether cilo.messages exists in the old layout
+// (column "role" instead of the DROID.md "sender").
+func needsSchemaReset(db *gorm.DB) bool {
+	if !db.Migrator().HasTable("cilo.messages") {
+		return false
+	}
+	return !db.Migrator().HasColumn(&entity.Message{}, "sender")
+}
+
 func seedDatabase(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
-	seedAdmin(db, viper, log)
-	seedSettings(db, log)
+	seedAdminUser(db, viper, log)
+	seedSystemSettings(db, log)
 	seedCategories(db, log)
+	seedQuickChatCategories(db, log)
 	seedQuickChats(db, log)
 }
 
-func seedAdmin(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
+// seedAdminUser creates the initial ADMIN users row. Admin credentials are
+// read from the environment (ADMIN_EMAIL/ADMIN_PASSWORD) because the DROID.md
+// users table stores no password hash; the row exists so admin actions can be
+// attributed in audit_logs.
+func seedAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	email := viper.GetString("admin_email")
 
-	var admin entity.Admin
-	err := db.Where("email = ?", email).First(&admin).Error
+	var user entity.User
+	err := db.Where("role = ? AND sso_id = ?", entity.RoleAdmin, email).First(&user).Error
 	if err == nil {
 		return
 	}
@@ -140,59 +214,47 @@ func seedAdmin(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 		log.Fatalf("failed to query seed admin: %v", err)
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(viper.GetString("admin_password")), 10)
-	if err != nil {
-		log.Fatalf("failed to hash seed admin password: %v", err)
-	}
-
-	admin = entity.Admin{
-		Email:        email,
-		Name:         "Super Admin",
-		PasswordHash: string(hash),
-		Role:         "superadmin",
+	admin := entity.User{
+		SsoID:    email,
+		Name:     "Super Admin",
+		Role:     entity.RoleAdmin,
+		IsActive: true,
 	}
 	if err := db.Create(&admin).Error; err != nil {
-		log.Fatalf("failed to seed admin: %v", err)
+		log.Fatalf("failed to seed admin user: %v", err)
 	}
-	log.Infof("seeded admin: %s", email)
+	log.Infof("seeded admin user: %s", email)
 }
 
-func seedSettings(db *gorm.DB, log *logrus.Logger) {
-	defaults := []entity.Setting{
-		{Key: "app_name", Value: "Cilo", ValueType: "string"},
-		{Key: "app_description", Value: "Asisten HR berbasis AI untuk membantu pertanyaan karyawan.", ValueType: "string"},
-		{Key: "timezone", Value: "Asia/Jakarta", ValueType: "string"},
-		{Key: "answer_threshold", Value: "55", ValueType: "number"},
-		{Key: "response_timeout", Value: "30", ValueType: "number"},
-		{Key: "log_unanswered", Value: "true", ValueType: "boolean"},
-		{Key: "quality_alert", Value: "true", ValueType: "boolean"},
-		// New-conversation welcome messages served by the backend
-		// (DROID.md). Placeholders: {first_name}, {name}.
-		{Key: "welcome_greeting", Value: "Halo, {first_name}! 👋", ValueType: "string"},
-		{Key: "welcome_intro", Value: "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊", ValueType: "string"},
+// seedSystemSettings ensures the single system_settings row (id = 1) exists.
+func seedSystemSettings(db *gorm.DB, log *logrus.Logger) {
+	var count int64
+	if err := db.Model(&entity.SystemSetting{}).Where("id = ?", 1).Count(&count).Error; err != nil {
+		log.Fatalf("failed to query system_settings: %v", err)
+	}
+	if count > 0 {
+		return
 	}
 
-	for i := range defaults {
-		var count int64
-		if err := db.Model(&entity.Setting{}).Where("key = ?", defaults[i].Key).Count(&count).Error; err != nil {
-			log.Fatalf("failed to query seed setting %s: %v", defaults[i].Key, err)
-		}
-		if count > 0 {
-			continue
-		}
-		if err := db.Create(&defaults[i]).Error; err != nil {
-			log.Fatalf("failed to seed setting %s: %v", defaults[i].Key, err)
-		}
+	setting := entity.SystemSetting{
+		ID:             1,
+		Threshold:      85,
+		TimeoutSeconds: 5,
+		PageSize:       10,
+		UpdatedAt:      time.Now(),
 	}
-	log.Info("default settings are available")
+	if err := db.Create(&setting).Error; err != nil {
+		log.Fatalf("failed to seed system_settings: %v", err)
+	}
+	log.Info("default system settings are available")
 }
 
 func seedCategories(db *gorm.DB, log *logrus.Logger) {
 	defaults := []entity.Category{
-		{Name: "HRD", Description: "Kebijakan HR, cuti, izin, dan hubungan karyawan", Phone: "021-5551", Status: "active"},
-		{Name: "IT Helpdesk", Description: "Dukungan teknis, akun, perangkat, dan aplikasi kantor", Phone: "021-5552", Status: "active"},
-		{Name: "Payroll", Description: "Gaji, tunjangan, slip gaji, dan reimbursement", Phone: "021-5553", Status: "active"},
-		{Name: "Fasilitas", Description: "Fasilitas kantor, ruang rapat, dan aset perusahaan", Phone: "021-5554", Status: "active"},
+		{Code: "KAT-001", Name: "Kepegawaian & HR", ContactName: "Bapak Budi Santoso", Phone: "0812-3456-7890", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Layanan administrasi dan konsultasi pegawai.", Status: entity.CategoryActive, Color: "#4f46e5", Icon: "users", IsDefault: true},
+		{Code: "KAT-002", Name: "IT Helpdesk", ContactName: "Bapak Andi Wijaya", Phone: "0812-3456-7891", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Dukungan teknis, akun, perangkat, dan aplikasi kantor.", Status: entity.CategoryActive, Color: "#0ea5e9", Icon: "monitor"},
+		{Code: "KAT-003", Name: "Penggajian", ContactName: "Ibu Sari Dewi", Phone: "0812-3456-7892", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Gaji, tunjangan, slip gaji, dan reimbursement.", Status: entity.CategoryActive, Color: "#10b981", Icon: "wallet"},
+		{Code: "KAT-004", Name: "Fasilitas", ContactName: "Bapak Rudi Hartono", Phone: "0812-3456-7893", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Fasilitas kantor, ruang rapat, dan aset perusahaan.", Status: entity.CategoryActive, Color: "#f59e0b", Icon: "building"},
 	}
 
 	for i := range defaults {
@@ -210,40 +272,68 @@ func seedCategories(db *gorm.DB, log *logrus.Logger) {
 	log.Info("default categories are available")
 }
 
-func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
-	defaults := []entity.QuickChat{
-		{Label: "Aturan cuti tahunan", Prompt: "Bagaimana aturan cuti tahunan di perusahaan?", SortOrder: 1, Status: "active"},
-		{Label: "Pengajuan izin sakit", Prompt: "Bagaimana cara mengajukan izin sakit?", SortOrder: 2, Status: "active"},
-		{Label: "Slip gaji", Prompt: "Bagaimana cara mendapatkan slip gaji saya?", SortOrder: 3, Status: "active"},
-		{Label: "Jam kerja kantor", Prompt: "Apa jam kerja kantor saat ini?", SortOrder: 4, Status: "active"},
-		{Label: "Kontak IT Helpdesk", Prompt: "Bagaimana cara menghubungi IT Helpdesk?", SortOrder: 5, Status: "active"},
-		// Instant-reply shortcuts (DROID.md flowchart step A.2): sending the
-		// shortcut command answers with the template immediately.
-		{
-			Label: "Sapa Cilo", Prompt: "Halo", Shortcut: "/salam",
-			Answer:    "Halo! Saya Cilo, asisten HR. Silakan tanyakan hal seputar kebijakan kantor, cuti, izin, atau fasilitas perusahaan. Ketik pesan Anda di bawah ini.",
-			SortOrder: 6,
-			Status:    "active",
-		},
-		{
-			Label: "Kontak penting", Prompt: "Siapa kontak penting HR?", Shortcut: "/kontak",
-			Answer:    "Kontak penting: HRD 021-5551 · IT Helpdesk 021-5552 · Payroll 021-5553 · Fasilitas 021-5554. Anda juga bisa menekan tombol Kontak di kanan atas untuk melihat kartu kontak lengkap.",
-			SortOrder: 7,
-			Status:    "active",
-		},
+func seedQuickChatCategories(db *gorm.DB, log *logrus.Logger) {
+	defaults := []entity.QuickChatCategory{
+		{Name: "Kepegawaian", SortOrder: 1},
+		{Name: "Umum", SortOrder: 2},
 	}
 
 	for i := range defaults {
 		var count int64
-		if err := db.Model(&entity.QuickChat{}).Where("label = ?", defaults[i].Label).Count(&count).Error; err != nil {
-			log.Fatalf("failed to query seed quick chat %s: %v", defaults[i].Label, err)
+		if err := db.Model(&entity.QuickChatCategory{}).Where("name = ?", defaults[i].Name).Count(&count).Error; err != nil {
+			log.Fatalf("failed to query seed quick chat category %s: %v", defaults[i].Name, err)
 		}
 		if count > 0 {
 			continue
 		}
 		if err := db.Create(&defaults[i]).Error; err != nil {
-			log.Fatalf("failed to seed quick chat %s: %v", defaults[i].Label, err)
+			log.Fatalf("failed to seed quick chat category %s: %v", defaults[i].Name, err)
+		}
+	}
+	log.Info("default quick chat categories are available")
+}
+
+func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
+	kepegawaianID := quickChatCategoryID(db, "Kepegawaian")
+	umumID := quickChatCategoryID(db, "Umum")
+
+	defaults := []entity.QuickChat{
+		{Title: "Aturan cuti tahunan", Shortcut: "/cuti-tahunan", Message: "Bagaimana aturan cuti tahunan di perusahaan?", CategoryID: kepegawaianID, Status: entity.QuickChatActive},
+		{Title: "Pengajuan izin sakit", Shortcut: "/izin-sakit", Message: "Bagaimana cara mengajukan izin sakit?", CategoryID: kepegawaianID, Status: entity.QuickChatActive},
+		{Title: "Slip gaji", Shortcut: "/slip-gaji", Message: "Bagaimana cara mendapatkan slip gaji saya?", CategoryID: kepegawaianID, Status: entity.QuickChatActive},
+		{Title: "Jam kerja kantor", Shortcut: "/jam-kerja", Message: "Apa jam kerja kantor saat ini?", CategoryID: umumID, Status: entity.QuickChatActive},
+		{Title: "Salam", Shortcut: "/salam", Message: "Halo! Saya Cilo, asisten kepegawaian Anda. Silakan tanyakan hal seputar kebijakan kantor, cuti, izin, atau fasilitas perusahaan. 😊", CategoryID: umumID, Status: entity.QuickChatActive},
+	}
+
+	// Match on the (partial-unique) shortcut, not the title, so a renamed
+	// seed row is reconciled instead of colliding with the unique index.
+	for i := range defaults {
+		var existing entity.QuickChat
+		err := db.Where("LOWER(shortcut) = ?", defaults[i].Shortcut).First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := db.Create(&defaults[i]).Error; err != nil {
+				log.Fatalf("failed to seed quick chat %s: %v", defaults[i].Shortcut, err)
+			}
+			continue
+		}
+		if err != nil {
+			log.Fatalf("failed to query seed quick chat %s: %v", defaults[i].Shortcut, err)
+		}
+		if existing.Title == defaults[i].Title {
+			continue
+		}
+		if err := db.Model(&entity.QuickChat{}).Where("id = ?", existing.ID).
+			Update("title", defaults[i].Title).Error; err != nil {
+			log.Fatalf("failed to refresh quick chat title %s: %v", defaults[i].Shortcut, err)
 		}
 	}
 	log.Info("default quick chats are available")
+}
+
+func quickChatCategoryID(db *gorm.DB, name string) *uuid.UUID {
+	var category entity.QuickChatCategory
+	if err := db.Where("name = ?", name).First(&category).Error; err != nil {
+		return nil
+	}
+	return &category.ID
 }
