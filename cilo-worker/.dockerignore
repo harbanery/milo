@@ -1,8 +1,0 @@
-.env
-.env.*
-!.env.example
-tmp/
-build-errors.log
-README.md
-.air.toml
-.git

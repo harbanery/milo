@@ -1,6 +1,8 @@
 package config
 
 import (
+	"context"
+
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
 	"github.com/redis/go-redis/v9"
@@ -16,6 +18,7 @@ import (
 	"github.com/cilo-chatbot/cilo-api/app/dashboard"
 	"github.com/cilo-chatbot/cilo-api/app/document"
 	"github.com/cilo-chatbot/cilo-api/app/faq"
+	"github.com/cilo-chatbot/cilo-api/app/ingest"
 	"github.com/cilo-chatbot/cilo-api/app/notification"
 	"github.com/cilo-chatbot/cilo-api/app/quickchat"
 	"github.com/cilo-chatbot/cilo-api/app/setting"
@@ -33,7 +36,11 @@ type BootstrapConfig struct {
 	Redis    *redis.Client
 }
 
-func Bootstrap(config *BootstrapConfig) {
+// Bootstrap wires every module, registers routes, and starts the embedded
+// ingest worker (merged cilo-worker, DROID.md). It returns a stop function
+// that must be called on shutdown: it cancels the worker loop and waits for
+// the in-flight job (if any) to finish.
+func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	config.App.Use(middleware.NewRecoverMiddleware())
 	config.App.Use(middleware.NewCORSMiddleware(config.Config))
 
@@ -117,6 +124,28 @@ func Bootstrap(config *BootstrapConfig) {
 	chatUseCase := chat.NewChatUseCase(config.DB, config.Log, config.Validate, config.Config, chatRepository, config.Redis, geminiClient, settingRepository)
 	chatHandler := chat.NewChatHandler(chatUseCase)
 
+	// INGEST WORKER (merged cilo-worker, DROID.md: background process inside
+	// cilo-api). The loop consumes queue:ingest from Redis; counters are
+	// exposed at GET /v1/admin/worker.
+	ingestService := ingest.NewService(config.DB, config.Log, geminiClient)
+	ingestHandler := ingest.NewIngestHandler(ingestService)
+
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	workerDone := make(chan struct{})
+	if config.Config.GetBool("ingest_worker_enabled") {
+		go func() {
+			defer close(workerDone)
+			ingest.RunLoop(workerCtx, config.Redis, ingestService, config.Log)
+		}()
+	} else {
+		config.Log.Info("ingest worker disabled (INGEST_WORKER_ENABLED=false)")
+		close(workerDone)
+	}
+	stopIngestWorker = func() {
+		cancelWorker()
+		<-workerDone
+	}
+
 	// MIDDLEWARE
 	authMiddleware := middleware.NewAuthMiddleware(config.Log, config.Config)
 
@@ -133,6 +162,7 @@ func Bootstrap(config *BootstrapConfig) {
 		SettingHandler:      settingHandler,
 		DashboardHandler:    dashboardHandler,
 		NotificationHandler: notificationHandler,
+		IngestHandler:       ingestHandler,
 		ChatHandler:         chatHandler,
 	}
 
@@ -141,4 +171,6 @@ func Bootstrap(config *BootstrapConfig) {
 	config.App.Use(func(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "Rute tidak ditemukan")
 	})
+
+	return stopIngestWorker
 }

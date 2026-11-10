@@ -94,6 +94,22 @@ type GeminiEmbedResponse struct {
 	Error *GeminiError `json:"error,omitempty"`
 }
 
+// GeminiBatchEmbedRequest is the batchEmbedContents payload; each entry uses
+// the single-text embedContent shape (LLM-2, taskType RETRIEVAL_DOCUMENT).
+type GeminiBatchEmbedRequest struct {
+	Requests []GeminiEmbedRequest `json:"requests"`
+}
+
+type GeminiBatchEmbedResponse struct {
+	Embeddings []struct {
+		Values []float32 `json:"values"`
+	} `json:"embeddings"`
+	Error *GeminiError `json:"error,omitempty"`
+}
+
+// geminiMaxBatch is the maximum number of texts per batchEmbedContents call.
+const geminiMaxBatch = 32
+
 type GeminiError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -162,8 +178,65 @@ func extractGeminiError(result any) *GeminiError {
 		return v.Error
 	case *GeminiEmbedResponse:
 		return v.Error
+	case *GeminiBatchEmbedResponse:
+		return v.Error
 	}
 	return nil
+}
+
+// EmbedBatch embeds document chunks with the configured embedding model
+// (LLM-2), splitting the input into sub-batches of at most 32 texts per
+// batchEmbedContents call with taskType RETRIEVAL_DOCUMENT. The i-th result
+// corresponds to the i-th input text (768-dim float32). Used by the embedded
+// ingest worker (merged cilo-worker, DROID.md).
+func (g *GeminiClient) EmbedBatch(ctx context.Context, texts []string) ([][]float32, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	if g.EmbeddingAPIKey == "" {
+		return nil, fmt.Errorf("GEMINI_EMBEDDING_API_KEY (or GEMINI_API_KEY) is not configured")
+	}
+
+	out := make([][]float32, 0, len(texts))
+	for start := 0; start < len(texts); start += geminiMaxBatch {
+		end := start + geminiMaxBatch
+		if end > len(texts) {
+			end = len(texts)
+		}
+		vectors, err := g.embedBatchOnce(ctx, texts[start:end])
+		if err != nil {
+			return nil, fmt.Errorf("embed batch [%d:%d]: %w", start, end, err)
+		}
+		out = append(out, vectors...)
+	}
+	return out, nil
+}
+
+func (g *GeminiClient) embedBatchOnce(ctx context.Context, texts []string) ([][]float32, error) {
+	request := GeminiBatchEmbedRequest{Requests: make([]GeminiEmbedRequest, 0, len(texts))}
+	for _, text := range texts {
+		request.Requests = append(request.Requests, GeminiEmbedRequest{
+			Content:  GeminiContent{Parts: []GeminiPart{{Text: text}}},
+			TaskType: "RETRIEVAL_DOCUMENT",
+		})
+	}
+
+	var response GeminiBatchEmbedResponse
+	if err := g.postJSON(ctx, g.endpoint(g.EmbeddingModel, "batchEmbedContents"), g.EmbeddingAPIKey, &request, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Embeddings) != len(texts) {
+		return nil, fmt.Errorf("gemini returned %d embeddings, want %d", len(response.Embeddings), len(texts))
+	}
+
+	vectors := make([][]float32, len(texts))
+	for i, embedding := range response.Embeddings {
+		if len(embedding.Values) == 0 {
+			return nil, fmt.Errorf("embedding %d is empty", i)
+		}
+		vectors[i] = embedding.Values
+	}
+	return vectors, nil
 }
 
 // EmbedQuery embeds a user question using the configured embedding model

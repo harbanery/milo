@@ -11,6 +11,7 @@ import (
 	"github.com/cilo-chatbot/cilo-api/app/dashboard"
 	"github.com/cilo-chatbot/cilo-api/app/document"
 	"github.com/cilo-chatbot/cilo-api/app/faq"
+	"github.com/cilo-chatbot/cilo-api/app/ingest"
 	"github.com/cilo-chatbot/cilo-api/app/notification"
 	"github.com/cilo-chatbot/cilo-api/app/quickchat"
 	"github.com/cilo-chatbot/cilo-api/app/setting"
@@ -30,6 +31,7 @@ type RouteConfig struct {
 	SettingHandler      setting.SettingHandler
 	DashboardHandler    dashboard.DashboardHandler
 	NotificationHandler notification.NotificationHandler
+	IngestHandler       ingest.IngestHandler
 	ChatHandler         chat.ChatHandler
 }
 
@@ -123,6 +125,9 @@ func (c *RouteConfig) Admin() {
 
 	// Dashboard
 	adminRoute.Get("/dashboard", c.DashboardHandler.GetMetrics)
+
+	// Embedded ingest worker status (merged cilo-worker, DROID.md)
+	adminRoute.Get("/worker", c.IngestHandler.WorkerStatus)
 
 	// Notifications (DROID.md admin menu 5)
 	notificationRoute := adminRoute.Group("/notifications")

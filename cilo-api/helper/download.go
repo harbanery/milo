@@ -22,7 +22,7 @@ func DownloadFile(ctx context.Context, rawURL string, maxBytes int64) ([]byte, e
 	if err != nil {
 		return nil, fmt.Errorf("build request for %s: %w", rawURL, err)
 	}
-	req.Header.Set("User-Agent", "cilo-worker/1.0")
+	req.Header.Set("User-Agent", "cilo-api/1.0")
 
 	resp, err := downloadClient.Do(req)
 	if err != nil {

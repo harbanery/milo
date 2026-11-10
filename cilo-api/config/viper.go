@@ -28,6 +28,9 @@ func NewViper() *viper.Viper {
 	config.SetDefault("admin_email", "admin@cilo.id")
 	config.SetDefault("admin_password", "Admin#1234")
 	config.SetDefault("cors_origins", "http://localhost:3080,http://localhost:3082")
+	// Merged cilo-worker (DROID.md): run the ingest loop inside cilo-api.
+	// Set false to disable it (e.g. when scaling API replicas).
+	config.SetDefault("ingest_worker_enabled", true)
 
 	return config
 }

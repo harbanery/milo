@@ -1,13 +1,12 @@
 # Cilo — Spesifikasi Teknis Bersama (Single Source of Truth)
 
-Chatbot HR berbasis RAG. Empat aplikasi dalam monorepo ini:
+Chatbot HR berbasis RAG. Tiga aplikasi dalam monorepo ini (worker ingest berjalan di dalam cilo-api sebagai proses background — DROID.md: "cilo-worker digabung ke cilo-api"):
 
 | App | Stack | Port (dev & container) | Peran |
 |---|---|---|---|
-| cilo-admin | Next.js 16 (UI murni) | 3080 | Admin panel: Dashboard, Knowledge (Dokumen & FAQ), Percakapan, Master (Kategori & Chat Cepat), Pengaturan + Audit Log |
-| cilo-api | Golang (Fiber v2 + Gorm + air) | 3081 | REST API: Auth/SSO, Chat/RAG, manajemen admin, upload Cloudinary, cache Redis, antrean ingest |
+| cilo-admin | Next.js 16 (UI murni) | 3080 | Admin panel: Dashboard, Knowledge (Dokumen & FAQ), Percakapan, Master (Kategori & Chat Cepat), Pengaturan + Audit Log, Notifikasi |
+| cilo-api | Golang (Fiber v2 + Gorm + air) | 3081 | REST API: Auth/SSO, Chat/RAG, manajemen admin, upload Cloudinary, cache Redis + **worker ingest background** (konsumen antrean Redis: unduh Cloudinary, parse PDF/DOCX/XLSX/TXT, chunking, embedding, simpan DB) |
 | cilo-portal | Next.js 16 | 3082 | Portal karyawan: Chat, Sitasi, Kartu Kontak, Chat Cepat |
-| cilo-worker | Golang | 3083 | Konsumen antrean Redis: unduh file Cloudinary, parse PDF/DOCX/XLSX/TXT, chunking, embedding Gemini, simpan ke DB |
 
 Aturan global: bahasa antarmuka **Indonesia**, kode & komentar **Inggris sederhana**. Semua app wajib lolos build tanpa error.
 
@@ -15,28 +14,29 @@ Aturan global: bahasa antarmuka **Indonesia**, kode & komentar **Inggris sederha
 
 ## 1. Environment Variables
 
-### cilo-api & cilo-worker (identik, dibaca via viper, env-only)
+### cilo-api (dibaca via viper, env-only)
 ```
-APP_PORT=3081                  # 3083 untuk worker
+APP_PORT=3081
 APP_ENV=development            # development|production
 DATABASE_URL=postgres://user:pass@host:5432/postgredevdb?schema=cilo&connection_limit=5
 REDIS_URL=redis://default:pass@host:6379/0
-JWT_SECRET=change-me           # api only
-JWT_TTL_HOURS=24               # api only
-SSO_DEV_MODE=true              # api only; true = terima payload SSO tanpa validasi eksternal (dev)
-SSO_BASE_URL=                  # api only; jika diisi & SSO_DEV_MODE=false, validasi token ke endpoint ini
+INGEST_WORKER_ENABLED=true     # worker ingest background di dalam cilo-api (merged cilo-worker); false = matikan (mis. replika tambahan)
+JWT_SECRET=change-me
+JWT_TTL_HOURS=24
+SSO_DEV_MODE=true              # true = terima payload SSO tanpa validasi eksternal (dev)
+SSO_BASE_URL=                  # jika diisi & SSO_DEV_MODE=false, validasi token ke endpoint ini
 SSO_API_KEY=
 CLOUDINARY_URL=cloudinary://api_key:api_secret@cloud_name
-GEMINI_API_KEY=                # LLM-1 (generatif) — api only
+GEMINI_API_KEY=                # LLM-1 (generatif)
 GEMINI_MODEL=gemini-2.0-flash  # LLM-1 (generatif)
 GEMINI_EMBEDDING_API_KEY=      # LLM-2 (embedding); kosong = pakai GEMINI_API_KEY
 GEMINI_EMBEDDING_MODEL=text-embedding-004   # LLM-2; output 768 dimensi
-ADMIN_EMAIL=admin@cilo.id      # seed admin awal (api only)
-ADMIN_PASSWORD=Admin#1234      # seed admin awal (api only)
+ADMIN_EMAIL=admin@cilo.id      # seed admin awal
+ADMIN_PASSWORD=Admin#1234      # seed admin awal
 CORS_ORIGINS=http://localhost:3080,http://localhost:3082
 ```
 
-Arsitektur **2 LLM** (DROID.md): LLM-2 (embedding) mengubah pertanyaan & chunk dokumen menjadi vektor dan **mencari** konteks relevan di pgvector; hasilnya menjadi konteks bagi LLM-1 (generatif Gemini Flash) yang **menjawab**. Kedua LLM dapat memakai model/kunci API berbeda (`GEMINI_API_KEY` vs `GEMINI_EMBEDDING_API_KEY`). Redis hanya dipakai backend (api + worker), frontend tidak.
+Arsitektur **2 LLM** (DROID.md): LLM-2 (embedding) mengubah pertanyaan & chunk dokumen menjadi vektor dan **mencari** konteks relevan di pgvector; hasilnya menjadi konteks bagi LLM-1 (generatif Gemini Flash) yang **menjawab**. Kedua LLM dapat memakai model/kunci API berbeda (`GEMINI_API_KEY` vs `GEMINI_EMBEDDING_API_KEY`). Redis hanya dipakai cilo-api (API + worker ingest), frontend tidak.
 
 Catatan DSN: `DATABASE_URL` bergaya Prisma (`?schema=cilo&connection_limit=5`). **Wajib** dinormalisasi sebelum dipakai Gorm/pgx: hapus parameter `schema` dan `connection_limit`, ambil nilai `schema` (default `cilo`), lalu tambahkan parameter `options=-c search_path=<schema>,public` (URL-encoded: `options=-c%20search_path%3Dcilo%2Cpublic`). Saat boot: `CREATE SCHEMA IF NOT EXISTS <schema>` dan `CREATE EXTENSION IF NOT EXISTS vector` (log warning jelas bila pgvector tidak tersedia, lalu lanjut tanpa vektor).
 
@@ -110,6 +110,7 @@ JWT HS256 claims: `sub` (uuid), `role` (`admin`/`user`), `email`, `name`, `exp`.
 - Quick chats: `GET/POST /v1/admin/quick-chats` (payload: label, prompt, shortcut opsional `/xxx`, answer wajib bila shortcut diisi, sort_order, status), `PUT/DELETE /v1/admin/quick-chats/:id`
 - Settings: `GET /v1/admin/settings` → array; `PUT /v1/admin/settings` body `{settings:[{key,value}]}` (validasi tipe)
 - Notifications (DROID.md menu 5): `GET /v1/admin/notifications?unread=1&page=&page_size=` → `{notifications:[], meta}`, `GET /v1/admin/notifications/unread-count` → `{unread}`, `PUT /v1/admin/notifications/:id/read`, `PUT /v1/admin/notifications/read-all`
+- Worker ingest: `GET /v1/admin/worker` → `{processed, failed, last_job_at}` (statistik worker background yang menyatu di cilo-api)
 - Dashboard: `GET /v1/admin/dashboard` → `{total_conversations, answered, unanswered, cache_hits, shortcut_answers, fallback_answers, active_documents, inactive_documents, total_faqs, active_faqs, total_users, recent_questions:[{id,question,category,time,answered}], daily_stats:[{date,total_conversations,total_messages}]}` (7 hari terakhir). Cache Redis 60 detik.
 
 ### Portal (UserAuth)
@@ -150,7 +151,9 @@ CORS allow origins dari `CORS_ORIGINS`.
 
 ---
 
-## 5. cilo-worker
+## 5. Worker Ingest (proses background di dalam cilo-api)
+
+Berjalan sebagai goroutine di dalam cilo-api (DROID.md: cilo-worker digabung, tidak dipisah); dimatikan lewat `INGEST_WORKER_ENABLED=false`. Statistiknya: `GET /v1/admin/worker` (AdminAuth) → `{processed, failed, last_job_at}`. Shutdown: `SIGTERM` → HTTP server berhenti menerima → loop berhenti setelah job yang sedang berjalan selesai.
 
 - Loop: `BRPOP queue:ingest 5s`; job `{"document_id","action"}` action `ingest`|`reindex`|`delete`.
 - `ingest`: set document `processing` → unduh `file_url` via net/http (max 100MB) → parse per ekstensi/mime:
@@ -162,14 +165,12 @@ CORS allow origins dari `CORS_ORIGINS`.
 - Notifikasi: setelah job indeks selesai/gagal, worker menulis baris `cilo.notifications` (`index_done`/`index_failed`) agar muncul di bel notifikasi web admin (kegagalan menulis notifikasi tidak menggagalkan job).
 - Embedding batch (≤32 teks per request `batchEmbedContents`), simpan `document_chunks` + `chunk_embeddings` (pgvector.NewVector), lalu document `index_status=indexed`, `chunk_count`, `indexed_at`. Error → `failed` + log.
 - `delete`: hapus chunks/embeddings (dan document bila ada).
-- HTTP server `:3083` via net/http: `GET /health` → `{status, processed, failed, last_job_at}`, `GET /version`.
-- Graceful shutdown (SIGTERM): selesaikan job aktif.
 
 ---
 
 ## 6. Struktur Proyek
 
-### cilo-api / cilo-worker (Gaya c-access)
+### cilo-api (Gaya c-access; worker ingest menyatu di dalamnya)
 ```
 cilo-api/
 ├── app/
@@ -182,17 +183,19 @@ cilo-api/
 │   ├── quickchat/
 │   ├── setting/
 │   ├── audit/
+│   ├── ingest/        ingest.go (pipeline), loop.go (BRPOP queue:ingest), ingest.handler.go (GET /v1/admin/worker)
+│   ├── notification/
 │   └── dashboard/
 ├── config/            app.go (Bootstrap DI), fiber.go, gorm.go, redis.go, viper.go, logrus.go, validator.go
 ├── entity/            satu file per tabel (admin.entity.go dst.), TableName() "cilo.xxx"
-├── helper/            response.go, jwt.go, pagination.go, cloudinary.go, gemini.go, dsn.go (normalisasi DATABASE_URL), chunk.go (worker)
+├── helper/            response.go, jwt.go, pagination.go, cloudinary.go, gemini.go (2 LLM + EmbedBatch), dsn.go (normalisasi DATABASE_URL), chunk.go, download.go, parser_{pdf,docx,xlsx,txt}.go (ingest)
 ├── middleware/        auth.middleware.go (AdminAuth/UserAuth), cors.go, error.go
 ├── route/route.go     RouteConfig.Setup() persis gaya c-access
 ├── air/.air.toml → taruh .air.toml di root
-├── main.go            NewViper→NewLogger→NewDatabase→NewRedis→(fiber)→Bootstrap→Listen(:3081)
+├── main.go            NewViper→NewLogger→NewDatabase→NewRedis→(fiber)→Bootstrap(API+worker ingest)→Listen(:3081)→graceful shutdown (SIGTERM)
 ├── Dockerfile, .dockerignore, .env.example, go.mod/go.sum
 ```
-Module: `github.com/cilo-chatbot/cilo-api` / `github.com/cilo-chatbot/cilo-worker`. Deps: fiber/v2 v2.52.x, gorm + driver/postgres, pgvector/pgvector-go, redis/go-redis/v9, viper, logrus, validator/v10, golang-jwt/v5, google/uuid, cloudinary/cloudinary-go/v2 (api), ledongthuc/pdf + xuri/excelize/v2 (worker). Worker: tanpa fiber, HTTP pakai net/http; struktur folder sama tapi tanpa route/ (loop worker di main.go + app/ingest).
+Module: `github.com/cilo-chatbot/cilo-api`. Deps: fiber/v2 v2.52.x, gorm + driver/postgres, pgvector/pgvector-go, redis/go-redis/v9, viper, logrus, validator/v10, golang-jwt/v5, google/uuid, cloudinary/cloudinary-go/v2, ledongthuc/pdf + xuri/excelize/v2 (parser ingest). Go directive: 1.26.0.
 
 ### cilo-admin / cilo-portal (Gaya savings-goal-tracker, axios + zustand, TANPA Prisma)
 ```
@@ -234,9 +237,9 @@ src/
 
 ## 7. Docker (target: Dokploy 0.29.14)
 
-### Go (cilo-api, cilo-worker)
+### Go (cilo-api)
 ```dockerfile
-FROM golang:1.25-alpine AS build
+FROM golang:1.26-alpine AS build
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
@@ -250,7 +253,6 @@ COPY --from=build /cilo-api /app/cilo-api
 EXPOSE 3081
 ENTRYPOINT ["/app/cilo-api"]
 ```
-(worker: nama biner cilo-worker, EXPOSE 3083.)
 
 ### Next.js (cilo-admin, cilo-portal)
 ```dockerfile
@@ -283,6 +285,6 @@ CMD ["node", "server.js"]
 
 ## 8. Verifikasi (WAJIB sebelum selesai)
 
-- cilo-api & cilo-worker: `go build ./...` dan `go vet ./...` lolos tanpa error di foldernya masing-masing.
+- cilo-api: `go build ./...`, `go vet ./...`, dan `go test ./...` lolos tanpa error.
 - cilo-admin & cilo-portal: `npm run build` lolos tanpa error (TypeScript & ESLast strict).
 - Tidak ada import tak terpakai, tidak ada `any` liar di FE, tidak ada placeholder TODO pada jalur utama.

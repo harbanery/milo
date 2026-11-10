@@ -1,6 +1,8 @@
-// Package ingest implements the cilo-worker job pipeline (SPEC section 5):
+// Package ingest implements the background ingest pipeline of the merged
+// cilo-worker (DROID.md: "cilo-worker digabung ke cilo-api", SPEC section 5):
 // delete → remove chunks; ingest/reindex → download → parse → chunk → embed
 // → persist document_chunks + chunk_embeddings → update the document row.
+// It runs inside the cilo-api process as a goroutine consuming queue:ingest.
 package ingest
 
 import (
@@ -17,8 +19,8 @@ import (
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
-	"github.com/cilo-chatbot/cilo-worker/entity"
-	"github.com/cilo-chatbot/cilo-worker/helper"
+	"github.com/cilo-chatbot/cilo-api/entity"
+	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
 // Document index statuses (SPEC section 2, table cilo.documents).
@@ -37,7 +39,7 @@ type Job struct {
 }
 
 // Service processes ingest jobs sequentially and tracks counters served by
-// the /health endpoint.
+// the GET /v1/admin/worker endpoint.
 type Service struct {
 	db     *gorm.DB
 	log    *logrus.Logger
