@@ -4,13 +4,13 @@ Monorepo berisi 4 aplikasi:
 
 | Aplikasi | Stack | Port | Keterangan |
 |---|---|---|---|
-| **cilo-admin** | Next.js 16 (UI murni) | 3080 | Panel admin: Dashboard, Knowledge (Dokumen & FAQ), Percakapan, Master (Kategori & Chat Cepat), Pengaturan + Audit Log. Semua data via REST API. |
+| **cilo-admin** | Next.js 16 (UI murni) | 3080 | Panel admin: Dashboard, Knowledge (Dokumen & FAQ), Percakapan, Master (Kategori & Chat Cepat + pintasan instan), Pengaturan + Audit Log, Notifikasi. Semua data via REST API. |
 | **cilo-api** | Golang (Fiber v2, Gorm, air) | 3081 | REST API: Auth/SSO, Chat/RAG (Gemini), manajemen admin, upload Cloudinary, cache + antrean Redis. Auto-migrate + seed saat boot. |
 | **cilo-portal** | Next.js 16 | 3082 | Portal karyawan: Chat, Sitasi, Kartu Kontak, Chat Cepat. |
 | **cilo-worker** | Golang | 3083 | Worker ingest: antrean Redis → unduh file Cloudinary → parse PDF/DOCX/XLSX/TXT → chunking → embedding (Gemini) → simpan ke Postgres + pgvector. |
 
 Dokumen penting:
-- **[docs/SPEC.md](docs/SPEC.md)** — spesifikasi teknis lengkap (skema 14 tabel, kontrak API, alur RAG, struktur folder).
+- **[docs/SPEC.md](docs/SPEC.md)** — spesifikasi teknis lengkap (skema 15 tabel, kontrak API, alur RAG, struktur folder).
 - **[DEPLOY.md](DEPLOY.md)** — panduan deploy ke Dokploy.
 
 ## Arsitektur

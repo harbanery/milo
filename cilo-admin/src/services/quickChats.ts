@@ -9,6 +9,10 @@ export interface QuickChatListParams {
 export interface QuickChatPayload {
   label: string;
   prompt: string;
+  /** Optional instant-reply command; must start with "/" and be unique. */
+  shortcut: string;
+  /** Required when shortcut is filled: the template answer to serve. */
+  answer: string;
   sort_order: number;
   status: string;
 }

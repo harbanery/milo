@@ -138,9 +138,38 @@ func (s *Service) processIngest(ctx context.Context, job Job) error {
 		if uerr := s.updateStatus(ctx, id, StatusFailed, nil); uerr != nil {
 			s.log.Errorf("document=%s could not set index_status=failed: %v", id, uerr)
 		}
+		s.notifyIndex(ctx, &doc, false, err)
 		return err
 	}
+	s.notifyIndex(ctx, &doc, true, nil)
 	return nil
+}
+
+// notifyIndex writes the admin notification row (cilo.notifications,
+// DROID.md admin menu 5) after an ingest job finishes. Failures are only
+// logged: a broken notification must never fail the ingest job itself.
+func (s *Service) notifyIndex(ctx context.Context, doc *entity.Document, success bool, cause error) {
+	notification := &entity.Notification{
+		Type:       "index_failed",
+		Title:      fmt.Sprintf("Indeks dokumen gagal: %s", doc.Title),
+		EntityType: "document",
+		EntityID:   &doc.ID,
+	}
+	if success {
+		notification.Type = "index_done"
+		notification.Title = fmt.Sprintf("Dokumen siap dipakai: %s", doc.Title)
+		notification.Body = fmt.Sprintf("Dokumen \"%s\" selesai diindeks (%d potongan) dan siap dijawab chatbot.", doc.Title, doc.ChunkCount)
+	} else {
+		detail := "kesalahan tidak diketahui"
+		if cause != nil {
+			detail = cause.Error()
+		}
+		notification.Body = fmt.Sprintf("Dokumen \"%s\" gagal diindeks: %s. Buka Knowledge Base lalu tekan Indeks Ulang setelah penyebab diperbaiki.", doc.Title, detail)
+	}
+
+	if err := s.db.WithContext(ctx).Create(notification).Error; err != nil {
+		s.log.Warnf("document=%s could not write %s notification: %v", doc.ID, notification.Type, err)
+	}
 }
 
 // ingestDocument runs the happy path of the pipeline (SPEC section 5).

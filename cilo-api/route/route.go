@@ -11,6 +11,7 @@ import (
 	"github.com/cilo-chatbot/cilo-api/app/dashboard"
 	"github.com/cilo-chatbot/cilo-api/app/document"
 	"github.com/cilo-chatbot/cilo-api/app/faq"
+	"github.com/cilo-chatbot/cilo-api/app/notification"
 	"github.com/cilo-chatbot/cilo-api/app/quickchat"
 	"github.com/cilo-chatbot/cilo-api/app/setting"
 	"github.com/cilo-chatbot/cilo-api/middleware"
@@ -28,6 +29,7 @@ type RouteConfig struct {
 	QuickChatHandler    quickchat.QuickChatHandler
 	SettingHandler      setting.SettingHandler
 	DashboardHandler    dashboard.DashboardHandler
+	NotificationHandler notification.NotificationHandler
 	ChatHandler         chat.ChatHandler
 }
 
@@ -121,6 +123,13 @@ func (c *RouteConfig) Admin() {
 
 	// Dashboard
 	adminRoute.Get("/dashboard", c.DashboardHandler.GetMetrics)
+
+	// Notifications (DROID.md admin menu 5)
+	notificationRoute := adminRoute.Group("/notifications")
+	notificationRoute.Get("/", c.NotificationHandler.List)
+	notificationRoute.Get("/unread-count", c.NotificationHandler.UnreadCount)
+	notificationRoute.Put("/read-all", c.NotificationHandler.MarkAllRead)
+	notificationRoute.Put("/:id/read", c.NotificationHandler.MarkRead)
 }
 
 // Chat registers user chat endpoints behind UserAuth.

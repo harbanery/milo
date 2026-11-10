@@ -5,7 +5,10 @@ import {
   BookOpen,
   CircleCheck,
   CircleHelp,
+  Command,
   MessagesSquare,
+  PhoneForwarded,
+  Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -142,6 +145,30 @@ export function DashboardSection() {
               } FAQ`}
               icon={<BookOpen className="h-5 w-5 text-violet-600" />}
               tone="bg-violet-50"
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <MetricCard
+              label="Jawaban dari Cache"
+              value={data?.cache_hits ?? 0}
+              sub="Jawaban disajikan ulang dari cache Redis"
+              icon={<Zap className="h-5 w-5 text-amber-600" />}
+              tone="bg-amber-50"
+            />
+            <MetricCard
+              label="Balasan Pintasan"
+              value={data?.shortcut_answers ?? 0}
+              sub="Jawaban instan dari chat cepat (/pintasan)"
+              icon={<Command className="h-5 w-5 text-sky-600" />}
+              tone="bg-sky-50"
+            />
+            <MetricCard
+              label="Fallback Kartu Kontak"
+              value={data?.fallback_answers ?? 0}
+              sub="Pertanyaan tanpa jawaban dialihkan ke kontak"
+              icon={<PhoneForwarded className="h-5 w-5 text-rose-600" />}
+              tone="bg-rose-50"
             />
           </div>
 

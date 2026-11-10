@@ -2,6 +2,7 @@ package chat
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +30,13 @@ type ChatRepository interface {
 	VectorSearch(embedding pgvector.Vector, limit int) ([]VectorResult, error)
 	SearchFAQs(keyword string, limit int) ([]entity.Faq, error)
 	FindContactCategory() (*entity.Category, error)
+
+	// FindActiveQuickChatByShortcut resolves an instant-reply command
+	// (DROID.md flowchart step A.2); returns gorm.ErrRecordNotFound when
+	// no active quick chat uses the shortcut.
+	FindActiveQuickChatByShortcut(shortcut string) (*entity.QuickChat, error)
+	// IncrementQuickChatUsage bumps usage_count after a shortcut reply.
+	IncrementQuickChatUsage(id uuid.UUID) error
 
 	ListUserConversations(userID uuid.UUID, limit int) ([]entity.Conversation, error)
 
@@ -157,6 +165,23 @@ func (r *chatRepository) FindContactCategory() (*entity.Category, error) {
 		return nil, err
 	}
 	return category, nil
+}
+
+func (r *chatRepository) FindActiveQuickChatByShortcut(shortcut string) (*entity.QuickChat, error) {
+	quickChat := new(entity.QuickChat)
+	err := r.DB.
+		Where("status = ? AND LOWER(shortcut) = ?", "active", strings.ToLower(strings.TrimSpace(shortcut))).
+		First(quickChat).Error
+	if err != nil {
+		return nil, err
+	}
+	return quickChat, nil
+}
+
+func (r *chatRepository) IncrementQuickChatUsage(id uuid.UUID) error {
+	return r.DB.Model(&entity.QuickChat{}).
+		Where("id = ?", id).
+		Update("usage_count", gorm.Expr("usage_count + 1")).Error
 }
 
 func (r *chatRepository) ListUserConversations(userID uuid.UUID, limit int) ([]entity.Conversation, error) {

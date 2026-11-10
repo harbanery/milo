@@ -117,6 +117,9 @@ export interface QuickChat {
   id: string;
   label: string;
   prompt: string;
+  /** Instant-reply command (starts with "/"); when present, picking the chip
+   *  sends this command instead of the prompt (DROID.md flowchart step A.2). */
+  shortcut?: string;
   sort_order?: number;
   status?: string;
 }

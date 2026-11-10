@@ -101,6 +101,7 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger, vectorOK bool) {
 		&entity.QuickChat{},
 		&entity.Setting{},
 		&entity.Feedback{},
+		&entity.Notification{},
 	}
 	if vectorOK {
 		targets = append(targets, &entity.ChunkEmbedding{})
@@ -109,6 +110,14 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger, vectorOK bool) {
 	if err := db.AutoMigrate(targets...); err != nil {
 		log.Fatalf("failed to migrate database: %v", err)
 	}
+
+	// Partial unique index for quick-chat shortcuts: an empty shortcut means
+	// "no instant reply" and may repeat; non-empty shortcuts must be unique
+	// (case-insensitive, DROID.md flowchart step A.2).
+	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS quick_chats_shortcut_unique ON cilo.quick_chats (LOWER(shortcut)) WHERE shortcut <> ''`).Error; err != nil {
+		log.Warnf("could not create quick_chats shortcut unique index: %v", err)
+	}
+
 	log.Infof("database migration completed (%d tables)", len(targets))
 }
 
@@ -204,6 +213,20 @@ func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
 		{Label: "Slip gaji", Prompt: "Bagaimana cara mendapatkan slip gaji saya?", SortOrder: 3, Status: "active"},
 		{Label: "Jam kerja kantor", Prompt: "Apa jam kerja kantor saat ini?", SortOrder: 4, Status: "active"},
 		{Label: "Kontak IT Helpdesk", Prompt: "Bagaimana cara menghubungi IT Helpdesk?", SortOrder: 5, Status: "active"},
+		// Instant-reply shortcuts (DROID.md flowchart step A.2): sending the
+		// shortcut command answers with the template immediately.
+		{
+			Label: "Sapa Cilo", Prompt: "Halo", Shortcut: "/salam",
+			Answer:    "Halo! Saya Cilo, asisten HR. Silakan tanyakan hal seputar kebijakan kantor, cuti, izin, atau fasilitas perusahaan. Ketik pesan Anda di bawah ini.",
+			SortOrder: 6,
+			Status:    "active",
+		},
+		{
+			Label: "Kontak penting", Prompt: "Siapa kontak penting HR?", Shortcut: "/kontak",
+			Answer:    "Kontak penting: HRD 021-5551 · IT Helpdesk 021-5552 · Payroll 021-5553 · Fasilitas 021-5554. Anda juga bisa menekan tombol Kontak di kanan atas untuk melihat kartu kontak lengkap.",
+			SortOrder: 7,
+			Status:    "active",
+		},
 	}
 
 	for i := range defaults {

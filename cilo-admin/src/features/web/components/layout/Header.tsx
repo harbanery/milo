@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, LogOut, Menu } from "lucide-react";
 import { useSession } from "@/features/web/hooks/useSession";
+import { NotificationBell } from "@/features/web/components/ui/NotificationBell";
 import { APP_NAME } from "@/utils/config/variables";
 import { initials } from "@/utils/helpers";
 
@@ -46,51 +47,54 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
         </button>
         <p className="text-sm font-semibold text-slate-900">{APP_NAME}</p>
       </div>
-      <div ref={menuRef} className="relative">
-        <button
-          type="button"
-          onClick={() => setMenuOpen((prev) => !prev)}
-          className="flex items-center gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-slate-100"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-        >
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700">
-            {initials(admin?.name)}
-          </span>
-          <span className="hidden text-left sm:block">
-            <span className="block text-sm font-medium leading-tight text-slate-800">
-              {admin?.name ?? "Admin"}
-            </span>
-            <span className="block text-xs leading-tight text-slate-400">
-              {roleLabel}
-            </span>
-          </span>
-          <ChevronDown className="h-4 w-4 text-slate-400" />
-        </button>
-        {menuOpen ? (
-          <div
-            role="menu"
-            className="absolute right-0 mt-2 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+      <div className="flex items-center gap-1">
+        <NotificationBell />
+        <div ref={menuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            className="flex items-center gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-slate-100"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
           >
-            <div className="border-b border-slate-100 px-4 py-3">
-              <p className="text-sm font-medium text-slate-800">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700">
+              {initials(admin?.name)}
+            </span>
+            <span className="hidden text-left sm:block">
+              <span className="block text-sm font-medium leading-tight text-slate-800">
                 {admin?.name ?? "Admin"}
-              </p>
-              <p className="truncate text-xs text-slate-400">
-                {admin?.email ?? "-"}
-              </p>
-            </div>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={handleLogout}
-              className="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-rose-600 transition-colors hover:bg-rose-50"
+              </span>
+              <span className="block text-xs leading-tight text-slate-400">
+                {roleLabel}
+              </span>
+            </span>
+            <ChevronDown className="h-4 w-4 text-slate-400" />
+          </button>
+          {menuOpen ? (
+            <div
+              role="menu"
+              className="absolute right-0 mt-2 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
             >
-              <LogOut className="h-4 w-4" />
-              Keluar
-            </button>
-          </div>
-        ) : null}
+              <div className="border-b border-slate-100 px-4 py-3">
+                <p className="text-sm font-medium text-slate-800">
+                  {admin?.name ?? "Admin"}
+                </p>
+                <p className="truncate text-xs text-slate-400">
+                  {admin?.email ?? "-"}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleLogout}
+                className="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-rose-600 transition-colors hover:bg-rose-50"
+              >
+                <LogOut className="h-4 w-4" />
+                Keluar
+              </button>
+            </div>
+          ) : null}
+        </div>
       </div>
     </header>
   );

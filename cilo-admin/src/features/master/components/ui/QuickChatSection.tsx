@@ -48,6 +48,8 @@ export function QuickChatSection() {
   const [editing, setEditing] = useState<QuickChat | null>(null);
   const [label, setLabel] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [shortcut, setShortcut] = useState("");
+  const [answer, setAnswer] = useState("");
   const [sortOrder, setSortOrder] = useState("1");
   const [status, setStatus] = useState("active");
   const [saving, setSaving] = useState(false);
@@ -94,6 +96,8 @@ export function QuickChatSection() {
     setEditing(null);
     setLabel("");
     setPrompt("");
+    setShortcut("");
+    setAnswer("");
     setSortOrder(String((quickChats.length ?? 0) + 1));
     setStatus("active");
     setFormError(null);
@@ -104,6 +108,8 @@ export function QuickChatSection() {
     setEditing(quickChat);
     setLabel(quickChat.label);
     setPrompt(quickChat.prompt);
+    setShortcut(quickChat.shortcut ?? "");
+    setAnswer(quickChat.answer ?? "");
     setSortOrder(String(quickChat.sort_order));
     setStatus(quickChat.status);
     setFormError(null);
@@ -126,6 +132,22 @@ export function QuickChatSection() {
       setFormError("Prompt wajib diisi.");
       return;
     }
+    const trimmedShortcut = shortcut.trim().toLowerCase();
+    const trimmedAnswer = answer.trim();
+    if (trimmedShortcut) {
+      if (!trimmedShortcut.startsWith("/") || trimmedShortcut.includes(" ")) {
+        setFormError('Pintasan harus diawali "/" dan tanpa spasi.');
+        return;
+      }
+      if (trimmedShortcut.length > 40) {
+        setFormError("Pintasan maksimal 40 karakter.");
+        return;
+      }
+      if (!trimmedAnswer) {
+        setFormError("Balasan instan wajib diisi bila pintasan diisi.");
+        return;
+      }
+    }
     const parsedSortOrder = Number.parseInt(sortOrder, 10);
     if (Number.isNaN(parsedSortOrder) || parsedSortOrder < 0) {
       setFormError("Urutan harus berupa angka 0 atau lebih.");
@@ -136,6 +158,8 @@ export function QuickChatSection() {
       const payload = {
         label: label.trim(),
         prompt: prompt.trim(),
+        shortcut: trimmedShortcut,
+        answer: trimmedAnswer,
         sort_order: parsedSortOrder,
         status,
       };
@@ -225,7 +249,7 @@ export function QuickChatSection() {
           <>
             <Table>
               <TableHead
-                columns={["Label", "Prompt", "Urutan", "Status", "Aksi"]}
+                columns={["Label", "Prompt", "Pintasan", "Dipakai", "Urutan", "Status", "Aksi"]}
               />
               <TableBody>
                 {quickChats.map((quickChat) => (
@@ -237,6 +261,18 @@ export function QuickChatSection() {
                       <p className="line-clamp-2 text-slate-500">
                         {quickChat.prompt}
                       </p>
+                    </TableCell>
+                    <TableCell>
+                      {quickChat.shortcut ? (
+                        <code className="rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-indigo-700">
+                          {quickChat.shortcut}
+                        </code>
+                      ) : (
+                        <span className="text-slate-400">-</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-slate-500">
+                      {quickChat.usage_count ?? 0}x
                     </TableCell>
                     <TableCell className="text-slate-500">
                       {quickChat.sort_order}
@@ -308,6 +344,25 @@ export function QuickChatSection() {
             placeholder="Contoh: Bagaimana aturan cuti tahunan di perusahaan?"
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
+          />
+          <Input
+            label="Pintasan (opsional)"
+            name="shortcut"
+            placeholder="/salam"
+            value={shortcut}
+            onChange={(event) => setShortcut(event.target.value)}
+          />
+          <p className="-mt-2 text-xs text-slate-400">
+            Bila diisi, mengirim teks pintasan ini di portal langsung dibalas
+            balasan instan (tanpa AI) dan menaikkan hitungan pemakaian.
+          </p>
+          <Textarea
+            label="Balasan Instan (wajib bila pintasan diisi)"
+            name="answer"
+            rows={3}
+            placeholder="Balasan templat yang dikirim saat pintasan dipakai"
+            value={answer}
+            onChange={(event) => setAnswer(event.target.value)}
           />
           <Input
             label="Urutan"

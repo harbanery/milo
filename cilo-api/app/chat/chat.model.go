@@ -27,13 +27,17 @@ type ChatResponse struct {
 	MessageID      string         `json:"message_id"`
 	Answer         string         `json:"answer"`
 	Answered       bool           `json:"answered"`
+	Source         string         `json:"source"`
 	Citations      []CitationData `json:"citations"`
 }
 
-// cachedAnswer is the Redis-cached answer payload (TTL 600s).
+// cachedAnswer is the Redis-cached answer payload (TTL 600s). Source keeps
+// the original generation source (faq/rag) for reference; messages served
+// from cache are tagged source=cache.
 type cachedAnswer struct {
 	Answer    string         `json:"answer"`
 	Answered  bool           `json:"answered"`
+	Source    string         `json:"source"`
 	Citations []CitationData `json:"citations"`
 }
 

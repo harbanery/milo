@@ -72,6 +72,9 @@ func (u *quickChatUseCase) Create(c *fiber.Ctx) error {
 		SortOrder: request.SortOrder,
 		Status:    "active",
 	}
+	if err := u.applyShortcut(quickChat, request.Shortcut, request.Answer, uuid.Nil); err != nil {
+		return err
+	}
 	if request.Status != "" {
 		if request.Status != "active" && request.Status != "inactive" {
 			return fiber.NewError(fiber.StatusBadRequest, "Status harus active atau inactive")
@@ -123,6 +126,19 @@ func (u *quickChatUseCase) Update(c *fiber.Ctx) error {
 	if request.SortOrder != nil {
 		quickChat.SortOrder = *request.SortOrder
 	}
+	if request.Shortcut != nil || request.Answer != nil {
+		shortcut := quickChat.Shortcut
+		answer := quickChat.Answer
+		if request.Shortcut != nil {
+			shortcut = *request.Shortcut
+		}
+		if request.Answer != nil {
+			answer = *request.Answer
+		}
+		if err := u.applyShortcut(quickChat, shortcut, answer, quickChat.ID); err != nil {
+			return err
+		}
+	}
 	if request.Status != nil {
 		if *request.Status != "active" && *request.Status != "inactive" {
 			return fiber.NewError(fiber.StatusBadRequest, "Status harus active atau inactive")
@@ -170,4 +186,39 @@ func (u *quickChatUseCase) PortalList(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat chat cepat")
 	}
 	return helper.OK(c, "ok", quickChats)
+}
+
+// applyShortcut validates and assigns the optional instant-reply pair
+// (DROID.md flowchart step A.2): shortcut must be unique, lowercase, start
+// with "/" and be at most 40 chars; a filled shortcut requires a non-empty
+// template answer. An empty shortcut clears the instant reply.
+func (u *quickChatUseCase) applyShortcut(quickChat *entity.QuickChat, shortcut string, answer string, excludeID uuid.UUID) error {
+	shortcut = strings.ToLower(strings.TrimSpace(shortcut))
+	answer = strings.TrimSpace(answer)
+
+	if shortcut == "" {
+		quickChat.Shortcut = ""
+		quickChat.Answer = answer
+		return nil
+	}
+
+	if !strings.HasPrefix(shortcut, "/") || len(shortcut) > 40 || strings.ContainsAny(shortcut, " \t\n") {
+		return fiber.NewError(fiber.StatusBadRequest, "Pintasan harus diawali \"/\", tanpa spasi, maksimal 40 karakter")
+	}
+	if answer == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "Balasan instan wajib diisi bila pintasan diisi")
+	}
+
+	taken, err := u.Repo.ShortcutTaken(shortcut, excludeID)
+	if err != nil {
+		u.Log.Errorf("failed to check shortcut uniqueness: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi pintasan")
+	}
+	if taken {
+		return fiber.NewError(fiber.StatusConflict, "Pintasan sudah dipakai chat cepat lain")
+	}
+
+	quickChat.Shortcut = shortcut
+	quickChat.Answer = answer
+	return nil
 }

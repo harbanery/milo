@@ -14,7 +14,10 @@ type Message struct {
 	Role           string        `gorm:"column:role;type:varchar(20);not null" json:"role"`
 	Content        string        `gorm:"column:content;type:text;not null" json:"content"`
 	Answered       bool          `gorm:"column:answered;type:boolean;default:false" json:"answered"`
-	CreatedAt      time.Time     `gorm:"column:created_at;type:timestamptz" json:"created_at"`
+	// Source records how an assistant message was produced (DROID.md):
+	// shortcut | cache | faq | rag | fallback. Empty for user messages.
+	Source    string    `gorm:"column:source;type:varchar(20);default:''" json:"source"`
+	CreatedAt time.Time `gorm:"column:created_at;type:timestamptz" json:"created_at"`
 }
 
 func (Message) TableName() string { return "cilo.messages" }

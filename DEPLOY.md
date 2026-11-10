@@ -23,7 +23,7 @@ Monorepo ini berisi 4 aplikasi yang masing-masing punya `Dockerfile` sendiri:
   untuk Gemini (dapat `GEMINI_API_KEY`).
 
 > Catatan penting: `cilo-api` menjalankan migrasi (AutoMigrate) + seed otomatis saat
-> boot: membuat schema `cilo`, 14 tabel, admin awal, settings, kategori, dan quick chat.
+> boot: membuat schema `cilo`, 15 tabel, admin awal, settings, kategori, dan quick chat.
 > Pastikan akun DB punya hak `CREATE` pada database.
 
 ---

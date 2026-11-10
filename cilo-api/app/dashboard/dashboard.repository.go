@@ -33,6 +33,11 @@ type statusCount struct {
 	Total  int64  `gorm:"column:total"`
 }
 
+type sourceCount struct {
+	Source string `gorm:"column:source"`
+	Total  int64  `gorm:"column:total"`
+}
+
 type dayCount struct {
 	Day   string `gorm:"column:day"`
 	Total int64  `gorm:"column:total"`
@@ -64,6 +69,27 @@ func (r *dashboardRepository) GetMetrics() (*DashboardData, error) {
 			metrics.Answered = row.Total
 		} else {
 			metrics.Unanswered = row.Total
+		}
+	}
+
+	// Assistant-message source breakdown (cilo.messages.source).
+	sourceRows := []sourceCount{}
+	if err := r.DB.
+		Table("cilo.messages").
+		Select("source, COUNT(*) AS total").
+		Where("role = ?", "assistant").
+		Group("source").
+		Scan(&sourceRows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range sourceRows {
+		switch row.Source {
+		case "cache":
+			metrics.CacheHits = row.Total
+		case "shortcut":
+			metrics.ShortcutAnswers = row.Total
+		case "fallback":
+			metrics.FallbackAnswers = row.Total
 		}
 	}
 

@@ -7,16 +7,21 @@ import (
 )
 
 type DashboardData struct {
-	TotalConversations int64            `json:"total_conversations"`
-	Answered           int64            `json:"answered"`
-	Unanswered         int64            `json:"unanswered"`
-	ActiveDocuments    int64            `json:"active_documents"`
-	InactiveDocuments  int64            `json:"inactive_documents"`
-	TotalFaqs          int64            `json:"total_faqs"`
-	ActiveFaqs         int64            `json:"active_faqs"`
-	TotalUsers         int64            `json:"total_users"`
-	RecentQuestions    []RecentQuestion `json:"recent_questions"`
-	DailyStats         []DailyStat      `json:"daily_stats"`
+	TotalConversations int64 `json:"total_conversations"`
+	Answered           int64 `json:"answered"`
+	Unanswered         int64 `json:"unanswered"`
+	// Source breakdown of assistant messages (cilo.messages.source,
+	// DROID.md metric cards: cache hit, quick-chat shortcut, fallback).
+	CacheHits         int64            `json:"cache_hits"`
+	ShortcutAnswers   int64            `json:"shortcut_answers"`
+	FallbackAnswers   int64            `json:"fallback_answers"`
+	ActiveDocuments   int64            `json:"active_documents"`
+	InactiveDocuments int64            `json:"inactive_documents"`
+	TotalFaqs         int64            `json:"total_faqs"`
+	ActiveFaqs        int64            `json:"active_faqs"`
+	TotalUsers        int64            `json:"total_users"`
+	RecentQuestions   []RecentQuestion `json:"recent_questions"`
+	DailyStats        []DailyStat      `json:"daily_stats"`
 }
 
 type RecentQuestion struct {

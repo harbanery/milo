@@ -58,7 +58,7 @@ PORT=3082
 
 ---
 
-## 2. Skema Database — PostgreSQL + pgvector, schema `cilo`, 14 tabel
+## 2. Skema Database — PostgreSQL + pgvector, schema `cilo`, 15 tabel
 
 Nama tabel memakai prefix schema eksplisit di Gorm `TableName()` → `cilo.xxx`. Semua PK `id uuid default gen_random_uuid()` (aktifkan `pgcrypto` atau generate UUID di aplikasi). Timestamps `created_at`, `updated_at` timestamptz.
 
@@ -70,14 +70,15 @@ Nama tabel memakai prefix schema eksplisit di Gorm `TableName()` → `cilo.xxx`.
 6. **cilo.chunk_embeddings** — id, chunk_id FK document_chunks (CASCADE), document_id (CASCADE), embedding vector(768), created_at
 7. **cilo.faqs** — id, category_id FK categories (SET NULL), question text, answer text, status, created_by, created_at, updated_at
 8. **cilo.conversations** — id, user_id FK users, title, category (string nullable), message_count int, status (`open`/`closed`), last_message_at, created_at, updated_at
-9. **cilo.messages** — id, conversation_id FK conversations (CASCADE), role (`user`/`assistant`), content text, answered bool (untuk pesan user: apakah terjawab; untuk assistant: flag kualitas), created_at
+9. **cilo.messages** — id, conversation_id FK conversations (CASCADE), role (`user`/`assistant`), content text, answered bool (untuk pesan user: apakah terjawab; untuk assistant: flag kualitas), source varchar(20) — untuk pesan assistant: `shortcut`|`cache`|`faq`|`rag`|`fallback` (DROID.md), created_at
 10. **cilo.citations** — id, message_id FK messages (CASCADE), conversation_id, source_type (`document`/`faq`), source_id uuid, title, snippet text, url, score float64, created_at
 11. **cilo.audit_logs** — id, admin_id (nullable), user_id (nullable), action (mis. `create_document`), module (`documents`,`faqs`,`categories`,`quick_chats`,`settings`,`auth`), target_id, detail jsonb, ip, status (`success`/`failed`), created_at
-12. **cilo.quick_chats** — id, label, prompt, sort_order int, status, created_at, updated_at
+12. **cilo.quick_chats** — id, label, prompt text, shortcut varchar(40) unik opsional (diawali `/`, lowercase; dipakai sebagai perintah balasan instan, DROID.md flowchart A.2), answer text (templat balasan instan; wajib bila shortcut diisi), usage_count bigint (naik tiap pintasan dipakai), sort_order int, status, created_at, updated_at
 13. **cilo.settings** — id, key (unique), value text, value_type (`string`/`number`/`boolean`), updated_by, updated_at. Kunci wajib tersedia (seed): `app_name=Cilo`, `app_description`, `timezone=Asia/Jakarta`, `answer_threshold=55` (persen 0–100), `response_timeout=30` (detik), `log_unanswered=true`, `quality_alert=true`
 14. **cilo.feedbacks** — id, message_id FK messages (CASCADE), conversation_id, rating (`up`/`down`), comment, created_at
+15. **cilo.notifications** — id, type (`index_done`/`index_failed`/`system`), title, body, entity_type, entity_id uuid nullable, is_read bool (default false), created_at. Ditulis worker setelah job indeks selesai/gagal; ditampilkan di bel notifikasi web admin (DROID.md menu 5)
 
-Seed awal (idempoten saat boot cilo-api): admin dari `ADMIN_EMAIL`/`ADMIN_PASSWORD` (bcrypt cost 10), settings default, 4 kategori (HRD `021-5551`, IT Helpdesk `021-5552`, Payroll `021-5553`, Fasilitas `021-5554`), 5 quick chats (label+prompt Indonesia, mis. "Aturan cuti tahunan" / "Bagaimana aturan cuti tahunan di perusahaan?").
+Seed awal (idempoten saat boot cilo-api): admin dari `ADMIN_EMAIL`/`ADMIN_PASSWORD` (bcrypt cost 10), settings default, 4 kategori (HRD `021-5551`, IT Helpdesk `021-5552`, Payroll `021-5553`, Fasilitas `021-5554`), 5 quick chats prompt (label+prompt Indonesia, mis. "Aturan cuti tahunan" / "Bagaimana aturan cuti tahunan di perusahaan?") + 2 quick chat pintasan instan (`/salam`, `/kontak` beserta templat balasannya).
 
 ---
 
@@ -106,9 +107,10 @@ JWT HS256 claims: `sub` (uuid), `role` (`admin`/`user`), `email`, `name`, `exp`.
 - Conversations: `GET /v1/admin/conversations?search=&page=`, `GET /v1/admin/conversations/:id` → `{conversation, messages:[{...message, citations:[]}]}`
 - Audit: `GET /v1/admin/audit-logs?module=&action=&status=&start=&end=&page=`
 - Categories: `GET/POST /v1/admin/categories`, `GET/PUT/DELETE /v1/admin/categories/:id` (default category atau category w/ dokumen tidak boleh dihapus → 409)
-- Quick chats: `GET/POST /v1/admin/quick-chats`, `PUT/DELETE /v1/admin/quick-chats/:id`
+- Quick chats: `GET/POST /v1/admin/quick-chats` (payload: label, prompt, shortcut opsional `/xxx`, answer wajib bila shortcut diisi, sort_order, status), `PUT/DELETE /v1/admin/quick-chats/:id`
 - Settings: `GET /v1/admin/settings` → array; `PUT /v1/admin/settings` body `{settings:[{key,value}]}` (validasi tipe)
-- Dashboard: `GET /v1/admin/dashboard` → `{total_conversations, answered, unanswered, active_documents, inactive_documents, total_faqs, active_faqs, total_users, recent_questions:[{id,question,category,time,answered}], daily_stats:[{date,total_conversations,total_messages}]}` (7 hari terakhir). Cache Redis 60 detik.
+- Notifications (DROID.md menu 5): `GET /v1/admin/notifications?unread=1&page=&page_size=` → `{notifications:[], meta}`, `GET /v1/admin/notifications/unread-count` → `{unread}`, `PUT /v1/admin/notifications/:id/read`, `PUT /v1/admin/notifications/read-all`
+- Dashboard: `GET /v1/admin/dashboard` → `{total_conversations, answered, unanswered, cache_hits, shortcut_answers, fallback_answers, active_documents, inactive_documents, total_faqs, active_faqs, total_users, recent_questions:[{id,question,category,time,answered}], daily_stats:[{date,total_conversations,total_messages}]}` (7 hari terakhir). Cache Redis 60 detik.
 
 ### Portal (UserAuth)
 - `POST /v1/chat` `{conversation_id?, message}` → membuat/melanjutkan conversation (title = 40 karakter pertama pesan pertama; category diisi hasil klasifikasi bebas/kosong), simpan message user, jalankan RAG (bagian 4), balas:
@@ -126,8 +128,9 @@ CORS allow origins dari `CORS_ORIGINS`.
 
 ## 4. Alur RAG (cilo-api `POST /v1/chat`)
 
-1. Cek cache Redis `chat:ans:<sha256(message trim+lower)>` TTL 600s → jika ada, pakai jawaban cached (tetap simpan messages & citations; tandai `answered` dari cache).
-2. Embed pertanyaan via Gemini `text-embedding-004` taskType `RETRIEVAL_QUERY`.
+1. **Pintasan chat cepat** (DROID.md flowchart A.2): bila pesan persis sama dengan `shortcut` quick chat aktif (mis. `/salam`) → balas INSTAN dengan `answer` (templat), tandai pesan `source=shortcut`, naikkan `usage_count`, selesai (tanpa cache/RAG/LLM).
+2. Cek cache Redis `chat:ans:<sha256(message trim+lower)>` TTL 600s → jika ada, pakai jawaban cached (tetap simpan messages & citations; pesan assistant ditandai `source=cache`).
+3. Embed pertanyaan via Gemini `text-embedding-004` taskType `RETRIEVAL_QUERY`.
 3. Vector search (pgvector, operator `<=>`):
    ```sql
    SELECT c.id, c.document_id, c.chunk_index, c.content,
@@ -140,9 +143,9 @@ CORS allow origins dari `CORS_ORIGINS`.
    LIMIT 6
    ```
 4. FAQ keyword match: `status='active' AND (question ILIKE %msg% OR answer ILIKE %msg%)` LIMIT 3 (score 0.9).
-5. Threshold: baca setting `answer_threshold` (default 55). Jika tidak ada konteks ≥ threshold dan tidak ada FAQ: `answered=false`, jawaban fallback Indonesia ("Maaf, saya belum menemukan jawaban... silakan hubungi") + sertakan 1 "kartu kontak" rekomendasi (kategori HRD) sebagai citation `source_type:"contact"`.
-6. Prompt ke Gemini (`GEMINI_MODEL`): system instruction — asisten HR internal bernama Cilo, jawab ringkas & sopan dalam Bahasa Indonesia, gunakan HANYA konteks berikut, sebut nomor sumber `[1]`, jika tidak cukup katakan tidak yakin. Konteks: potongan dokumen `[Sumber 1] judul (hal/chunk) ...` + FAQ `[Sumber 2] FAQ: ...`. temperature 0.2, maxOutputTokens 1024. Timeout sesuai setting `response_timeout`.
-7. Simpan assistant message (content jawaban, answered flag), insert citations (top hasil yang benar-benar dipakai / semua hasil ≥ threshold), update conversation (message_count, last_message_at, category), simpan cache Redis.
+5. Threshold: baca setting `answer_threshold` (default 55). Jika tidak ada konteks ≥ threshold dan tidak ada FAQ: `answered=false`, pesan `source=fallback`, jawaban fallback Indonesia ("Maaf, saya belum menemukan jawaban... silakan hubungi") + sertakan 1 "kartu kontak" rekomendasi (kategori HRD) sebagai citation `source_type:"contact"`.
+6. Prompt ke Gemini (`GEMINI_MODEL`): system instruction — asisten HR internal bernama Cilo, jawab ringkas & sopan dalam Bahasa Indonesia, gunakan HANYA konteks berikut, sebut nomor sumber `[1]`, jika tidak cukup katakan tidak yakin. Konteks: potongan dokumen `[Sumber 1] judul (hal/chunk) ...` + FAQ `[Sumber 2] FAQ: ...`. temperature 0.2, maxOutputTokens 1024. Timeout sesuai setting `response_timeout`. Pesan assistant ditandai `source=rag` bila ada chunk dokumen yang lolos threshold, atau `source=faq` bila hanya FAQ yang cocok.
+7. Simpan assistant message (content jawaban, answered flag, source), insert citations (top hasil yang benar-benar dipakai / semua hasil ≥ threshold), update conversation (message_count, last_message_at, category), simpan cache Redis.
 8. Jawaban Gemini dipanggil via REST `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key=...` (net/http, struct request/response tidak dinamis). Embedding `POST .../models/text-embedding-004:embedContent` (response `embedding.values`, len 768) dan `:batchEmbedContents` untuk batch.
 
 ---
@@ -156,6 +159,7 @@ CORS allow origins dari `CORS_ORIGINS`.
   - `xlsx`/`xls`: github.com/xuri/excelize/v2, semua sheet, sel per baris digabung " | ", baris per "\n"
   - `txt`: langsung
 - Chunking: pecah per paragraf, akumulasi ±1200 karakter, overlap 150 karakter dari ekor chunk sebelumnya.
+- Notifikasi: setelah job indeks selesai/gagal, worker menulis baris `cilo.notifications` (`index_done`/`index_failed`) agar muncul di bel notifikasi web admin (kegagalan menulis notifikasi tidak menggagalkan job).
 - Embedding batch (≤32 teks per request `batchEmbedContents`), simpan `document_chunks` + `chunk_embeddings` (pgvector.NewVector), lalu document `index_status=indexed`, `chunk_count`, `indexed_at`. Error → `failed` + log.
 - `delete`: hapus chunks/embeddings (dan document bila ada).
 - HTTP server `:3083` via net/http: `GET /health` → `{status, processed, failed, last_job_at}`, `GET /version`.

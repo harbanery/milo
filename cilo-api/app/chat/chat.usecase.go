@@ -119,6 +119,19 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan pesan")
 	}
 
+	// DROID.md flowchart step A.2: an exact active shortcut command ("/xxx")
+	// is answered instantly with the quick-chat template (bypasses cache and
+	// RAG) and increments usage_count.
+	if strings.HasPrefix(message, "/") {
+		quickChat, err := u.Repo.FindActiveQuickChatByShortcut(message)
+		if err == nil {
+			return u.replyShortcut(c, conversation, userMessage, quickChat)
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			u.Log.Warnf("failed to resolve shortcut %q: %v", message, err)
+		}
+	}
+
 	cacheKey := "chat:ans:" + helper.Sha256Hex(strings.ToLower(message))
 	answer, hit := u.readAnswerCache(c.Context(), cacheKey)
 	if !hit {
@@ -128,6 +141,10 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
 		}
 		u.writeAnswerCache(context.Background(), cacheKey, answer)
+	} else {
+		// DROID.md source enum: a cached reply is always tagged CACHE,
+		// whatever produced it originally.
+		answer.Source = "cache"
 	}
 
 	assistantMessage := &entity.Message{
@@ -135,6 +152,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		Role:           "assistant",
 		Content:        answer.Answer,
 		Answered:       answer.Answered,
+		Source:         answer.Source,
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
 		u.Log.Errorf("failed to save assistant message: %v", err)
@@ -159,7 +177,45 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		MessageID:      assistantMessage.ID.String(),
 		Answer:         answer.Answer,
 		Answered:       answer.Answered,
+		Source:         answer.Source,
 		Citations:      withCitations(answer.Citations),
+	})
+}
+
+// replyShortcut serves the instant template reply of a quick-chat shortcut
+// (DROID.md flowchart step A.2) and increments usage_count.
+func (u *chatUseCase) replyShortcut(c *fiber.Ctx, conversation *entity.Conversation, userMessage *entity.Message, quickChat *entity.QuickChat) error {
+	if err := u.Repo.IncrementQuickChatUsage(quickChat.ID); err != nil {
+		u.Log.Warnf("failed to increment quick chat usage: %v", err)
+	}
+
+	assistantMessage := &entity.Message{
+		ConversationID: conversation.ID,
+		Role:           "assistant",
+		Content:        quickChat.Answer,
+		Answered:       true,
+		Source:         "shortcut",
+	}
+	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
+		u.Log.Errorf("failed to save shortcut answer: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
+	}
+
+	if err := u.Repo.UpdateMessageAnswered(userMessage.ID, true); err != nil {
+		u.Log.Warnf("failed to update answered flag: %v", err)
+	}
+
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, time.Now()); err != nil {
+		u.Log.Warnf("failed to update conversation stats: %v", err)
+	}
+
+	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
+		ConversationID: conversation.ID.String(),
+		MessageID:      assistantMessage.ID.String(),
+		Answer:         quickChat.Answer,
+		Answered:       true,
+		Source:         "shortcut",
+		Citations:      []CitationData{},
 	})
 }
 
@@ -288,9 +344,17 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 		})
 	}
 
+	// DROID.md source enum: rag when document chunks matched, faq when only
+	// FAQ entries matched.
+	source := "faq"
+	if len(matchedChunks) > 0 {
+		source = "rag"
+	}
+
 	return cachedAnswer{
 		Answer:    answer,
 		Answered:  true,
+		Source:    source,
 		Citations: citations,
 	}, nil
 }
@@ -299,6 +363,7 @@ func (u *chatUseCase) buildFallbackAnswer() (cachedAnswer, error) {
 	answer := cachedAnswer{
 		Answer:    "Maaf, saya belum menemukan jawaban atas pertanyaan Anda. Silakan hubungi tim HR untuk bantuan lebih lanjut.",
 		Answered:  false,
+		Source:    "fallback",
 		Citations: []CitationData{},
 	}
 

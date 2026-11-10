@@ -16,6 +16,7 @@ import (
 	"github.com/cilo-chatbot/cilo-api/app/dashboard"
 	"github.com/cilo-chatbot/cilo-api/app/document"
 	"github.com/cilo-chatbot/cilo-api/app/faq"
+	"github.com/cilo-chatbot/cilo-api/app/notification"
 	"github.com/cilo-chatbot/cilo-api/app/quickchat"
 	"github.com/cilo-chatbot/cilo-api/app/setting"
 	"github.com/cilo-chatbot/cilo-api/helper"
@@ -106,6 +107,11 @@ func Bootstrap(config *BootstrapConfig) {
 	dashboardUseCase := dashboard.NewDashboardUseCase(config.Log, dashboardRepository, config.Redis)
 	dashboardHandler := dashboard.NewDashboardHandler(dashboardUseCase)
 
+	// NOTIFICATION MODULE (DROID.md admin menu 5: Audit Log & Notifikasi)
+	notificationRepository := notification.NewNotificationRepository(config.Log, config.DB)
+	notificationUseCase := notification.NewNotificationUseCase(config.Log, config.Validate, notificationRepository)
+	notificationHandler := notification.NewNotificationHandler(notificationUseCase)
+
 	// CHAT MODULE
 	chatRepository := chat.NewChatRepository(config.Log, config.DB)
 	chatUseCase := chat.NewChatUseCase(config.DB, config.Log, config.Validate, config.Config, chatRepository, config.Redis, geminiClient, settingRepository)
@@ -126,6 +132,7 @@ func Bootstrap(config *BootstrapConfig) {
 		QuickChatHandler:    quickChatHandler,
 		SettingHandler:      settingHandler,
 		DashboardHandler:    dashboardHandler,
+		NotificationHandler: notificationHandler,
 		ChatHandler:         chatHandler,
 	}
 

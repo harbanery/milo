@@ -154,10 +154,29 @@ export interface QuickChat {
   id: string;
   label: string;
   prompt: string;
+  /** Instant-reply command (starts with "/"); empty when not configured. */
+  shortcut: string;
+  /** Template answer served instantly when the shortcut is sent. */
+  answer: string;
+  /** How many times the shortcut has been used (incremented by the API). */
+  usage_count: number;
   sort_order: number;
   status: CategoryStatus;
   created_at: string;
   updated_at: string;
+}
+
+export type NotificationType = "index_done" | "index_failed" | "system";
+
+export interface Notification {
+  id: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  entity_type: string;
+  entity_id: string | null;
+  is_read: boolean;
+  created_at: string;
 }
 
 export type SettingValueType = "string" | "number" | "boolean";
@@ -189,6 +208,9 @@ export interface DashboardData {
   total_conversations: number;
   answered: number;
   unanswered: number;
+  cache_hits: number;
+  shortcut_answers: number;
+  fallback_answers: number;
   active_documents: number;
   inactive_documents: number;
   total_faqs: number;
