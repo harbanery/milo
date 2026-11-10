@@ -11,6 +11,7 @@ Monorepo berisi 3 aplikasi (worker ingest berjalan di dalam cilo-api sebagai pro
 Dokumen penting:
 - **[docs/SPEC.md](docs/SPEC.md)** — spesifikasi teknis lengkap (skema 15 tabel, kontrak API, alur RAG, struktur folder).
 - **[DEPLOY.md](DEPLOY.md)** — panduan deploy ke Dokploy.
+- **API docs** — Swagger UI di `http://localhost:3081/swagger` (spec: `GET /swagger.json`), koleksi Postman siap pakai di [cilo-api/docs/postman_collection.json](cilo-api/docs/postman_collection.json).
 
 ## Arsitektur
 

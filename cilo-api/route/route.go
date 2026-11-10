@@ -15,6 +15,7 @@ import (
 	"github.com/cilo-chatbot/cilo-api/app/notification"
 	"github.com/cilo-chatbot/cilo-api/app/quickchat"
 	"github.com/cilo-chatbot/cilo-api/app/setting"
+	"github.com/cilo-chatbot/cilo-api/docs"
 	"github.com/cilo-chatbot/cilo-api/middleware"
 )
 
@@ -43,7 +44,7 @@ func (c *RouteConfig) Setup() {
 	c.Chat()
 }
 
-// Public registers health and version endpoints.
+// Public registers health, version, and API documentation endpoints.
 func (c *RouteConfig) Public() {
 	c.App.Get("/health", func(ctx *fiber.Ctx) error {
 		return ctx.JSON(fiber.Map{"status": "ok"})
@@ -51,6 +52,16 @@ func (c *RouteConfig) Public() {
 
 	c.App.Get("/version", func(ctx *fiber.Ctx) error {
 		return ctx.JSON(fiber.Map{"version": "1.0.0", "service": "cilo-api"})
+	})
+
+	// API documentation (DROID.md: swagger + postman).
+	c.App.Get("/swagger.json", func(ctx *fiber.Ctx) error {
+		ctx.Set(fiber.HeaderContentType, "application/json")
+		return ctx.Send(docs.OpenAPISpec)
+	})
+	c.App.Get("/swagger", func(ctx *fiber.Ctx) error {
+		ctx.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
+		return ctx.SendString(docs.SwaggerUIPage)
 	})
 }
 
@@ -65,13 +76,15 @@ func (c *RouteConfig) Auth() {
 	authRoute.Get("/me", c.AuthMiddleware.UserAuth(), c.AuthHandler.UserMe)
 }
 
-// Portal registers public portal endpoints (no auth).
+// Portal registers public portal endpoints (no auth) and the authenticated
+// welcome payload for new conversations (DROID.md).
 func (c *RouteConfig) Portal() {
 	portalRoute := c.App.Group("/v1/portal")
 
 	portalRoute.Get("/quick-chats", c.QuickChatHandler.PortalList)
 	portalRoute.Get("/contacts", c.CategoryHandler.PortalContacts)
 	portalRoute.Get("/config", c.SettingHandler.PortalConfig)
+	portalRoute.Get("/welcome", c.AuthMiddleware.UserAuth(), c.ChatHandler.Welcome)
 }
 
 // Admin registers all admin endpoints behind AdminAuth.

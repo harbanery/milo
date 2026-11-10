@@ -57,6 +57,15 @@ type FeedbackRequest struct {
 	Rating    string `json:"rating" validate:"required,oneof=up down"`
 }
 
+// WelcomeResponse is the GET /v1/portal/welcome payload (DROID.md:
+// new-conversation opening messages + quick chats, served by the backend so
+// the frontend does not hardcode the texts).
+type WelcomeResponse struct {
+	Greeting   string             `json:"greeting"`
+	Intro      string             `json:"intro"`
+	QuickChats []entity.QuickChat `json:"quick_chats"`
+}
+
 type ChatHistoryItem struct {
 	ID            uuid.UUID  `json:"id"`
 	Title         string     `json:"title"`

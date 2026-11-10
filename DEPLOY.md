@@ -173,6 +173,8 @@ NEXT_PUBLIC_APP_NAME=Cilo
    cilo-api memproses; keberhasilan/gagalnya muncul di bel Notifikasi).
 4. Tanya isi dokumen di portal → jawaban muncul dengan chip **Sitasi**.
 5. Cek Percakapan & Audit Log di admin terisi.
+6. (Opsional) Dokumentasi API: buka `https://api.domainmu.com/swagger`, atau impor
+   `cilo-api/docs/postman_collection.json` ke Postman (set variabel `base_url`).
 
 ## 7. Troubleshooting
 

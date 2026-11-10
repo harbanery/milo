@@ -40,6 +40,7 @@ const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jangan mengarang informasi di luar konteks."
 
 type ChatUseCase interface {
+	Welcome(c *fiber.Ctx) error
 	SendMessage(c *fiber.Ctx) error
 	ListConversations(c *fiber.Ctx) error
 	GetConversation(c *fiber.Ctx) error
@@ -77,6 +78,52 @@ func NewChatUseCase(
 		Gemini:      gemini,
 		SettingRepo: settingRepo,
 	}
+}
+
+// Welcome handles GET /v1/portal/welcome (DROID.md): the opening messages of
+// a new conversation and the quick-chat chips, both served by the backend.
+// The greeting/intro texts come from settings (welcome_greeting,
+// welcome_intro) with {first_name}/{name} placeholders rendered from the
+// authenticated user's JWT claims.
+func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
+	claims := middleware.GetClaims(c)
+	if claims == nil {
+		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
+	}
+
+	quickChats, err := u.Repo.ListActiveQuickChats()
+	if err != nil {
+		u.Log.Errorf("failed to list quick chats for welcome: %v", err)
+		quickChats = []entity.QuickChat{}
+	}
+
+	greeting := renderWelcomeTemplate(u.settingString("welcome_greeting", "Halo, {first_name}! 👋"), claims.Name)
+	intro := renderWelcomeTemplate(u.settingString("welcome_intro", "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊"), claims.Name)
+
+	return helper.OK(c, "ok", WelcomeResponse{
+		Greeting:   greeting,
+		Intro:      intro,
+		QuickChats: quickChats,
+	})
+}
+
+// settingString reads a string setting, falling back to def when missing.
+func (u *chatUseCase) settingString(key string, def string) string {
+	setting, err := u.SettingRepo.FindByKey(key)
+	if err != nil || strings.TrimSpace(setting.Value) == "" {
+		return def
+	}
+	return setting.Value
+}
+
+// renderWelcomeTemplate substitutes {first_name}/{name} placeholders.
+func renderWelcomeTemplate(template string, name string) string {
+	firstName := strings.TrimSpace(name)
+	if parts := strings.Fields(firstName); len(parts) > 0 {
+		firstName = parts[0]
+	}
+	replacer := strings.NewReplacer("{first_name}", firstName, "{name}", strings.TrimSpace(name))
+	return replacer.Replace(template)
 }
 
 // SendMessage handles POST /v1/chat (SPEC section 4 RAG flow).

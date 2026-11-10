@@ -5,9 +5,7 @@ import { X } from "lucide-react";
 import { Spinner } from "@/components/ui/Spinner";
 import { ContactModal } from "@/features/contacts/components/ui/ContactModal";
 import { usePortalConfig } from "@/features/web/hooks/usePortalConfig";
-import { useSession } from "@/features/web/hooks/useSession";
 import { useChatStore } from "@/features/chat/store";
-import { firstName } from "@/utils/helpers";
 import { ChatHeader } from "./ChatHeader";
 import { ChatInput } from "./ChatInput";
 import { HistoryDrawer } from "./HistoryDrawer";
@@ -16,7 +14,6 @@ import { WelcomeState } from "./WelcomeState";
 
 /** Main chat screen: header, scrollable messages, composer, drawer, contacts. */
 export function ChatView() {
-  const user = useSession((state) => state.user);
   const { appName } = usePortalConfig();
   const messages = useChatStore((state) => state.messages);
   const sending = useChatStore((state) => state.sending);
@@ -51,7 +48,6 @@ export function ChatView() {
             </div>
           ) : messages.length === 0 ? (
             <WelcomeState
-              userName={firstName(user?.name)}
               onPickPrompt={(prompt) => void sendMessage(prompt)}
             />
           ) : (

@@ -166,6 +166,10 @@ func seedSettings(db *gorm.DB, log *logrus.Logger) {
 		{Key: "response_timeout", Value: "30", ValueType: "number"},
 		{Key: "log_unanswered", Value: "true", ValueType: "boolean"},
 		{Key: "quality_alert", Value: "true", ValueType: "boolean"},
+		// New-conversation welcome messages served by the backend
+		// (DROID.md). Placeholders: {first_name}, {name}.
+		{Key: "welcome_greeting", Value: "Halo, {first_name}! 👋", ValueType: "string"},
+		{Key: "welcome_intro", Value: "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊", ValueType: "string"},
 	}
 
 	for i := range defaults {

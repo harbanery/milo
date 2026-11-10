@@ -74,7 +74,7 @@ Nama tabel memakai prefix schema eksplisit di Gorm `TableName()` → `cilo.xxx`.
 10. **cilo.citations** — id, message_id FK messages (CASCADE), conversation_id, source_type (`document`/`faq`), source_id uuid, title, snippet text, url, score float64, created_at
 11. **cilo.audit_logs** — id, admin_id (nullable), user_id (nullable), action (mis. `create_document`), module (`documents`,`faqs`,`categories`,`quick_chats`,`settings`,`auth`), target_id, detail jsonb, ip, status (`success`/`failed`), created_at
 12. **cilo.quick_chats** — id, label, prompt text, shortcut varchar(40) unik opsional (diawali `/`, lowercase; dipakai sebagai perintah balasan instan, DROID.md flowchart A.2), answer text (templat balasan instan; wajib bila shortcut diisi), usage_count bigint (naik tiap pintasan dipakai), sort_order int, status, created_at, updated_at
-13. **cilo.settings** — id, key (unique), value text, value_type (`string`/`number`/`boolean`), updated_by, updated_at. Kunci wajib tersedia (seed): `app_name=Cilo`, `app_description`, `timezone=Asia/Jakarta`, `answer_threshold=55` (persen 0–100), `response_timeout=30` (detik), `log_unanswered=true`, `quality_alert=true`
+13. **cilo.settings** — id, key (unique), value text, value_type (`string`/`number`/`boolean`), updated_by, updated_at. Kunci wajib tersedia (seed): `app_name=Cilo`, `app_description`, `timezone=Asia/Jakarta`, `answer_threshold=55` (persen 0–100), `response_timeout=30` (detik), `log_unanswered=true`, `quality_alert=true`, `welcome_greeting=Halo, {first_name}! 👋`, `welcome_intro=Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊` (dua terakhir: pesan pembuka percakapan baru, DROID.md; placeholder `{first_name}`/`{name}` dirender dari nama user login)
 14. **cilo.feedbacks** — id, message_id FK messages (CASCADE), conversation_id, rating (`up`/`down`), comment, created_at
 15. **cilo.notifications** — id, type (`index_done`/`index_failed`/`system`), title, body, entity_type, entity_id uuid nullable, is_read bool (default false), created_at. Ditulis worker setelah job indeks selesai/gagal; ditampilkan di bel notifikasi web admin (DROID.md menu 5)
 
@@ -119,11 +119,17 @@ JWT HS256 claims: `sub` (uuid), `role` (`admin`/`user`), `email`, `name`, `exp`.
 - `GET /v1/chat/conversations` → riwayat user (id,title,last_message_at,message_count)
 - `GET /v1/chat/conversations/:id` → `{conversation, messages:[{...message, citations:[], feedback:null|up|down}]}`
 - `POST /v1/chat/feedback` `{message_id, rating}` (up/down)
+- `GET /v1/portal/welcome` → `{greeting, intro, quick_chats}` — pesan pembuka percakapan baru (DROID.md): teks sapaan/intro dari settings `welcome_greeting`/`welcome_intro` dengan placeholder `{first_name}`/`{name}` dirender dari user login, plus daftar quick chat aktif (urut sort_order)
 - `GET /v1/portal/quick-chats` → aktif, urut sort_order (tanpa auth, untuk layar login)
 - `GET /v1/portal/contacts` → kategori status=active (id,name,description,phone) (tanpa auth)
 - `GET /v1/portal/config` → `{app_name, app_description}` (tanpa auth)
 
 CORS allow origins dari `CORS_ORIGINS`.
+
+### Dokumentasi API (Swagger & Postman, DROID.md)
+- `GET /swagger` — Swagger UI (HTML ringan, asset dari CDN unpkg)
+- `GET /swagger.json` — spesifikasi OpenAPI 3.0.3 lengkap (semua endpoint + schemas), di-serve dari `cilo-api/docs/openapi.json` via `//go:embed`
+- `cilo-api/docs/postman_collection.json` — koleksi Postman siap pakai: variabel `base_url`/`admin_token`/`user_token`/`admin_email`/`admin_password`; test script pada Login Admin & Login SSO otomatis menyimpan token ke variabel
 
 ---
 
@@ -191,6 +197,7 @@ cilo-api/
 ├── helper/            response.go, jwt.go, pagination.go, cloudinary.go, gemini.go (2 LLM + EmbedBatch), dsn.go (normalisasi DATABASE_URL), chunk.go, download.go, parser_{pdf,docx,xlsx,txt}.go (ingest)
 ├── middleware/        auth.middleware.go (AdminAuth/UserAuth), cors.go, error.go
 ├── route/route.go     RouteConfig.Setup() persis gaya c-access
+├── docs/              openapi.json (spec OpenAPI 3.0.3, di-embed), docs.go (//go:embed + SwaggerUIPage), postman_collection.json
 ├── air/.air.toml → taruh .air.toml di root
 ├── main.go            NewViper→NewLogger→NewDatabase→NewRedis→(fiber)→Bootstrap(API+worker ingest)→Listen(:3081)→graceful shutdown (SIGTERM)
 ├── Dockerfile, .dockerignore, .env.example, go.mod/go.sum

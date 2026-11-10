@@ -37,6 +37,9 @@ type ChatRepository interface {
 	FindActiveQuickChatByShortcut(shortcut string) (*entity.QuickChat, error)
 	// IncrementQuickChatUsage bumps usage_count after a shortcut reply.
 	IncrementQuickChatUsage(id uuid.UUID) error
+	// ListActiveQuickChats returns active quick chats ordered by sort_order
+	// (used by the welcome endpoint, DROID.md new-conversation flow).
+	ListActiveQuickChats() ([]entity.QuickChat, error)
 
 	ListUserConversations(userID uuid.UUID, limit int) ([]entity.Conversation, error)
 
@@ -182,6 +185,12 @@ func (r *chatRepository) IncrementQuickChatUsage(id uuid.UUID) error {
 	return r.DB.Model(&entity.QuickChat{}).
 		Where("id = ?", id).
 		Update("usage_count", gorm.Expr("usage_count + 1")).Error
+}
+
+func (r *chatRepository) ListActiveQuickChats() ([]entity.QuickChat, error) {
+	quickChats := []entity.QuickChat{}
+	err := r.DB.Where("status = ?", "active").Order("sort_order ASC").Find(&quickChats).Error
+	return quickChats, err
 }
 
 func (r *chatRepository) ListUserConversations(userID uuid.UUID, limit int) ([]entity.Conversation, error) {

@@ -136,3 +136,11 @@ export interface PortalConfig {
   app_name: string;
   app_description?: string | null;
 }
+
+/** GET /v1/portal/welcome — new-conversation opening messages + chips,
+ *  served by the backend (DROID.md) so texts are not hardcoded in the FE. */
+export interface WelcomeData {
+  greeting: string;
+  intro: string;
+  quick_chats: QuickChat[];
+}

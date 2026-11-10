@@ -5,6 +5,7 @@ import (
 )
 
 type ChatHandler interface {
+	Welcome(c *fiber.Ctx) error
 	SendMessage(c *fiber.Ctx) error
 	ListConversations(c *fiber.Ctx) error
 	GetConversation(c *fiber.Ctx) error
@@ -19,6 +20,10 @@ func NewChatHandler(useCase ChatUseCase) ChatHandler {
 	return &chatHandler{
 		UseCase: useCase,
 	}
+}
+
+func (h *chatHandler) Welcome(c *fiber.Ctx) error {
+	return h.UseCase.Welcome(c)
 }
 
 func (h *chatHandler) SendMessage(c *fiber.Ctx) error {
