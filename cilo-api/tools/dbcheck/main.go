@@ -1,6 +1,7 @@
 // Command dbcheck is a one-off diagnostic (run with `go run ./tools/dbcheck`)
 // that lists the migrated tables in the cilo schema and reports whether the
-// pgvector extension is available on the target PostgreSQL server.
+// pgvector extension is available on the target PostgreSQL server, plus the
+// server version and whether the current role may create extensions.
 package main
 
 import (
@@ -39,6 +40,17 @@ func main() {
 		os.Exit(1)
 	}
 
+	var serverVersion string
+	if err := db.Raw("SHOW server_version").Scan(&serverVersion).Error; err == nil {
+		fmt.Printf("SERVER_VERSION: %s\n", serverVersion)
+	}
+
+	var user string
+	var super bool
+	if err := db.Raw("SELECT current_user, (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)").Row().Scan(&user, &super); err == nil {
+		fmt.Printf("CURRENT_USER: %s (superuser=%v)\n", user, super)
+	}
+
 	var tables []string
 	if err := db.Raw(
 		`SELECT table_name FROM information_schema.tables
@@ -57,9 +69,17 @@ func main() {
 		`SELECT COALESCE(string_agg(name, ', '),'(none)')
 		 FROM pg_available_extensions WHERE name = 'vector'`).Scan(&available).Error; err == nil {
 		if available == "(none)" {
-			fmt.Println("PGVECTOR: NOT AVAILABLE on this server (chunk_embeddings table cannot be created)")
+			fmt.Println("PGVECTOR: NOT AVAILABLE on this server — the pgvector binaries are missing at the OS level")
+			fmt.Printf("  fix A (Docker/Dokploy): switch the Postgres service image to pgvector/pgvector:pg%s (same major version), keep the data volume\n", majorVersion(serverVersion))
+			fmt.Println("  fix B (Debian/Ubuntu VM): sudo apt-get install -y postgresql-<major>-pgvector   (repo PGDG)")
+			fmt.Println("  then restart cilo-api: it runs CREATE EXTENSION IF NOT EXISTS vector + creates cilo.chunk_embeddings automatically")
 		} else {
 			fmt.Printf("PGVECTOR: available (%s)\n", available)
+			if err := db.Exec("CREATE EXTENSION IF NOT EXISTS vector").Error; err != nil {
+				fmt.Printf("CREATE_EXTENSION_ERROR: %v\n", err)
+			} else {
+				fmt.Println("PGVECTOR: installed (CREATE EXTENSION IF NOT EXISTS ran OK)")
+			}
 		}
 	}
 
@@ -80,4 +100,20 @@ func main() {
 	for _, c := range counts {
 		fmt.Printf("  - %s: %d rows\n", c.Table, c.Total)
 	}
+}
+
+// majorVersion extracts the major part ("17.11" -> "17") for package/image names.
+func majorVersion(serverVersion string) string {
+	major := ""
+	for _, r := range serverVersion {
+		if r >= '0' && r <= '9' {
+			major += string(r)
+			continue
+		}
+		break
+	}
+	if major == "" {
+		return "17"
+	}
+	return major
 }

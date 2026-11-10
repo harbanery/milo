@@ -36,8 +36,29 @@ Monorepo ini berisi 3 aplikasi yang masing-masing punya `Dockerfile` sendiri
 Gunakan salah satu:
 
 **Opsi A — Database yang sudah ada** (URL-mu berakhiran `/postgredevdb`):
-pastikan ekstensi `vector` tersedia. cilo-api akan menjalankan
-`CREATE EXTENSION IF NOT EXISTS vector` otomatis; jika gagal, jalankan manual:
+pastikan ekstensi `vector` tersedia. Cek cepat dari repo:
+```bash
+cd cilo-api && go run ./tools/dbcheck
+```
+Jika keluar `PGVECTOR: NOT AVAILABLE`, berarti **biner pgvector belum terpasang di
+server database (level OS)** — `CREATE EXTENSION` tidak akan bisa dijalankan
+oleh siapa pun, termasuk superuser. Perbaiki sesuai jenis host database:
+
+- **Database berupa kontainer Docker/Dokploy**: ganti image service Postgres ke
+  `pgvector/pgvector:pg17` (**samakan major version** dengan Postgres yang
+  berjalan — cek `SERVER_VERSION` dari dbcheck; ada tag pg16/pg17/pg18) dan
+  pertahankan volume data lama, lalu redeploy. Setelah itu boot cilo-api: ia
+  otomatis menjalankan `CREATE EXTENSION IF NOT EXISTS vector` dan membuat
+  tabel `cilo.chunk_embeddings`.
+- **Database di VM Debian/Ubuntu (repo PGDG)**: pasang paketnya lalu boot ulang
+  cilo-api (tanpa restart Postgres):
+  ```bash
+  sudo apt-get install -y postgresql-17-pgvector   # sesuaikan major version
+  ```
+
+cilo-api memang menjalankan `CREATE EXTENSION IF NOT EXISTS vector` otomatis
+saat boot; jika tetap gagal (mis. bukan superuser), jalankan manual sebagai
+superuser:
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
@@ -157,7 +178,7 @@ NEXT_PUBLIC_APP_NAME=Cilo
 
 | Gejala | Penyebab umum |
 |---|---|
-| cilo-api gagal start: `extension "vector" is not available` | Postgres tidak punya pgvector — pakai image `pgvector/pgvector:pg16` (opsi 1a/B). Cek cepat dari repo: `cd cilo-api && go run ./tools/dbcheck` (daftar tabel schema cilo + status pgvector). Setelah pgvector aktif, boot cilo-api berikutnya otomatis membuat tabel `chunk_embeddings`. |
+| cilo-api gagal start / log: `extension "vector" is not available` | Biner pgvector tidak ada di server DB (level OS) — lihat langkah 1a Opsi A: ganti image ke `pgvector/pgvector:pg17` (samakan major version, jaga volume data) atau `apt-get install postgresql-17-pgvector` di VM. Cek cepat: `cd cilo-api && go run ./tools/dbcheck`. Setelah pgvector aktif, boot cilo-api berikutnya otomatis membuat tabel `chunk_embeddings`. |
 | Dokumen stuck `pending` | `INGEST_WORKER_ENABLED=false`, atau `REDIS_URL` salah. Cek log cilo-api baris `ingest worker loop started` dan `GET /v1/admin/worker` untuk statistik worker. |
 | FE gagal panggil API (CORS) | `CORS_ORIGINS` belum memuat domain FE, atau FE masih memakai `localhost:3081` (perlu redeploy setelah ubah `NEXT_PUBLIC_API_URL`). |
 | Chat error 500 pada pertanyaan pertama | `GEMINI_API_KEY` salah/kadaluarsa (lihat log cilo-api). |
