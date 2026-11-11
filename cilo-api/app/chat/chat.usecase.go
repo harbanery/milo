@@ -44,9 +44,16 @@ const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jika konteks tidak cukup, katakan dengan jujur bahwa kamu tidak yakin. " +
 	"Jangan mengarang informasi di luar konteks."
 
+// Welcome copies (DROID.md): the opening messages of a new conversation,
+// served by the backend (never a "/salam" command). Shared by GET /welcome
+// and the synthesized transcript welcome (conversations item 2).
+const (
+	welcomeGreetingSuffix = "! 👋"
+	welcomeIntro          = "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊"
+)
+
 type ChatUseCase interface {
 	Welcome(c *fiber.Ctx) error
-	Topic(c *fiber.Ctx) error
 	SendMessage(c *fiber.Ctx) error
 	ListConversations(c *fiber.Ctx) error
 	GetConversation(c *fiber.Ctx) error
@@ -105,8 +112,8 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 		quickChats = []entity.QuickChat{}
 	}
 
-	greeting := "Halo" + greetName(user.Name) + "! 👋"
-	intro := "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊"
+	greeting := "Halo" + greetName(user.Name) + welcomeGreetingSuffix
+	intro := welcomeIntro
 
 	return helper.OK(c, "ok", WelcomeResponse{
 		Greeting:        greeting,
@@ -172,11 +179,13 @@ func greetName(name string) string {
 	return ", " + first
 }
 
-// Topic opening copies (DROID.md conversations item 1): picking a quick-chat
-// CATEGORY chip answers with two bubbles — a greeting naming the topic, then
-// either a "Kamu dapat menanyakan ... :" bubble carrying the category's quick
-// chats (rendered as the quick-chat chips) or, when the category has no
-// quick chats, an open invitation with text only.
+// Topic reply copies (DROID.md conversations item 1): picking a quick-chat
+// CATEGORY chip sends the category NAME through POST /v1/chat (no separate
+// topic route); the answer is two bubbles — a greeting naming the topic,
+// then either a "Kamu dapat menanyakan ... :" bubble carrying the category's
+// quick chats (rendered as chips) or, when the category has no quick chats,
+// an open invitation with text only. The exchange IS persisted (user bubble
+// with the category name + bot bubbles), unlike the welcome.
 const (
 	topicGreetingFormat  = "Halo%s! Siap, seputar %s ya 😊🚆"
 	topicNoChatsHint     = "Di KAI Commuter ada cukup banyak aturan dan dokumen kepegawaian nih. Kamu lagi butuh informasi seputar apa atau ada topik tertentu yang ingin kamu cari? Ceritain aja, biar Cilo bantu carikan ya!"
@@ -203,54 +212,32 @@ func joinChatTitles(chats []entity.QuickChat) string {
 	}
 }
 
-// Topic handles GET /v1/chat/topics/:category_id and
-// GET /v1/mobile/topics/:category_id (DROID.md conversations item 1): the
-// backend-served bot reply for a picked quick-chat category. The nil UUID
-// addresses the synthetic "Lainnya" bucket of uncategorized quick chats so
-// that chip never dead-ends.
-func (u *chatUseCase) Topic(c *fiber.Ctx) error {
-	user, err := u.resolveRequester(c)
-	if err != nil {
-		return err
-	}
-
-	id, err := uuid.Parse(c.Params("category_id"))
-	if err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
-	}
-
-	var categoryName string
+// buildTopicBubbles composes the topic reply of a quick-chat category pick:
+// a greeting bubble plus either the quick-chat hint bubble (chips included)
+// or the text-only invitation (DROID.md conversations item 1). category nil
+// addresses the synthetic "Lainnya" bucket of uncategorized quick chats.
+func (u *chatUseCase) buildTopicBubbles(user *entity.User, category *entity.QuickChatCategory) ([]Bubble, string) {
+	categoryName := topicUncategorized
 	quickChats := []entity.QuickChat{}
-	if id == uuid.Nil {
-		categoryName = topicUncategorized
-		if list, err := u.Repo.ListActiveQuickChats(); err == nil {
-			for _, chat := range list {
-				if chat.CategoryID == nil {
-					quickChats = append(quickChats, chat)
-				}
-			}
-		} else {
-			u.Log.Warnf("failed to list quick chats for topic: %v", err)
-		}
-	} else {
-		category, err := u.Repo.FindQuickChatCategoryByID(id)
-		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fiber.NewError(fiber.StatusNotFound, "Kategori quick chat tidak ditemukan")
-			}
-			u.Log.Errorf("failed to load quick chat category: %v", err)
-			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat kategori")
-		}
+	if category != nil {
 		categoryName = category.Name
-		if list, err := u.Repo.ListActiveQuickChatsByCategoryID(id); err == nil {
+		if list, err := u.Repo.ListActiveQuickChatsByCategoryID(category.ID); err == nil {
 			quickChats = list
 		} else {
 			u.Log.Warnf("failed to list quick chats for topic: %v", err)
 		}
+	} else if list, err := u.Repo.ListActiveQuickChats(); err == nil {
+		for _, chat := range list {
+			if chat.CategoryID == nil {
+				quickChats = append(quickChats, chat)
+			}
+		}
+	} else {
+		u.Log.Warnf("failed to list quick chats for topic: %v", err)
 	}
 
 	greeting := fmt.Sprintf(topicGreetingFormat, greetName(user.Name), categoryName)
-	if id == uuid.Nil {
+	if category == nil {
 		greeting = fmt.Sprintf(topicUncategorizedHi, greetName(user.Name))
 	}
 
@@ -258,16 +245,50 @@ func (u *chatUseCase) Topic(c *fiber.Ctx) error {
 	if len(quickChats) > 0 {
 		hint := "Kamu dapat menanyakan " + joinChatTitles(quickChats) + ":"
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, Text: hint, QuickChats: quickChats})
-	} else {
-		bubbles = append(bubbles, Bubble{Type: BubbleText, Text: topicNoChatsHint})
+		return bubbles, greeting + "\n\n" + hint
+	}
+	bubbles = append(bubbles, Bubble{Type: BubbleText, Text: topicNoChatsHint})
+	return bubbles, greeting + "\n\n" + topicNoChatsHint
+}
+
+// replyTopic serves the topic reply of a quick-chat CATEGORY pick through
+// POST /v1/chat (DROID.md conversations item 1) and persists the exchange:
+// the user bubble (category name) is already saved by SendMessage; here the
+// bot reply is stored (source SHORTCUT — an instant template answer) and the
+// conversation stats advance, exactly like a shortcut reply.
+func (u *chatUseCase) replyTopic(c *fiber.Ctx, conversation *entity.Conversation, userMessage *entity.Message, user *entity.User, category *entity.QuickChatCategory) error {
+	bubbles, answer := u.buildTopicBubbles(user, category)
+
+	assistantMessage := &entity.Message{
+		ConversationID: conversation.ID,
+		Sender:         entity.SenderBot,
+		Text:           answer,
+		Source:         entity.SourceShortcut,
+		Confidence:     1,
+	}
+	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
+		u.Log.Errorf("failed to save topic answer: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
 	}
 
-	return helper.OK(c, "ok", TopicResponse{
-		CategoryID:   id,
-		CategoryName: categoryName,
-		HasChats:     len(quickChats) > 0,
-		Bubbles:      bubbles,
-		QuickChats:   quickChats,
+	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, false); err != nil {
+		u.Log.Warnf("failed to update unanswered flag: %v", err)
+	}
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, true); err != nil {
+		u.Log.Warnf("failed to update conversation stats: %v", err)
+	}
+
+	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
+		ConversationID: conversation.ID.String(),
+		MessageID:      assistantMessage.ID.String(),
+		Sender:         entity.SenderBot,
+		Answer:         answer,
+		Answered:       true,
+		Source:         entity.SourceShortcut,
+		Confidence:     1,
+		Bubbles:        bubbles,
+		Citations:      []CitationData{},
+		CreatedAt:      assistantMessage.CreatedAt,
 	})
 }
 
@@ -477,6 +498,23 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			u.Log.Warnf("failed to resolve shortcut %q: %v", message, err)
+		}
+	}
+
+	// DROID.md conversations item 1: a message equal to a quick-chat
+	// CATEGORY name (what the category chip sends) is answered with the
+	// topic bubbles and persisted — it flows through POST /v1/chat, not a
+	// separate topic route. "Lainnya" (case-insensitive) addresses the
+	// synthetic bucket of uncategorized quick chats.
+	if image == nil {
+		category, err := u.Repo.FindQuickChatCategoryByName(message)
+		if err == nil {
+			return u.replyTopic(c, conversation, userMessage, user, category)
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			u.Log.Warnf("failed to resolve quick chat category for %q: %v", message, err)
+		} else if strings.EqualFold(strings.TrimSpace(message), topicUncategorized) {
+			return u.replyTopic(c, conversation, userMessage, user, nil)
 		}
 	}
 
@@ -1296,12 +1334,51 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		})
 	}
 
+	// DROID.md conversations item 2: the transcript opens with the welcome
+	// (greeting + intro). The welcome is never stored, so it is synthesized
+	// whenever the loaded window reaches the very first stored message — the
+	// newest window of a short conversation and the oldest page of a long
+	// one both show it above the opening exchange.
+	if len(messages) > 0 {
+		oldest := messages[0]
+		if older, err := u.Repo.CountMessagesBefore(conversationID, oldest.CreatedAt, oldest.ID); err != nil {
+			u.Log.Warnf("failed to count older messages: %v", err)
+		} else if older == 0 {
+			items = append([]MessageItem{u.welcomeItem(conversation)}, items...)
+		}
+	}
+
 	// The cursor window is not a numbered page: meta keeps the envelope
 	// shape (page always 1) while total still reports the transcript size.
 	return helper.OKWithMeta(c, "ok", ConversationDetailResponse{
 		Conversation: *conversation,
 		Messages:     items,
 	}, helper.BuildMeta(1, detailWindow, total))
+}
+
+// welcomeItem synthesizes the welcome turn (greeting + intro) that opened
+// the conversation (DROID.md conversations item 2). It is prepended to the
+// transcript when the window reaches the first stored message and is never
+// persisted; the nil-UUID id lets clients tell it apart from real rows
+// (e.g. when picking the last_message_id cursor).
+func (u *chatUseCase) welcomeItem(conversation *entity.Conversation) MessageItem {
+	name := ""
+	if user, err := u.Repo.FindUserByID(conversation.UserID); err == nil {
+		name = user.Name
+	} else {
+		u.Log.Warnf("failed to load user for transcript welcome: %v", err)
+	}
+	greeting := "Halo" + greetName(name) + welcomeGreetingSuffix
+
+	return MessageItem{
+		ID:         uuid.Nil,
+		Sender:     entity.SenderBot,
+		Text:       greeting + "\n\n" + welcomeIntro,
+		CreatedAt:  conversation.CreatedAt,
+		IsWelcome:  true,
+		Bubbles:    []Bubble{{Type: BubbleText, Text: greeting}, {Type: BubbleText, Text: welcomeIntro}},
+		Citations:  []CitationData{},
+	}
 }
 
 // DeleteConversation handles DELETE /v1/chat/conversations/:id and
@@ -1413,6 +1490,33 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		}
 		bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: contactHint, Contact: contactCard})
 		return bubbles
+	}
+
+	// Topic reply replay (DROID.md conversations item 1): a SHORTCUT-sourced
+	// bot message without a quick_chat_id is a category pick. Re-attach the
+	// category's quick chats to the hint paragraph by matching the titles
+	// frozen in the text, so the replayed chip row matches the live reply
+	// (chips degrade to plain text only when the chats were deactivated).
+	if message.Source == entity.SourceShortcut && message.QuickChatID == nil {
+		parts := splitParagraphs(message.Text)
+		if len(parts) == 2 && strings.HasPrefix(parts[1], "Kamu dapat menanyakan ") {
+			quickChats := []entity.QuickChat{}
+			if list, err := u.Repo.ListActiveQuickChats(); err == nil {
+				for _, chat := range list {
+					if strings.Contains(parts[1], chat.Title) {
+						quickChats = append(quickChats, chat)
+					}
+				}
+			} else {
+				u.Log.Warnf("failed to list quick chats for topic replay: %v", err)
+			}
+			if len(quickChats) > 0 {
+				return []Bubble{
+					{Type: BubbleText, Text: parts[0]},
+					{Type: BubbleQuickChats, Text: parts[1], QuickChats: quickChats},
+				}
+			}
+		}
 	}
 
 	return textBubbles(message.Text)

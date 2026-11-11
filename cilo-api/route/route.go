@@ -97,9 +97,6 @@ func (c *RouteConfig) Mobile() {
 	mobileRoute := c.App.Group("/v1/mobile", c.AuthMiddleware.MobileAuth())
 
 	mobileRoute.Get("/welcome", c.ChatHandler.Welcome)
-	// Picking a quick-chat category answers with the backend-served topic
-	// bubbles (DROID.md conversations item 1).
-	mobileRoute.Get("/topics/:category_id", c.ChatHandler.Topic)
 	mobileRoute.Post("/chat", c.ChatHandler.SendMessage)
 	mobileRoute.Get("/conversations", c.ChatHandler.ListConversations)
 	mobileRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
@@ -182,9 +179,6 @@ func (c *RouteConfig) Chat() {
 
 	chatRoute.Post("/", c.ChatHandler.SendMessage)
 	chatRoute.Post("/messages", c.ChatHandler.SendMessage)
-	// Picking a quick-chat category answers with the backend-served topic
-	// bubbles (DROID.md conversations item 1).
-	chatRoute.Get("/topics/:category_id", c.ChatHandler.Topic)
 	chatRoute.Get("/conversations", c.ChatHandler.ListConversations)
 	chatRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
 	chatRoute.Delete("/conversations/:id", c.ChatHandler.DeleteConversation)

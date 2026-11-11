@@ -123,19 +123,6 @@ type WelcomeResponse struct {
 	QuickChatGroups []QuickChatGroup   `json:"quick_chat_groups"`
 }
 
-// TopicResponse is the GET /v1/chat/topics/:category_id and
-// GET /v1/mobile/topics/:category_id payload (DROID.md conversations item 1):
-// the bot reply shown when the user picks a quick-chat CATEGORY chip. When
-// the category has quick chats the second bubble carries them (text + the
-// quick-chat chips); when it has none the bubbles are text-only.
-type TopicResponse struct {
-	CategoryID   uuid.UUID          `json:"category_id"`
-	CategoryName string             `json:"category_name"`
-	HasChats     bool               `json:"has_chats"`
-	Bubbles      []Bubble           `json:"bubbles"`
-	QuickChats   []entity.QuickChat `json:"quick_chats"`
-}
-
 // ChatHistoryItem is one row of the history list (DROID.md item 11): Title is
 // the quick-chat CATEGORY of the conversation; Message carries the previous
 // title value — the opening message text, or the quick-chat NAME when the
@@ -163,6 +150,11 @@ type MessageItem struct {
 	Unanswered bool           `json:"unanswered"`
 	CacheHit   bool           `json:"cache_hit"`
 	CreatedAt  time.Time      `json:"created_at"`
+	// IsWelcome marks the synthesized welcome turn prepended when the window
+	// reaches the first stored message (DROID.md conversations item 2); its
+	// id is the nil UUID and it must be skipped when picking the
+	// last_message_id cursor.
+	IsWelcome  bool           `json:"is_welcome"`
 	Bubbles    []Bubble       `json:"bubbles"`
 	Citations  []CitationData `json:"citations"`
 }

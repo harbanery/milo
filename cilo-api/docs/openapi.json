@@ -118,16 +118,6 @@
           "format": "uuid"
         },
         "description": "Kursor paginasi detail percakapan (DROID.md item 2): param page/page_size dihapus — respons selalu 10 pesan urut naik. Tanpa kursor = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). Pesan acuan harus milik percakapan yang sama, selain itu 400."
-      },
-      "category_id": {
-        "name": "category_id",
-        "in": "path",
-        "required": true,
-        "schema": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "description": "ID kategori Master Chat Cepat (quick_chat_categories.id); UUID nil = grup Lainnya"
       }
     },
     "schemas": {
@@ -832,6 +822,10 @@
             "items": {
               "$ref": "#/components/schemas/Citation"
             }
+          },
+          "is_welcome": {
+            "type": "boolean",
+            "description": "True pada baris welcome sintetis yang disisipkan saat window menjangkau pesan tersimpan pertama (DROID.md conversations item 2); id-nya UUID nil dan tidak dipakai sebagai kursor last_message_id."
           }
         }
       },
@@ -1369,38 +1363,6 @@
             "nullable": true
           }
         }
-      },
-      "TopicResponse": {
-        "type": "object",
-        "description": "Respons topik kategori quick chat (DROID.md conversations item 1)",
-        "properties": {
-          "category_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "category_name": {
-            "type": "string",
-            "example": "Peraturan Undang-Undang"
-          },
-          "has_chats": {
-            "type": "boolean",
-            "description": "True bila kategori memiliki quick chat aktif"
-          },
-          "bubbles": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Bubble"
-            },
-            "description": "Dua bubble: sapaan topik, lalu bubble quick_chats \"Kamu dapat menanyakan …:\" (bila ada quick chat) atau bubble teks ajakan terbuka."
-          },
-          "quick_chats": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/QuickChat"
-            },
-            "description": "Quick chat aktif kategori tersebut (kosong bila tidak ada)"
-          }
-        }
       }
     }
   },
@@ -1719,7 +1681,7 @@
           "Chat"
         ],
         "summary": "Kirim pesan (alur: pintasan → cache → RAG pgvector+FAQ → fallback)",
-        "description": "Alias: `POST /v1/chat/messages` (kontrak DROID.md). Respons `bubbles[]` dirender klien sebagai gelembung terpisah. Body JSON untuk pesan teks; `multipart/form-data` untuk pesan dengan gambar (field `image`, jpg/png/webp maks 5MB, plus `message` opsional — DROID.md chat upload image). Jawaban multimodal: teks tetap mencari konteks (FAQ dulu, baru dokumen), gambar dilampirkan ke LLM-1.",
+        "description": "Alias: `POST /v1/chat/messages` (kontrak DROID.md). Respons `bubbles[]` dirender klien sebagai gelembung terpisah. Body JSON untuk pesan teks; `multipart/form-data` untuk pesan dengan gambar (field `image`, jpg/png/webp maks 5MB, plus `message` opsional — DROID.md chat upload image). Jawaban multimodal: teks tetap mencari konteks (FAQ dulu, baru dokumen), gambar dilampirkan ke LLM-1. Pesan yang sama persis dengan NAMA kategori quick chat (case-insensitive; \"Lainnya\" = bucket tanpa kategori) dijawab dengan bubble topik dan disimpan ke DB (item 1 conversations): bubble user nama kategori, lalu bubble sapaan \"Halo, <Nama Depan>! Siap, seputar <Kategori> ya\", lalu bubble quick_chats \"Kamu dapat menanyakan <A>, <B>, hingga <C>:\" disertai chip (kategori tanpa quick chat: dua bubble teks saja). Deteksi kategori berjalan setelah pintasan /xxx dan sebelum cache Redis/vektor.",
         "security": [
           {
             "userBearer": []
@@ -1860,7 +1822,7 @@
           "Chat"
         ],
         "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
-        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional). Pesan diurut naik (created_at ASC) dalam window tetap 10 pesan — tanpa kursor respons = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). meta.page selalu 1; awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen dipetakan ulang ke documents.file_url yang masih hidup (item 3).",
+        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional). Pesan diurut naik (created_at ASC) dalam window tetap 10 pesan — tanpa kursor respons = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). meta.page selalu 1; awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen dipetakan ulang ke documents.file_url yang masih hidup (item 3). Bila window menjangkau pesan tersimpan pertama, baris welcome sintetis (is_welcome=true, id UUID nil, bubbles [greeting, intro]) disisipkan paling awal — welcome tidak disimpan di DB (DROID.md conversations item 2).",
         "security": [
           {
             "userBearer": []
@@ -1958,7 +1920,7 @@
           "Mobile"
         ],
         "summary": "Kirim pesan dari aplikasi mobile (alur sama dengan /v1/chat)",
-        "description": "Menerima JSON teks atau `multipart/form-data` dengan field `image` (jpg/png/webp maks 5MB) + `message` opsional (DROID.md chat upload image).",
+        "description": "Menerima JSON teks atau `multipart/form-data` dengan field `image` (jpg/png/webp maks 5MB) + `message` opsional (DROID.md chat upload image). Pesan = nama kategori quick chat menghasilkan bubble topik (item 1 conversations), sama dengan POST /v1/chat.",
         "security": [
           {
             "userBearer": []
@@ -2049,7 +2011,7 @@
           "Mobile"
         ],
         "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
-        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional) — window tetap 10 pesan urut naik; tanpa kursor = 10 pesan terbaru, ID pesan acuan = 10 pesan lebih tua (window stabil, kebal pergeseran offset). Kursor sama dengan endpoint portal.",
+        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional) — window tetap 10 pesan urut naik; tanpa kursor = 10 pesan terbaru, ID pesan acuan = 10 pesan lebih tua (window stabil, kebal pergeseran offset). Kursor sama dengan endpoint portal. Bila window menjangkau pesan tersimpan pertama, baris welcome sintetis (is_welcome=true, id UUID nil, bubbles [greeting, intro]) disisipkan paling awal — welcome tidak disimpan di DB (DROID.md conversations item 2).",
         "security": [
           {
             "userBearer": []
@@ -3335,90 +3297,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/v1/chat/topics/{category_id}": {
-      "get": {
-        "tags": [
-          "Chat"
-        ],
-        "summary": "Respons topik kategori quick chat yang dipilih (DROID.md conversations item 1)",
-        "description": "Balasan bot saat user memilih chip KATEGORI quick chat (mis. \"Peraturan Undang-Undang\") — disediakan backend, bukan expand inline. Kategori punya quick chat: dua bubble — sapaan \"Halo, <Nama Depan>! Siap, seputar <Kategori> ya 😊🚆\" lalu bubble quick_chats \"Kamu dapat menanyakan <A>, <B>, hingga <C>:\" disertai chip quick chat kategori tersebut. Kategori tanpa quick chat: dua bubble teks saja (sapaan + ajakan terbuka). UUID nil (00000000-0000-0000-0000-000000000000) mengarah ke grup sintetis \"Lainnya\" (chat cepat tanpa kategori). Respons tidak menyimpan baris pesan.",
-        "security": [
-          {
-            "userBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/category_id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "ok",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/TopicResponse"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "ID kategori tidak valid (bukan UUID)"
-          },
-          "404": {
-            "description": "Kategori quick chat tidak ditemukan"
-          }
-        }
-      }
-    },
-    "/v1/mobile/topics/{category_id}": {
-      "get": {
-        "tags": [
-          "Mobile"
-        ],
-        "summary": "Respons topik kategori quick chat yang dipilih (DROID.md conversations item 1)",
-        "description": "Balasan bot saat user memilih chip KATEGORI quick chat (mis. \"Peraturan Undang-Undang\") — disediakan backend, bukan expand inline. Kategori punya quick chat: dua bubble — sapaan \"Halo, <Nama Depan>! Siap, seputar <Kategori> ya 😊🚆\" lalu bubble quick_chats \"Kamu dapat menanyakan <A>, <B>, hingga <C>:\" disertai chip quick chat kategori tersebut. Kategori tanpa quick chat: dua bubble teks saja (sapaan + ajakan terbuka). UUID nil (00000000-0000-0000-0000-000000000000) mengarah ke grup sintetis \"Lainnya\" (chat cepat tanpa kategori). Respons tidak menyimpan baris pesan.",
-        "security": [
-          {
-            "userBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/category_id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "ok",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/TopicResponse"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "ID kategori tidak valid (bukan UUID)"
-          },
-          "404": {
-            "description": "Kategori quick chat tidak ditemukan"
           }
         }
       }

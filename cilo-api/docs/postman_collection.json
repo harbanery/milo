@@ -5,22 +5,85 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "base_url", "value": "http://localhost:3081" },
-    { "key": "admin_token", "value": "" },
-    { "key": "user_token", "value": "" },
-    { "key": "mobile_token", "value": "" },
-    { "key": "admin_email", "value": "admin@cilo.id" },
-    { "key": "admin_password", "value": "Admin#1234" }
+    {
+      "key": "base_url",
+      "value": "http://localhost:3081"
+    },
+    {
+      "key": "admin_token",
+      "value": ""
+    },
+    {
+      "key": "user_token",
+      "value": ""
+    },
+    {
+      "key": "mobile_token",
+      "value": ""
+    },
+    {
+      "key": "admin_email",
+      "value": "admin@cilo.id"
+    },
+    {
+      "key": "admin_password",
+      "value": "Admin#1234"
+    }
   ],
-  "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{admin_token}}", "type": "string" }] },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{admin_token}}",
+        "type": "string"
+      }
+    ]
+  },
   "item": [
     {
       "name": "Health",
       "item": [
-        { "name": "Health check", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/health" } },
-        { "name": "Version", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/version" } },
-        { "name": "Swagger UI", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/swagger" } },
-        { "name": "OpenAPI spec", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/swagger.json" } }
+        {
+          "name": "Health check",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{base_url}}/health"
+          }
+        },
+        {
+          "name": "Version",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{base_url}}/version"
+          }
+        },
+        {
+          "name": "Swagger UI",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{base_url}}/swagger"
+          }
+        },
+        {
+          "name": "OpenAPI spec",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{base_url}}/swagger.json"
+          }
+        }
       ]
     },
     {
@@ -44,10 +107,20 @@
             }
           ],
           "request": {
-            "auth": { "type": "noauth" },
+            "auth": {
+              "type": "noauth"
+            },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{admin_email}}\",\n  \"password\": \"{{admin_password}}\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{admin_email}}\",\n  \"password\": \"{{admin_password}}\"\n}"
+            },
             "url": "{{base_url}}/v1/auth/admin/login"
           }
         },
@@ -69,26 +142,78 @@
             }
           ],
           "request": {
-            "auth": { "type": "noauth" },
+            "auth": {
+              "type": "noauth"
+            },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Budi Santoso\",\n  \"email\": \"budi@perusahaan.com\",\n  \"nik\": \"1990\",\n  \"unit\": \"HRD\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Budi Santoso\",\n  \"email\": \"budi@perusahaan.com\",\n  \"nik\": \"1990\",\n  \"unit\": \"HRD\"\n}"
+            },
             "url": "{{base_url}}/v1/auth/sso"
           }
         },
-        { "name": "Profil Admin (me)", "request": { "method": "GET", "url": "{{base_url}}/v1/auth/admin/me" } }
+        {
+          "name": "Profil Admin (me)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/v1/auth/admin/me"
+          }
+        }
       ]
     },
     {
       "name": "Portal",
       "item": [
-        { "name": "Quick chats (publik)", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/v1/portal/quick-chats" } },
-        { "name": "Kontak (publik)", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/v1/portal/contacts" } },
-        { "name": "Config (publik)", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{base_url}}/v1/portal/config" } },
+        {
+          "name": "Quick chats (publik)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{base_url}}/v1/portal/quick-chats"
+          }
+        },
+        {
+          "name": "Kontak (publik)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{base_url}}/v1/portal/contacts"
+          }
+        },
+        {
+          "name": "Config (publik)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{base_url}}/v1/portal/config"
+          }
+        },
         {
           "name": "Welcome percakapan baru",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "GET",
             "url": "{{base_url}}/v1/portal/welcome"
           }
@@ -101,30 +226,83 @@
         {
           "name": "Kirim pesan (DROID.md /v1/chat/messages)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Bagaimana prosedur pengajuan klaim kesehatan?\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Bagaimana prosedur pengajuan klaim kesehatan?\"\n}"
+            },
             "url": "{{base_url}}/v1/chat/messages",
             "description": "Kontrak DROID.md. conversation_id null = sesi baru. Respons data.bubbles[] dirender klien sebagai gelembung terpisah (text / quick_chats / contact)."
           }
         },
         {
-          "name": "Topik kategori quick chat (item 1 conversations)",
+          "name": "Kirim nama kategori quick chat (topik, item 1 conversations)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
-            "method": "GET",
-            "url": "{{base_url}}/v1/chat/topics/:category_id",
-            "description": "Respons topik saat user memilih chip KATEGORI quick chat (DROID.md conversations item 1): dua bubble — sapaan 'Halo, <Nama>! Siap, seputar <Kategori> ya 😊🚆' lalu bubble quick_chats 'Kamu dapat menanyakan <A>, <B>, hingga <C>:' bila kategori punya quick chat, atau dua bubble teks saja bila tidak ada. Ganti :category_id dengan id dari quick_chat_groups welcome; UUID nil = grup Lainnya."
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Peraturan Undang-Undang\"\n}"
+            },
+            "url": "{{base_url}}/v1/chat/messages",
+            "description": "Pesan = NAMA kategori quick chat (item 1 conversations): dijawab bubble topik dan DISIMPAN ke DB — bubble user nama kategori, bubble sapaan Halo <Nama>! Siap seputar <Kategori> ya, lalu bubble quick_chats Kamu dapat menanyakan ... : disertai chip bila kategorinya punya quick chat (tanpa quick chat: dua bubble teks saja). Coba juga kategori tanpa quick chat untuk membandingkan."
           }
         },
         {
           "name": "Kirim pesan (alias /v1/chat)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}"
+            },
             "url": "{{base_url}}/v1/chat",
             "description": "conversation_id opsional (isi untuk melanjutkan percakapan). Alur: pintasan /xxx → cache Redis → pencarian pgvector + FAQ → fallback kartu kontak."
           }
@@ -132,25 +310,66 @@
         {
           "name": "Kirim pintasan instan (/salam)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"message\": \"/salam\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"/salam\"\n}"
+            },
             "url": "{{base_url}}/v1/chat/"
           }
         },
         {
           "name": "Kirim pesan dengan gambar (multipart)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "POST",
             "header": [],
             "body": {
               "mode": "formdata",
               "formdata": [
-                { "key": "conversation_id", "value": "", "type": "text", "description": "Opsional; kosong = sesi baru" },
-                { "key": "message", "value": "Apa isi gambar ini?", "type": "text", "description": "Teks opsional yang menyertai gambar" },
-                { "key": "image", "type": "file", "src": [], "description": "jpg/png/webp, maksimal 5MB (DROID.md chat upload image)" }
+                {
+                  "key": "conversation_id",
+                  "value": "",
+                  "type": "text",
+                  "description": "Opsional; kosong = sesi baru"
+                },
+                {
+                  "key": "message",
+                  "value": "Apa isi gambar ini?",
+                  "type": "text",
+                  "description": "Teks opsional yang menyertai gambar"
+                },
+                {
+                  "key": "image",
+                  "type": "file",
+                  "src": [],
+                  "description": "jpg/png/webp, maksimal 5MB (DROID.md chat upload image)"
+                }
               ]
             },
             "url": "{{base_url}}/v1/chat",
@@ -160,7 +379,16 @@
         {
           "name": "Riwayat percakapan saya (paginasi)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations?page=1&page_size=10",
             "description": "Terpaginasi untuk infinite scroll (DROID.md): param page & page_size (maks 100), respons membawa meta {page, page_size, total, total_pages}. Item 11: title = kategori quick chat percakapan, message = teks pembuka / nama quick chat (bukan '/xxx')."
@@ -169,7 +397,16 @@
         {
           "name": "Detail percakapan (kursor last_message_id)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations/:id",
             "description": "Ganti :id dengan conversation_id dari response 'Kirim pesan'. DROID.md item 2: param page/page_size dihapus — respons selalu 10 pesan urut naik; tanpa kursor = 10 pesan terbaru. Kursor: tambahkan ?last_message_id=<pesan tertua yang sudah dimuat> untuk memuat 10 pesan yang lebih tua — window stabil (created_at, id), pesan baru yang masuk saat menggulir tidak menggeser urutan/menduplikasi; meta.page selalu 1, awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen memakai documents.file_url yang masih hidup (item 3)."
@@ -178,7 +415,16 @@
         {
           "name": "Hapus percakapan",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "DELETE",
             "url": "{{base_url}}/v1/chat/conversations/:id",
             "description": "Menghapus percakapan milik user login beserta pesan & sitasinya (cascade, DROID.md)."
@@ -193,36 +439,90 @@
         {
           "name": "Welcome percakapan baru (endpoint pertama)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/welcome",
             "description": "Isi variabel mobile_token dengan token eksternal C-Office (JWT header.payload.signature, body berisi {fullname, email, nik, userRole} atau nested data). Respons: {greeting ('Halo, Arif! 👋' dari nama depan fullname), intro, quick_chats, quick_chat_groups}. Urutan tampil di aplikasi: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9); quick chat anak muncul setelah kategori diklik."
           }
         },
         {
-          "name": "Topik kategori quick chat (item 1 conversations)",
-          "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
-            "method": "GET",
-            "url": "{{base_url}}/v1/mobile/topics/:category_id",
-            "description": "Respons topik kategori quick chat yang dipilih user (DROID.md conversations item 1) — sama dengan /v1/chat/topics/:category_id: sapaan + bubble quick_chats 'Kamu dapat menanyakan …:' (bila kategori punya quick chat) atau dua bubble teks saja."
-          }
-        },
-        {
           "name": "Kirim pesan (chat)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}" },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}"
+            },
             "url": "{{base_url}}/v1/mobile/chat",
             "description": "conversation_id null = sesi baru. Respons data.bubbles[] dirender sebagai gelembung terpisah. Alur sama dengan /v1/chat."
           }
         },
         {
+          "name": "Kirim nama kategori quick chat (topik, item 1 conversations)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Peraturan Undang-Undang\"\n}"
+            },
+            "url": "{{base_url}}/v1/mobile/chat",
+            "description": "Pesan = NAMA kategori quick chat (item 1 conversations): dijawab bubble topik dan DISIMPAN ke DB — bubble user nama kategori, bubble sapaan Halo <Nama>! Siap seputar <Kategori> ya, lalu bubble quick_chats Kamu dapat menanyakan ... : disertai chip bila kategorinya punya quick chat (tanpa quick chat: dua bubble teks saja). Coba juga kategori tanpa quick chat untuk membandingkan."
+          }
+        },
+        {
           "name": "Riwayat percakapan (paginasi)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/conversations?page=1&page_size=10",
             "description": "Terpaginasi untuk infinite scroll (DROID.md) + meta {page, page_size, total, total_pages}."
@@ -231,7 +531,16 @@
         {
           "name": "Detail percakapan (kursor last_message_id)",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/conversations/:id",
             "description": "Pesan diurut naik, window tetap 10 pesan (DROID.md item 2: page/page_size dihapus). Kursor: ?last_message_id=<pesan tertua yang sudah dimuat> memuat 10 pesan lebih tua (window stabil); tanpa kursor = 10 pesan terbaru."
@@ -240,7 +549,16 @@
         {
           "name": "Hapus percakapan",
           "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
             "method": "DELETE",
             "url": "{{base_url}}/v1/mobile/conversations/:id",
             "description": "Cascade menghapus pesan + sitasi (DROID.md)."
@@ -254,7 +572,13 @@
         {
           "name": "Documents",
           "item": [
-            { "name": "Daftar dokumen", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/documents?page=1&page_size=10" } },
+            {
+              "name": "Daftar dokumen",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/documents?page=1&page_size=10"
+              }
+            },
             {
               "name": "Upload dokumen (multipart)",
               "request": {
@@ -263,107 +587,259 @@
                 "body": {
                   "mode": "formdata",
                   "formdata": [
-                    { "key": "file", "type": "file", "src": [] },
-                    { "key": "title", "value": "SOP Cuti Tahunan", "type": "text" },
-                    { "key": "category_id", "value": "<uuid-kategori>", "type": "text" },
-                    { "key": "version", "value": "v1.0", "type": "text" },
-                    { "key": "description", "value": "SOP pengajuan cuti tahunan", "type": "text" }
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": []
+                    },
+                    {
+                      "key": "title",
+                      "value": "SOP Cuti Tahunan",
+                      "type": "text"
+                    },
+                    {
+                      "key": "category_id",
+                      "value": "<uuid-kategori>",
+                      "type": "text"
+                    },
+                    {
+                      "key": "version",
+                      "value": "v1.0",
+                      "type": "text"
+                    },
+                    {
+                      "key": "description",
+                      "value": "SOP pengajuan cuti tahunan",
+                      "type": "text"
+                    }
                   ]
                 },
                 "description": "Pilih file di tab Body (pdf/doc/docx/xls/xlsx/txt, maks 25MB). Response berisi objek dokumen langsung (tanpa pembungkus). Status awal PERLU_DIPROSES + baris ingest_jobs ANTRE; worker ingest di dalam cilo-api memproses hingga AKTIF/GAGAL."
               }
             },
-            { "name": "Detail dokumen", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/documents/:id" } },
+            {
+              "name": "Detail dokumen",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/documents/:id"
+              }
+            },
             {
               "name": "Ubah dokumen",
               "request": {
                 "method": "PUT",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"title\": \"SOP Cuti Tahunan (revisi)\",\n  \"description\": \"Diperbarui\"\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"title\": \"SOP Cuti Tahunan (revisi)\",\n  \"description\": \"Diperbarui\"\n}"
+                },
                 "url": "{{base_url}}/v1/admin/documents/:id"
               }
             },
-            { "name": "Indeks ulang dokumen", "request": { "method": "POST", "url": "{{base_url}}/v1/admin/documents/:id/reindex" } },
-            { "name": "Hapus dokumen", "request": { "method": "DELETE", "url": "{{base_url}}/v1/admin/documents/:id" } }
+            {
+              "name": "Indeks ulang dokumen",
+              "request": {
+                "method": "POST",
+                "url": "{{base_url}}/v1/admin/documents/:id/reindex"
+              }
+            },
+            {
+              "name": "Hapus dokumen",
+              "request": {
+                "method": "DELETE",
+                "url": "{{base_url}}/v1/admin/documents/:id"
+              }
+            }
           ]
         },
         {
           "name": "FAQs",
           "item": [
-            { "name": "Daftar FAQ", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/faqs?page=1&page_size=10" } },
+            {
+              "name": "Daftar FAQ",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/faqs?page=1&page_size=10"
+              }
+            },
             {
               "name": "Buat FAQ",
               "request": {
                 "method": "POST",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"question\": \"Berapa jatah cuti tahunan?\",\n  \"answer\": \"12 hari kerja per tahun sesuai kebijakan HR.\",\n  \"status\": \"AKTIF\"\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"question\": \"Berapa jatah cuti tahunan?\",\n  \"answer\": \"12 hari kerja per tahun sesuai kebijakan HR.\",\n  \"status\": \"AKTIF\"\n}"
+                },
                 "url": "{{base_url}}/v1/admin/faqs"
               }
             },
-            { "name": "Detail FAQ", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/faqs/:id" } },
+            {
+              "name": "Detail FAQ",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/faqs/:id"
+              }
+            },
             {
               "name": "Ubah FAQ",
               "request": {
                 "method": "PUT",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"question\": \"Berapa jatah cuti tahunan?\",\n  \"answer\": \"12 hari kerja per tahun.\",\n  \"status\": \"AKTIF\"\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"question\": \"Berapa jatah cuti tahunan?\",\n  \"answer\": \"12 hari kerja per tahun.\",\n  \"status\": \"AKTIF\"\n}"
+                },
                 "url": "{{base_url}}/v1/admin/faqs/:id"
               }
             },
-            { "name": "Hapus FAQ", "request": { "method": "DELETE", "url": "{{base_url}}/v1/admin/faqs/:id" } }
+            {
+              "name": "Hapus FAQ",
+              "request": {
+                "method": "DELETE",
+                "url": "{{base_url}}/v1/admin/faqs/:id"
+              }
+            }
           ]
         },
         {
           "name": "Conversations",
           "item": [
-            { "name": "Daftar percakapan", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/conversations?page=1&page_size=10" } },
-            { "name": "Transkrip percakapan", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/conversations/:id" } }
+            {
+              "name": "Daftar percakapan",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/conversations?page=1&page_size=10"
+              }
+            },
+            {
+              "name": "Transkrip percakapan",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/conversations/:id"
+              }
+            }
           ]
         },
         {
           "name": "Audit Logs",
           "item": [
-            { "name": "Daftar audit log", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/audit-logs?page=1&page_size=10" } },
-            { "name": "Filter modul & hasil", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/audit-logs?module=KNOWLEDGE_BASE&result=BERHASIL" } }
+            {
+              "name": "Daftar audit log",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/audit-logs?page=1&page_size=10"
+              }
+            },
+            {
+              "name": "Filter modul & hasil",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/audit-logs?module=KNOWLEDGE_BASE&result=BERHASIL"
+              }
+            }
           ]
         },
         {
           "name": "Categories",
           "item": [
-            { "name": "Daftar kategori", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/categories" } },
+            {
+              "name": "Daftar kategori",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/categories"
+              }
+            },
             {
               "name": "Buat kategori",
               "request": {
                 "method": "POST",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"code\": \"KAT-005\",\n  \"name\": \"Legal\",\n  \"contact_name\": \"Ibu Sari Dewi\",\n  \"phone\": \"0812-5555-0001\",\n  \"service_hours\": \"Senin - Jumat, 08:00 - 17:00 WIB\",\n  \"description\": \"Kontrak dan kepatuhan\",\n  \"status\": \"AKTIF\",\n  \"color\": \"#1E3A8A\",\n  \"icon\": \"scale\",\n  \"is_default\": false\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"code\": \"KAT-005\",\n  \"name\": \"Legal\",\n  \"contact_name\": \"Ibu Sari Dewi\",\n  \"phone\": \"0812-5555-0001\",\n  \"service_hours\": \"Senin - Jumat, 08:00 - 17:00 WIB\",\n  \"description\": \"Kontrak dan kepatuhan\",\n  \"status\": \"AKTIF\",\n  \"color\": \"#1E3A8A\",\n  \"icon\": \"scale\",\n  \"is_default\": false\n}"
+                },
                 "url": "{{base_url}}/v1/admin/categories",
                 "description": "code opsional (kosong = dibuat otomatis KAT-00x)."
               }
             },
-            { "name": "Detail kategori", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/categories/:id" } },
+            {
+              "name": "Detail kategori",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/categories/:id"
+              }
+            },
             {
               "name": "Ubah kategori",
               "request": {
                 "method": "PUT",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"contact_name\": \"Ibu Sari Dewi\",\n  \"phone\": \"0812-5555-0002\",\n  \"status\": \"AKTIF\"\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"contact_name\": \"Ibu Sari Dewi\",\n  \"phone\": \"0812-5555-0002\",\n  \"status\": \"AKTIF\"\n}"
+                },
                 "url": "{{base_url}}/v1/admin/categories/:id"
               }
             },
-            { "name": "Hapus kategori", "request": { "method": "DELETE", "url": "{{base_url}}/v1/admin/categories/:id" } }
+            {
+              "name": "Hapus kategori",
+              "request": {
+                "method": "DELETE",
+                "url": "{{base_url}}/v1/admin/categories/:id"
+              }
+            }
           ]
         },
         {
           "name": "Quick Chats",
           "item": [
-            { "name": "Daftar chat cepat", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/quick-chats" } },
+            {
+              "name": "Daftar chat cepat",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/quick-chats"
+              }
+            },
             {
               "name": "Buat chat cepat (+pintasan)",
               "request": {
                 "method": "POST",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"category_id\": null,\n  \"shortcut\": \"/jam-kerja\",\n  \"title\": \"Jam kerja\",\n  \"message\": \"Jam kerja kantor: Senin-Jumat 08.00-17.00 WIB.\",\n  \"status\": \"AKTIF\"\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"category_id\": null,\n  \"shortcut\": \"/jam-kerja\",\n  \"title\": \"Jam kerja\",\n  \"message\": \"Jam kerja kantor: Senin-Jumat 08.00-17.00 WIB.\",\n  \"status\": \"AKTIF\"\n}"
+                },
                 "url": "{{base_url}}/v1/admin/quick-chats",
                 "description": "shortcut opsional (unik, diawali /, lowercase). title = label chip di portal; message = pertanyaan/balasan instan."
               }
@@ -372,25 +848,53 @@
               "name": "Ubah chat cepat",
               "request": {
                 "method": "PUT",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"title\": \"Jam kerja\",\n  \"message\": \"Jam kerja kantor: Senin-Jumat 08.00-17.00 WIB.\",\n  \"shortcut\": \"/jam-kerja\",\n  \"status\": \"AKTIF\"\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"title\": \"Jam kerja\",\n  \"message\": \"Jam kerja kantor: Senin-Jumat 08.00-17.00 WIB.\",\n  \"shortcut\": \"/jam-kerja\",\n  \"status\": \"AKTIF\"\n}"
+                },
                 "url": "{{base_url}}/v1/admin/quick-chats/:id"
               }
             },
-            { "name": "Hapus chat cepat", "request": { "method": "DELETE", "url": "{{base_url}}/v1/admin/quick-chats/:id" } }
+            {
+              "name": "Hapus chat cepat",
+              "request": {
+                "method": "DELETE",
+                "url": "{{base_url}}/v1/admin/quick-chats/:id"
+              }
+            }
           ]
         },
         {
           "name": "Quick Chat Categories",
           "description": "Tag filter Master Chat Cepat (cilo.quick_chat_categories).",
           "item": [
-            { "name": "Daftar kategori chat cepat", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/quick-chat-categories" } },
+            {
+              "name": "Daftar kategori chat cepat",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/quick-chat-categories"
+              }
+            },
             {
               "name": "Buat kategori chat cepat",
               "request": {
                 "method": "POST",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Kepegawaian\",\n  \"sort_order\": 1\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Kepegawaian\",\n  \"sort_order\": 1\n}"
+                },
                 "url": "{{base_url}}/v1/admin/quick-chat-categories"
               }
             },
@@ -398,43 +902,123 @@
               "name": "Ubah kategori chat cepat",
               "request": {
                 "method": "PUT",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"name\": \"Kepegawaian & HR\",\n  \"sort_order\": 2\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Kepegawaian & HR\",\n  \"sort_order\": 2\n}"
+                },
                 "url": "{{base_url}}/v1/admin/quick-chat-categories/:id"
               }
             },
-            { "name": "Hapus kategori chat cepat", "request": { "method": "DELETE", "url": "{{base_url}}/v1/admin/quick-chat-categories/:id" } }
+            {
+              "name": "Hapus kategori chat cepat",
+              "request": {
+                "method": "DELETE",
+                "url": "{{base_url}}/v1/admin/quick-chat-categories/:id"
+              }
+            }
           ]
         },
         {
           "name": "Settings",
           "description": "Baris tunggal cilo.system_settings (id selalu 1).",
           "item": [
-            { "name": "Pengaturan sistem", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/settings" } },
+            {
+              "name": "Pengaturan sistem",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/settings"
+              }
+            },
             {
               "name": "Ubah pengaturan sistem",
               "request": {
                 "method": "PUT",
-                "header": [{ "key": "Content-Type", "value": "application/json" }],
-                "body": { "mode": "raw", "raw": "{\n  \"threshold\": 85,\n  \"timeout_seconds\": 5,\n  \"page_size\": 10\n}" },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"threshold\": 85,\n  \"timeout_seconds\": 5,\n  \"page_size\": 10\n}"
+                },
                 "url": "{{base_url}}/v1/admin/settings",
                 "description": "Semua field opsional. threshold 0-100, timeout_seconds 1-300, page_size 1-100."
               }
             }
           ]
         },
-        { "name": "Dashboard", "item": [ { "name": "Metrik dashboard", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/dashboard" } } ] },
+        {
+          "name": "Dashboard",
+          "item": [
+            {
+              "name": "Metrik dashboard",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/dashboard"
+              }
+            }
+          ]
+        },
         {
           "name": "Notifications",
           "item": [
-            { "name": "Daftar notifikasi", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/notifications?page=1&page_size=10" } },
-            { "name": "Belum dibaca saja", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/notifications?unread=1" } },
-            { "name": "Jumlah belum dibaca", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/notifications/unread-count" } },
-            { "name": "Tandai satu dibaca", "request": { "method": "PUT", "url": "{{base_url}}/v1/admin/notifications/:id/read" } },
-            { "name": "Tandai semua dibaca", "request": { "method": "PUT", "url": "{{base_url}}/v1/admin/notifications/read-all" } }
+            {
+              "name": "Daftar notifikasi",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/notifications?page=1&page_size=10"
+              }
+            },
+            {
+              "name": "Belum dibaca saja",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/notifications?unread=1"
+              }
+            },
+            {
+              "name": "Jumlah belum dibaca",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/notifications/unread-count"
+              }
+            },
+            {
+              "name": "Tandai satu dibaca",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/admin/notifications/:id/read"
+              }
+            },
+            {
+              "name": "Tandai semua dibaca",
+              "request": {
+                "method": "PUT",
+                "url": "{{base_url}}/v1/admin/notifications/read-all"
+              }
+            }
           ]
         },
-        { "name": "Worker", "item": [ { "name": "Status worker ingest", "request": { "method": "GET", "url": "{{base_url}}/v1/admin/worker" } } ] }
+        {
+          "name": "Worker",
+          "item": [
+            {
+              "name": "Status worker ingest",
+              "request": {
+                "method": "GET",
+                "url": "{{base_url}}/v1/admin/worker"
+              }
+            }
+          ]
+        }
       ]
     }
   ]

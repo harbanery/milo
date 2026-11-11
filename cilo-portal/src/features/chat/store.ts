@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { getApiErrorMessage } from "@/lib/http";
 import { chatService } from "@/services/chat";
-import type { Bubble, ChatMessage } from "@/types";
+import type { ChatMessage } from "@/types";
 import { generateId } from "@/utils/helpers";
 
 /**
@@ -38,9 +38,6 @@ interface ChatState {
   /** "bottom": scroll to the newest message; "preserve": keep position. */
   anchor: "bottom" | "preserve";
   sendMessage: (question: string, image?: File | null) => Promise<void>;
-  /** Open a quick-chat CATEGORY as topic bubbles (DROID.md conversations
-   *  item 1): the backend serves the reply, rendered as bot bubbles. */
-  openTopic: (categoryId: string) => Promise<void>;
   loadConversation: (id: string) => Promise<void>;
   loadOlderMessages: () => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
@@ -118,40 +115,6 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     }
   },
 
-  /**
-   * Open a quick-chat CATEGORY as topic bubbles (DROID.md conversations
-   * item 1): no user message is sent — the backend reply (greeting bubble +
-   * "Kamu dapat menanyakan ... :" bubble with chips, or text-only bubbles
-   * when the category has no quick chats) is appended as a BOT turn.
-   */
-  openTopic: async (categoryId) => {
-    if (!categoryId || get().sending) return;
-
-    set({ sending: true, error: null, anchor: "bottom" });
-    try {
-      const topic = await chatService.topic(categoryId);
-      const bubbles = topic.bubbles ?? [];
-      set((state) => ({
-        sending: false,
-        messages: [
-          ...state.messages,
-          {
-            id: generateId(),
-            sender: "BOT",
-            text: bubbles.map(bubblePlainText).filter(Boolean).join("\n\n"),
-            bubbles,
-            citations: [],
-          },
-        ],
-      }));
-    } catch (error) {
-      set({
-        sending: false,
-        error: getApiErrorMessage(error, "Gagal membuka topik. Silakan coba lagi."),
-      });
-    }
-  },
-
   loadConversation: async (id) => {
     if (get().loadingConversation) return;
     set({ loadingConversation: true, error: null });
@@ -168,8 +131,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           citations: message.citations ?? [],
         })),
         // Older messages exist above the loaded window only when the first
-        // window came back full.
-        hasOlder: result.data.messages.length >= DETAIL_PAGE_SIZE,
+        // window came back full WITHOUT the synthesized welcome — the
+        // welcome (DROID.md conversations item 2) marks the transcript
+        // start, so no older page can follow it.
+        hasOlder:
+          !hasWelcome(result.data.messages) &&
+          result.data.messages.length >= DETAIL_PAGE_SIZE,
         anchor: "bottom",
       });
     } catch (error) {
@@ -190,8 +157,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       sending,
     } = get();
     if (!conversationId || !hasOlder || loadingOlder || loadingConversation || sending) return;
-    // Cursor anchor (DROID.md item 2): the oldest message currently loaded.
-    const oldestId = messages.find((message) => message.id)?.id;
+    // Cursor anchor (DROID.md item 2): the oldest REAL message currently
+    // loaded — the synthesized welcome (nil id) is skipped.
+    const oldestId = realMessages(messages).find((message) => message.id)?.id;
     if (!oldestId) return;
 
     set({ loadingOlder: true });
@@ -201,8 +169,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const fetched = result.data.messages.filter((message) => !known.has(message.id));
       set((state) => ({
         loadingOlder: false,
-        // A short cursor page means the top of the history is reached.
-        hasOlder: result.data.messages.length >= DETAIL_PAGE_SIZE,
+        // A short cursor page means the top of the history is reached — and
+        // so does the synthesized welcome (DROID.md conversations item 2).
+        hasOlder:
+          !hasWelcome(result.data.messages) &&
+          result.data.messages.length >= DETAIL_PAGE_SIZE,
         anchor: "preserve",
         messages: [
           ...fetched.map((message) => ({
@@ -247,7 +218,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   clearError: () => set({ error: null }),
 }));
 
-/** Plain-text form of one bubble — the plain-text fallback of a BOT turn. */
-function bubblePlainText(bubble: Bubble): string {
-  return bubble.text ?? "";
-}
+/**
+ * The welcome turn is synthesized by the backend (DROID.md conversations
+ * item 2) — it is not a stored row, so it never counts toward cursor or
+ * has-older logic.
+ */
+const realMessages = (messages: ChatMessage[]) =>
+  messages.filter((message) => !message.is_welcome);
+
+const hasWelcome = (messages: ChatMessage[]) =>
+  messages.some((message) => message.is_welcome);

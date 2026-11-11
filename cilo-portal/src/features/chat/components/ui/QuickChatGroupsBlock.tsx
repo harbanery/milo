@@ -5,11 +5,12 @@ import type { QuickChatGroup } from "@/types";
 /**
  * Two-level quick chat (DROID.md conversations item 1 + item 9): the chip
  * row renders the quick-chat CATEGORIES — even when only one category
- * exists. Picking a category does not expand inline: it asks the backend
- * (GET /v1/chat/topics/:id) for the topic bubbles, which greet the topic and
- * carry the category's quick chats as chips when it has any (or text-only
- * bubbles when it has none). Used by the welcome state and the
- * quick_chat_groups bubble of assistant replies.
+ * exists. Picking a category does not expand inline: it sends the category
+ * NAME through POST /v1/chat (shown as the user's bubble), and the backend
+ * answers with the topic bubbles — a greeting plus the category's quick
+ * chats as chips when it has any (or text-only bubbles when it has none).
+ * Used by the welcome state and the quick_chat_groups bubble of assistant
+ * replies.
  */
 export function QuickChatGroupsBlock({
   groups,

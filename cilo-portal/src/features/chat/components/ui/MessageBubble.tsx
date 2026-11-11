@@ -1,12 +1,16 @@
 "use client";
 
 import type { ChatMessage, QuickChatGroup } from "@/types";
+import { AnswerText } from "./AnswerText";
 import { AssistantBubbles } from "./AssistantBubbles";
+import { CiloAvatar } from "./CiloAvatar";
 
 /**
  * One chat turn: user messages render as a single indigo bubble on the right;
  * Cilo's replies render as an ordered stack of separate bubbles on the left
- * (DROID.md), with citations and the optional quick-chat block.
+ * (DROID.md), with citations and the optional quick-chat block. The
+ * synthesized welcome turn (DROID.md conversations item 2) renders centered
+ * like the live welcome screen.
  */
 export function MessageBubble({
   message,
@@ -19,6 +23,24 @@ export function MessageBubble({
   onPickGroup: (group: QuickChatGroup) => void;
   onOpenContacts: () => void;
 }) {
+  if (message.is_welcome) {
+    const greeting = message.bubbles?.[0]?.text ?? message.text;
+    const intro = message.bubbles?.[1]?.text ?? "";
+    return (
+      <div className="flex flex-col items-center pt-2 text-center">
+        <CiloAvatar className="size-11 rounded-2xl shadow-lg shadow-indigo-500/25" />
+        <p className="mt-3 text-lg font-bold tracking-tight text-slate-900">
+          {greeting}
+        </p>
+        {intro ? (
+          <p className="mt-1 max-w-md text-sm leading-relaxed text-slate-500">
+            <AnswerText content={intro} />
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
   if (message.sender === "USER") {
     return (
       <div className="flex justify-end">

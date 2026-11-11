@@ -35,6 +35,10 @@ type ChatRepository interface {
 	// arrive).
 	ListMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int) ([]entity.Message, error)
 	CountMessages(conversationID uuid.UUID) (int64, error)
+	// CountMessagesBefore counts messages strictly older than the anchor —
+	// zero means the window reaches the transcript start (welcome prepend,
+	// DROID.md conversations item 2).
+	CountMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID) (int64, error)
 
 	CreateCitations(citations []entity.MessageCitation) error
 	ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.MessageCitation, error)
@@ -57,13 +61,13 @@ type ChatRepository interface {
 	// ListQuickChatCategories returns the Master Chat Cepat categories in
 	// canonical chip order (two-level quick chat, item 9).
 	ListQuickChatCategories() ([]entity.QuickChatCategory, error)
-	// FindQuickChatCategoryByID loads one Master Chat Cepat category; used to
-	// open a topic (DROID.md conversations item 1: picking a category chip
-	// makes the backend answer with the topic bubbles).
-	FindQuickChatCategoryByID(id uuid.UUID) (*entity.QuickChatCategory, error)
+	// FindQuickChatCategoryByName loads one Master Chat Cepat category by its
+	// exact name, case-insensitively (DROID.md conversations item 1: picking
+	// a category chip sends the category NAME through POST /v1/chat).
+	FindQuickChatCategoryByName(name string) (*entity.QuickChatCategory, error)
 	// ListActiveQuickChatsByCategoryID returns the active quick chats of one
 	// Master Chat Cepat category in chip order (DROID.md conversations item
-	// 1: the topic bubbles embed the category's quick chats when any exist).
+	// 1: the topic reply embeds the category's quick chats when any exist).
 	ListActiveQuickChatsByCategoryID(categoryID uuid.UUID) ([]entity.QuickChat, error)
 	// ListActiveQuickChatsByTagMatch returns active quick chats whose Master
 	// Chat Cepat tag (quick_chat_categories.name) matches the given category
@@ -189,6 +193,21 @@ func (r *chatRepository) LatestMessages(conversationID uuid.UUID, limit int) ([]
 func (r *chatRepository) CountMessages(conversationID uuid.UUID) (int64, error) {
 	var count int64
 	err := r.DB.Model(&entity.Message{}).Where("conversation_id = ?", conversationID).Count(&count).Error
+	return count, err
+}
+
+// CountMessagesBefore counts the messages strictly older than the
+// (created_at, id) anchor — when zero, the loaded window reaches the start
+// of the transcript and the synthetic welcome is prepended (DROID.md
+// conversations item 2).
+func (r *chatRepository) CountMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID) (int64, error) {
+	var count int64
+	err := r.DB.Model(&entity.Message{}).
+		Where(
+			"conversation_id = ? AND (created_at < ? OR (created_at = ? AND id < ?))",
+			conversationID, before, before, beforeID,
+		).
+		Count(&count).Error
 	return count, err
 }
 
@@ -364,10 +383,13 @@ func (r *chatRepository) ListQuickChatCategories() ([]entity.QuickChatCategory, 
 	return categories, err
 }
 
-// FindQuickChatCategoryByID loads one Master Chat Cepat category row.
-func (r *chatRepository) FindQuickChatCategoryByID(id uuid.UUID) (*entity.QuickChatCategory, error) {
+// FindQuickChatCategoryByName loads one Master Chat Cepat category by exact
+// name (case-insensitive) — the category pick travels through POST /v1/chat
+// as the message text (DROID.md conversations item 1).
+func (r *chatRepository) FindQuickChatCategoryByName(name string) (*entity.QuickChatCategory, error) {
 	category := new(entity.QuickChatCategory)
-	if err := r.DB.Where("id = ?", id).First(category).Error; err != nil {
+	err := r.DB.Where("LOWER(name) = LOWER(?)", strings.TrimSpace(name)).First(category).Error
+	if err != nil {
 		return nil, err
 	}
 	return category, nil
