@@ -10,6 +10,7 @@ import (
 )
 
 const documentFolder = "cilo/documents"
+const chatImageFolder = "cilo/chat-images"
 
 // CloudinaryClient wraps the Cloudinary SDK for document assets.
 type CloudinaryClient struct {
@@ -41,6 +42,28 @@ func (c *CloudinaryClient) UploadDocument(ctx context.Context, fileName string, 
 	result, err := c.SDK.Upload.Upload(ctx, reader, uploader.UploadParams{
 		Folder:       documentFolder,
 		ResourceType: "auto",
+		DisplayName:  fileName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to upload to cloudinary: %w", err)
+	}
+	if result.Error.Message != "" {
+		return nil, fmt.Errorf("cloudinary upload rejected: %s", result.Error.Message)
+	}
+
+	return result, nil
+}
+
+// UploadImage uploads a chat image (DROID.md chat upload image) to the
+// cilo/chat-images folder and returns its secure URL.
+func (c *CloudinaryClient) UploadImage(ctx context.Context, fileName string, reader io.Reader) (*uploader.UploadResult, error) {
+	if c == nil || c.SDK == nil {
+		return nil, fmt.Errorf("cloudinary is not configured")
+	}
+
+	result, err := c.SDK.Upload.Upload(ctx, reader, uploader.UploadParams{
+		Folder:       chatImageFolder,
+		ResourceType: "image",
 		DisplayName:  fileName,
 	})
 	if err != nil {

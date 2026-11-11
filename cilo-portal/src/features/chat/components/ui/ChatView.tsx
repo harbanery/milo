@@ -18,19 +18,42 @@ export function ChatView() {
   const messages = useChatStore((state) => state.messages);
   const sending = useChatStore((state) => state.sending);
   const loadingConversation = useChatStore((state) => state.loadingConversation);
+  const loadingOlder = useChatStore((state) => state.loadingOlder);
+  const detailPage = useChatStore((state) => state.detailPage);
   const error = useChatStore((state) => state.error);
+  const anchor = useChatStore((state) => state.anchor);
   const clearError = useChatStore((state) => state.clearError);
   const sendMessage = useChatStore((state) => state.sendMessage);
+  const loadOlderMessages = useChatStore((state) => state.loadOlderMessages);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [contactsOpen, setContactsOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const previousHeightRef = useRef(0);
 
-  // Keep the latest message in view.
+  const canLoadOlder = detailPage > 1 && !loadingOlder && !loadingConversation && !sending;
+
+  // Infinite scroll upward (DROID.md): near the top, load the previous page.
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el || !canLoadOlder) return;
+    if (el.scrollTop <= 80) {
+      previousHeightRef.current = el.scrollHeight;
+      void loadOlderMessages();
+    }
+  };
+
+  // Keep the latest message in view, or restore the reading position after
+  // older messages were prepended.
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [messages.length, sending]);
+    if (!el) return;
+    if (anchor === "preserve") {
+      el.scrollTop = el.scrollHeight - previousHeightRef.current;
+    } else {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+  }, [messages.length, sending, anchor]);
 
   return (
     <div className="flex h-dvh flex-col bg-slate-50">
@@ -40,7 +63,11 @@ export function ChatView() {
         onOpenContacts={() => setContactsOpen(true)}
       />
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto"
+      >
         <div className="mx-auto w-full max-w-3xl px-4 py-6">
           {loadingConversation ? (
             <div className="flex justify-center py-16">
@@ -54,6 +81,7 @@ export function ChatView() {
             <MessageList
               messages={messages}
               sending={sending}
+              loadingOlder={loadingOlder}
               onPickPrompt={(prompt) => void sendMessage(prompt)}
               onOpenContacts={() => setContactsOpen(true)}
             />

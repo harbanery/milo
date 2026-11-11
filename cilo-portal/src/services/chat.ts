@@ -1,4 +1,4 @@
-import { http, unwrap } from "@/lib/http";
+import { http, unwrap, unwrapWithMeta } from "@/lib/http";
 import type {
   ApiEnvelope,
   ChatResponse,
@@ -12,26 +12,65 @@ export interface SendMessagePayload {
 }
 
 export const chatService = {
-  /** POST /v1/chat — send a message, get ordered bubbles + citations. */
+  /** POST /v1/chat — send a text message, get ordered bubbles + citations. */
   send(payload: SendMessagePayload) {
     return unwrap(
       http.post<ChatResponse, ApiEnvelope<ChatResponse>>("/chat", payload),
     );
   },
-  /** GET /v1/chat/conversations — current user's history. */
-  conversations() {
+
+  /**
+   * POST /v1/chat (multipart) — send a message with an image attachment and
+   * optional text (DROID.md chat upload image).
+   */
+  sendWithImage(payload: {
+    conversation_id?: string;
+    message?: string;
+    image: File;
+  }) {
+    const form = new FormData();
+    if (payload.conversation_id) {
+      form.append("conversation_id", payload.conversation_id);
+    }
+    if (payload.message?.trim()) {
+      form.append("message", payload.message.trim());
+    }
+    form.append("image", payload.image);
     return unwrap(
+      http.post<ChatResponse, ApiEnvelope<ChatResponse>>("/chat", form),
+    );
+  },
+
+  /**
+   * GET /v1/chat/conversations — one page of the user's history
+   * (DROID.md infinite scroll).
+   */
+  conversations(page = 1, pageSize = 10) {
+    return unwrapWithMeta(
       http.get<ConversationSummary[], ApiEnvelope<ConversationSummary[]>>(
         "/chat/conversations",
+        { params: { page, page_size: pageSize } },
       ),
     );
   },
-  /** GET /v1/chat/conversations/:id — full conversation with bubbles. */
-  conversationDetail(id: string) {
-    return unwrap(
+
+  /**
+   * GET /v1/chat/conversations/:id — one ascending page of the conversation
+   * messages (DROID.md infinite scroll).
+   */
+  conversationDetail(id: string, page = 1, pageSize = 20) {
+    return unwrapWithMeta(
       http.get<ConversationDetail, ApiEnvelope<ConversationDetail>>(
         `/chat/conversations/${id}`,
+        { params: { page, page_size: pageSize } },
       ),
+    );
+  },
+
+  /** DELETE /v1/chat/conversations/:id — remove a conversation (DROID.md). */
+  deleteConversation(id: string) {
+    return unwrap(
+      http.delete<null, ApiEnvelope<null>>(`/chat/conversations/${id}`),
     );
   },
 };

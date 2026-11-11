@@ -23,7 +23,10 @@ type ChatRepository interface {
 	CreateMessage(message *entity.Message) error
 	MarkUserMessageUnanswered(id uuid.UUID, unanswered bool) error
 	FindMessageByID(id uuid.UUID) (*entity.Message, error)
-	ListMessages(conversationID uuid.UUID) ([]entity.Message, error)
+	// ListMessages returns one ascending page of a conversation's messages
+	// (DROID.md infinite scroll). Pass limit<=0 to fetch everything.
+	ListMessages(conversationID uuid.UUID, limit int, offset int) ([]entity.Message, error)
+	CountMessages(conversationID uuid.UUID) (int64, error)
 
 	CreateCitations(citations []entity.MessageCitation) error
 	ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.MessageCitation, error)
@@ -43,7 +46,11 @@ type ChatRepository interface {
 	ListActiveQuickChatsByTagMatch(categoryName string) ([]entity.QuickChat, error)
 	FindCategoryByID(id uuid.UUID) (*entity.Category, error)
 
-	ListUserConversations(userID uuid.UUID, limit int) ([]entity.Conversation, error)
+	ListUserConversations(userID uuid.UUID, limit int, offset int) ([]entity.Conversation, error)
+	CountUserConversations(userID uuid.UUID) (int64, error)
+	// DeleteConversation removes a conversation and its messages (cascade)
+	// so the user can clear their history (DROID.md).
+	DeleteConversation(id uuid.UUID) error
 	// FirstUserMessages returns the first USER message text per conversation,
 	// used as the history title (DROID.md conversations table has no title).
 	FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]string, error)
@@ -126,10 +133,20 @@ func (r *chatRepository) FindMessageByID(id uuid.UUID) (*entity.Message, error) 
 	return message, nil
 }
 
-func (r *chatRepository) ListMessages(conversationID uuid.UUID) ([]entity.Message, error) {
+func (r *chatRepository) ListMessages(conversationID uuid.UUID, limit int, offset int) ([]entity.Message, error) {
 	messages := []entity.Message{}
-	err := r.DB.Where("conversation_id = ?", conversationID).Order("created_at ASC").Find(&messages).Error
+	query := r.DB.Where("conversation_id = ?", conversationID).Order("created_at ASC")
+	if limit > 0 {
+		query = query.Limit(limit).Offset(offset)
+	}
+	err := query.Find(&messages).Error
 	return messages, err
+}
+
+func (r *chatRepository) CountMessages(conversationID uuid.UUID) (int64, error) {
+	var count int64
+	err := r.DB.Model(&entity.Message{}).Where("conversation_id = ?", conversationID).Count(&count).Error
+	return count, err
 }
 
 func (r *chatRepository) CreateCitations(citations []entity.MessageCitation) error {
@@ -308,14 +325,27 @@ func (r *chatRepository) FindCategoryByID(id uuid.UUID) (*entity.Category, error
 	return category, nil
 }
 
-func (r *chatRepository) ListUserConversations(userID uuid.UUID, limit int) ([]entity.Conversation, error) {
+func (r *chatRepository) ListUserConversations(userID uuid.UUID, limit int, offset int) ([]entity.Conversation, error) {
 	conversations := []entity.Conversation{}
 	err := r.DB.
 		Where("user_id = ?", userID).
 		Order("COALESCE(started_at, created_at) DESC").
 		Limit(limit).
+		Offset(offset).
 		Find(&conversations).Error
 	return conversations, err
+}
+
+func (r *chatRepository) CountUserConversations(userID uuid.UUID) (int64, error) {
+	var count int64
+	err := r.DB.Model(&entity.Conversation{}).Where("user_id = ?", userID).Count(&count).Error
+	return count, err
+}
+
+// DeleteConversation removes the conversation row; messages follow via the
+// messages_conversation_id_fk ON DELETE CASCADE constraint.
+func (r *chatRepository) DeleteConversation(id uuid.UUID) error {
+	return r.DB.Where("id = ?", id).Delete(&entity.Conversation{}).Error
 }
 
 // FirstUserMessages returns the first USER message text of each conversation

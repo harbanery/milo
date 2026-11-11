@@ -3,6 +3,7 @@ package helper
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -48,8 +49,16 @@ func NewGeminiClient(apiKey string, embeddingAPIKey string, model string, embedd
 	}
 }
 
+// GeminiInlineData carries a base64 image attachment for multimodal
+// generateContent requests (DROID.md chat upload image).
+type GeminiInlineData struct {
+	MimeType string `json:"mimeType,omitempty"`
+	Data     string `json:"data,omitempty"`
+}
+
 type GeminiPart struct {
-	Text string `json:"text,omitempty"`
+	Text       string            `json:"text,omitempty"`
+	InlineData *GeminiInlineData `json:"inlineData,omitempty"`
 }
 
 type GeminiContent struct {
@@ -313,6 +322,55 @@ func (g *GeminiClient) GenerateAnswer(ctx context.Context, systemInstruction str
 		SystemInstruction: &GeminiContent{Parts: []GeminiPart{{Text: systemInstruction}}},
 		Contents: []GeminiContent{
 			{Role: "user", Parts: []GeminiPart{{Text: userText}}},
+		},
+		GenerationConfig: GeminiGenerationConfig{
+			Temperature:     temperature,
+			MaxOutputTokens: maxOutputTokens,
+		},
+	}
+
+	var response GeminiGenerateResponse
+	if err := g.postJSON(ctx, g.endpoint(g.Model, "generateContent"), g.APIKey, &request, &response); err != nil {
+		return "", err
+	}
+
+	var builder strings.Builder
+	for _, candidate := range response.Candidates {
+		for _, part := range candidate.Content.Parts {
+			builder.WriteString(part.Text)
+		}
+	}
+
+	answer := strings.TrimSpace(builder.String())
+	if answer == "" {
+		return "", fmt.Errorf("gemini returned an empty answer")
+	}
+
+	return answer, nil
+}
+
+// GenerateAnswerWithImage is the multimodal variant of GenerateAnswer
+// (DROID.md chat upload image): the image is attached inline (base64) so
+// LLM-1 can see it, optionally together with retrieved context text.
+func (g *GeminiClient) GenerateAnswerWithImage(ctx context.Context, systemInstruction string, userText string, imageMime string, imageData []byte, temperature float32, maxOutputTokens int) (string, error) {
+	if g.APIKey == "" {
+		return "", fmt.Errorf("GEMINI_API_KEY is not configured")
+	}
+
+	parts := []GeminiPart{{
+		InlineData: &GeminiInlineData{
+			MimeType: imageMime,
+			Data:     base64.StdEncoding.EncodeToString(imageData),
+		},
+	}}
+	if strings.TrimSpace(userText) != "" {
+		parts = append(parts, GeminiPart{Text: userText})
+	}
+
+	request := GeminiGenerateRequest{
+		SystemInstruction: &GeminiContent{Parts: []GeminiPart{{Text: systemInstruction}}},
+		Contents: []GeminiContent{
+			{Role: "user", Parts: parts},
 		},
 		GenerationConfig: GeminiGenerationConfig{
 			Temperature:     temperature,

@@ -76,7 +76,7 @@ Nama tabel memakai prefix schema eksplisit di Gorm `TableName()` → `cilo.xxx`.
 **Kelompok 2 — Percakapan**
 
 6. **cilo.conversations** — `id`, `code` varchar unik format `CB-00001`, `user_id` FK users, `category_id` FK categories (boleh kosong), `status` (`TERJAWAB`|`SEBAGIAN`|`TIDAK_TERJAWAB`), `total_messages` int, `started_at`, `ended_at`, `created_at`.
-7. **cilo.messages** — `id`, `conversation_id` FK conversations (CASCADE), `sender` (`USER`|`BOT`), `text` text, `source` (`SHORTCUT`|`CACHE`|`FAQ`|`RAG`|`FALLBACK`; kosong untuk pesan USER), `quick_chat_id` FK (nullable), `faq_id` FK (nullable), `confidence` numeric(5,2), `unanswered` bool, `cache_hit` bool, `api_call` bool, `error` bool, `error_message` text, `latency_ms` int, `tokens_in` int, `tokens_out` int, `created_at`.
+7. **cilo.messages** — `id`, `conversation_id` FK conversations (CASCADE), `sender` (`USER`|`BOT`), `text` text, `image_url` varchar(512) (URL Cloudinary lampiran gambar pesan USER — kolom tambahan untuk chat upload image DROID.md), `source` (`SHORTCUT`|`CACHE`|`FAQ`|`RAG`|`FALLBACK`; kosong untuk pesan USER), `quick_chat_id` FK (nullable), `faq_id` FK (nullable), `confidence` numeric(5,2), `unanswered` bool, `cache_hit` bool, `api_call` bool, `error` bool, `error_message` text, `latency_ms` int, `tokens_in` int, `tokens_out` int, `created_at`.
 8. **cilo.message_citations** — `id`, `message_id` FK messages (CASCADE), `chunk_id` FK document_chunks (nullable), `faq_id` FK faqs (nullable), `document_title` varchar, `document_version` varchar, `page_number` int, `bab` varchar, `pasal` varchar, `snippet` text, `position` smallint. Metadata sitasi dibekukan saat menjawab agar tetap terbaca meski sumber dihapus.
 
 **Kelompok 3 — Knowledge Base**
@@ -139,8 +139,10 @@ JWT HS256 claims: `sub` (uuid), `role` (`admin`/`user`), `sso_id`, `name`, `exp`
     contact_card, created_at
   }
   ```
-- `GET /v1/chat/conversations` → riwayat user (`id,code,title,status,last_message_at,message_count`)
-- `GET /v1/chat/conversations/:id` → `{conversation, messages:[{id,sender,text,source,confidence,unanswered,cache_hit,created_at,bubbles,citations}]}`
+- `POST /v1/chat/` **multipart/form-data** (chat upload image, DROID.md): field `image` (jpg/png/webp, maks 5MB, wajib) + `message` opsional + `conversation_id` opsional. Gambar diunggah ke Cloudinary (folder `cilo/chat-images`), URL disimpan di `messages.image_url`. Bila ada teks → teks tetap menjalankan pencarian konteks (FAQ dulu, baru dokumen) dan konteks + gambar dikirim bersama ke LLM-1 (multimodal, inlineData base64); bila tanpa teks → jawaban murni dari gambar. Pesan bergambar tidak memakai cache Redis dan tidak memicu fallback kartu kontak ( gambarnya sendiri menjadi konteks jawaban).
+- `GET /v1/chat/conversations?page=&page_size=` → riwayat user terpaginasi untuk infinite scroll (DROID.md): `data` berisi `id,code,title,status,last_message_at,message_count` + `meta` `{page,page_size,total,total_pages}` (default page_size 10, maks 100)
+- `GET /v1/chat/conversations/:id?page=&page_size=` → `{conversation, messages:[{id,sender,text,image_url,source,confidence,unanswered,cache_hit,created_at,bubbles,citations}]}` + `meta`. Pesan diurut naik (`created_at ASC`, page 1 = tertua); klien memuat halaman terakhir dulu lalu menggulir ke atas untuk memuat pesan lebih lama (infinite scroll, DROID.md).
+- `DELETE /v1/chat/conversations/:id` → hapus percakapan milik user login beserta pesan & sitasinya (cascade; DROID.md). Bukan pemilik → 404.
 - `GET /v1/portal/welcome` → `{greeting, intro, quick_chats}` — pesan pembuka percakapan baru (DROID.md): sapaan memakai nama depan user login ("ARIF RACHMAN" → "Halo, Arif! 👋"), plus daftar quick chat aktif.
 - `GET /v1/portal/quick-chats` → aktif, urut `created_at` (tanpa auth, untuk layar login)
 - `GET /v1/portal/contacts` → kategori `AKTIF` sebagai `ContactCard` (`code,name,contact_name,description,phone,service_hours,color,icon,is_default`) (tanpa auth)
@@ -155,8 +157,10 @@ Middleware `MobileAuth` mengikuti pola coffice-chatbot (smart JWT):
 
 Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
 - `GET /v1/mobile/welcome` — **endpoint pertama** saat percakapan baru dimulai (DROID.md): `{greeting, intro, quick_chats}`. Nama disapa dari `fullname` token: nama depan title-case ("ARIF RACHMAN" → "Halo, Arif! 👋"), disediakan oleh BE (bukan perintah `/salam`). Urutan tampil di klien: greeting → loading sedikit → intro → loading → quick chats.
-- `POST /v1/mobile/chat` `{conversation_id?, message}` → sama dengan `POST /v1/chat/` (alur RAG bagian 4, respons `bubbles[]`)
-- `GET /v1/mobile/conversations` / `GET /v1/mobile/conversations/:id` → riwayat + transkrip user
+- `POST /v1/mobile/chat` `{conversation_id?, message}` atau multipart (`image` + `message` opsional) → sama dengan `POST /v1/chat/` (alur RAG bagian 4, respons `bubbles[]`)
+- `GET /v1/mobile/conversations?page=&page_size=` → riwayat terpaginasi + `meta` (infinite scroll, DROID.md)
+- `GET /v1/mobile/conversations/:id?page=&page_size=` → transkrip terpaginasi (urut naik) + `meta`
+- `DELETE /v1/mobile/conversations/:id` → hapus percakapan milik user (cascade pesan + sitasi; DROID.md)
 
 ### Dokumentasi API (Swagger & Postman, DROID.md)
 - `GET /swagger` — Swagger UI (HTML ringan, asset dari CDN unpkg)
@@ -171,9 +175,9 @@ Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
 2. Cek cache Redis `chat:ans:<sha256(message trim+lower)>` TTL 600s → jika ada, pakai jawaban cached (tetap simpan messages & citations; pesan BOT ditandai `source=CACHE`).
 3. Embed pertanyaan via LLM-2 (Gemini embedding, output 768 dimensi).
 4. Pencarian vektor (pgvector, operator `<=>`, cosine) di `cilo.document_chunks.embedding` (join `documents` status `AKTIF`, limit 6) dan `cilo.faqs.embedding` (limit 3). Bila embedding gagal, fallback ke pencarian FAQ keyword.
-5. Ambang skor: baca `system_settings.threshold` (default 85). Kandidat dengan `score*100 >= threshold` dianggap cocok.
+5. Ambang skor: baca `system_settings.threshold` (default 85). Kandidat dengan `score*100 >= threshold` dianggap cocok. **Prioritas FAQ (DROID.md):** bila ada FAQ yang lolos threshold, chunk dokumen TIDAK dipakai dulu — dokumen hanya mengisi bila FAQ tidak memiliki kandidat cocok.
 6. **Tidak ada kandidat cocok → fallback** (`answered=false`, `source=FALLBACK`). Respons membawa **`bubbles[]` berurutan** (DROID.md):
-   - bubble `text` (1): `Mohon maaf ya, Bpk. 🙏 Data atau informasi mengenai "<pesan>" saat ini belum tersedia di sistem basis data Cilo.`
+   - bubble `text` (1): `Mohon maaf ya, Bpk/Ibu. 🙏 Data atau informasi mengenai "<pesan>" saat ini belum tersedia di sistem basis data Cilo.`
    - bubble `text` (2): `Kamu bisa coba tanyakan seputar {quick_chats}! 😊` — `{quick_chats}` diganti **judul Quick Chat aktual**, BUKAN tulisan literal "Quick Chat"
    - bubble `quick_chats` (3): blok "Fitur Quick Chat" (judul + chip) dari `quick_chats`
    - bubble `contact` (4): hint `Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM.` + `contact_card` (kategori `is_default`, berisi `category_name/contact_name/phone/service_hours/description`)
@@ -184,7 +188,8 @@ Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
      **Catatan penghubung:** `quick_chats.category_id` mengarah ke `quick_chat_categories` (tag Master Chat Cepat), BUKAN ke `categories` yang dipakai dokumen/FAQ. Karena kedua tabel tidak punya relasi langsung, pencocokan dilakukan **berdasarkan nama**: tag dianggap terkait bila namanya sama (abaikan besar-kecil huruf/spasi) atau salah satu nama memuat nama lainnya — mis. tag `Kepegawaian` cocok dengan kategori `Kepegawaian & HR`. Nama tag < 3 karakter hanya cocok bila persis sama (agar `HR` tidak menarik kategori lain). Jadi mengubah nama tag/kategori di Master memengaruhi blok ini.
    - Sitasi diambil dari kandidat yang lolos threshold (`document_title`, `document_version`, `page_number`, `bab`, `pasal`, `snippet`, `score`), disimpan ke `message_citations`.
 8. Simpan pesan BOT (`sender=BOT`, `text` jawaban, `source`, `confidence`, `latency_ms`, `unanswered`), insert citations dengan `position` berurutan, update conversation (`total_messages`, `status`, `category_id`), simpan cache Redis.
-9. Jawaban Gemini dipanggil via REST `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key=...` (net/http). Embedding via `:embedContent` (response `embedding.values`, 768) dan `:batchEmbedContents` untuk batch.
+9. **Pesan bergambar** (multipart, DROID.md chat upload image): alurnya paralel — langkah 1–2 dilewati (pintasan hanya untuk teks; cache Redis tidak dipakai). Bila ada teks, langkah 3–5 berjalan dengan teks tersebut (FAQ prioritas), lalu LLM-1 dipanggil multimodal (`inlineData` base64 gambar + prompt konteks) memakai system instruction khusus gambar; bila tanpa teks atau tanpa kandidat cocok, LLM-1 menjawab murni dari gambar (`source=RAG`, `answered=true`, tanpa fallback kartu kontak). Gambar disimpan di Cloudinary `cilo/chat-images`, URL di `messages.image_url`.
+10. Jawaban Gemini dipanggil via REST `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key=...` (net/http). Embedding via `:embedContent` (response `embedding.values`, 768) dan `:batchEmbedContents` untuk batch.
 
 ---
 

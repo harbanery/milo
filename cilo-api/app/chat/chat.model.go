@@ -121,6 +121,9 @@ type MessageItem struct {
 	ID         uuid.UUID      `json:"id"`
 	Sender     string         `json:"sender"`
 	Text       string         `json:"text"`
+	// ImageURL is the Cloudinary URL of the user's image attachment, when any
+	// (DROID.md chat upload image).
+	ImageURL   string         `json:"image_url,omitempty"`
 	Source     string         `json:"source"`
 	Confidence float64        `json:"confidence"`
 	Unanswered bool           `json:"unanswered"`

@@ -376,6 +376,10 @@
           "conversation_id": { "type": "string", "format": "uuid" },
           "sender": { "type": "string", "enum": ["USER", "BOT"] },
           "text": { "type": "string" },
+          "image_url": {
+            "type": "string",
+            "description": "URL Cloudinary lampiran gambar pesan USER (DROID.md chat upload image); kosong untuk pesan teks"
+          },
           "source": {
             "type": "string",
             "enum": ["SHORTCUT", "CACHE", "FAQ", "RAG", "FALLBACK", ""],
@@ -918,13 +922,34 @@
       "post": {
         "tags": ["Chat"],
         "summary": "Kirim pesan (alur: pintasan → cache → RAG pgvector+FAQ → fallback)",
-        "description": "Alias: `POST /v1/chat/messages` (kontrak DROID.md). Respons `bubbles[]` dirender klien sebagai gelembung terpisah.",
+        "description": "Alias: `POST /v1/chat/messages` (kontrak DROID.md). Respons `bubbles[]` dirender klien sebagai gelembung terpisah. Body JSON untuk pesan teks; `multipart/form-data` untuk pesan dengan gambar (field `image`, jpg/png/webp maks 5MB, plus `message` opsional — DROID.md chat upload image). Jawaban multimodal: teks tetap mencari konteks (FAQ dulu, baru dokumen), gambar dilampirkan ke LLM-1.",
         "security": [{ "userBearer": [] }],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/ChatRequest" }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "conversation_id": {
+                    "type": "string",
+                    "description": "Kosongkan untuk sesi baru"
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "Teks opsional yang menyertai gambar"
+                  },
+                  "image": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "jpg/png/webp, maksimal 5MB"
+                  }
+                },
+                "required": ["image"]
+              }
             }
           }
         },
@@ -984,20 +1009,30 @@
     "/v1/chat/conversations": {
       "get": {
         "tags": ["Chat"],
-        "summary": "Riwayat percakapan user login",
+        "summary": "Riwayat percakapan user login (terpaginasi untuk infinite scroll)",
+        "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` {page, page_size, total, total_pages} (DROID.md).",
         "security": [{ "userBearer": [] }],
-        "responses": { "200": { "description": "ok" } }
+        "parameters": [
+          { "$ref": "#/components/parameters/page" },
+          { "$ref": "#/components/parameters/page_size" }
+        ],
+        "responses": { "200": { "description": "ok + meta pagination" } }
       }
     },
     "/v1/chat/conversations/{id}": {
       "get": {
         "tags": ["Chat"],
-        "summary": "Detail percakapan (transkrip + sitasi)",
+        "summary": "Detail percakapan (transkrip + sitasi, terpaginasi)",
+        "description": "Pesan diurut naik (created_at ASC); `page` 1 = pesan tertua. Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` — muat halaman terakhir dulu lalu gulir ke atas untuk pesan lebih lama (DROID.md infinite scroll).",
         "security": [{ "userBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "parameters": [
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/page" },
+          { "$ref": "#/components/parameters/page_size" }
+        ],
         "responses": {
           "200": {
-            "description": "ok",
+            "description": "ok + meta pagination",
             "content": {
               "application/json": {
                 "schema": {
@@ -1011,6 +1046,17 @@
               }
             }
           },
+          "404": { "description": "Tidak ditemukan" }
+        }
+      },
+      "delete": {
+        "tags": ["Chat"],
+        "summary": "Hapus percakapan milik user login",
+        "description": "Menghapus percakapan beserta pesan dan sitasinya (cascade). Hanya pemilik yang bisa menghapus (DROID.md).",
+        "security": [{ "userBearer": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "responses": {
+          "200": { "description": "Percakapan berhasil dihapus" },
           "404": { "description": "Tidak ditemukan" }
         }
       }
@@ -1042,12 +1088,24 @@
       "post": {
         "tags": ["Mobile"],
         "summary": "Kirim pesan dari aplikasi mobile (alur sama dengan /v1/chat)",
+        "description": "Menerima JSON teks atau `multipart/form-data` dengan field `image` (jpg/png/webp maks 5MB) + `message` opsional (DROID.md chat upload image).",
         "security": [{ "userBearer": [] }],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/ChatRequest" }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "conversation_id": { "type": "string" },
+                  "message": { "type": "string" },
+                  "image": { "type": "string", "format": "binary" }
+                },
+                "required": ["image"]
+              }
             }
           }
         },
@@ -1072,19 +1130,40 @@
     "/v1/mobile/conversations": {
       "get": {
         "tags": ["Mobile"],
-        "summary": "Riwayat percakapan user (identitas dari token mobile)",
+        "summary": "Riwayat percakapan user (terpaginasi, identitas dari token mobile)",
+        "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` (DROID.md infinite scroll).",
         "security": [{ "userBearer": [] }],
-        "responses": { "200": { "description": "ok" } }
+        "parameters": [
+          { "$ref": "#/components/parameters/page" },
+          { "$ref": "#/components/parameters/page_size" }
+        ],
+        "responses": { "200": { "description": "ok + meta pagination" } }
       }
     },
     "/v1/mobile/conversations/{id}": {
       "get": {
         "tags": ["Mobile"],
-        "summary": "Detail percakapan (transkrip + sitasi)",
+        "summary": "Detail percakapan (transkrip + sitasi, terpaginasi)",
+        "description": "Pesan diurut naik; `page` & `page_size` + `meta` (DROID.md infinite scroll).",
+        "security": [{ "userBearer": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/page" },
+          { "$ref": "#/components/parameters/page_size" }
+        ],
+        "responses": {
+          "200": { "description": "ok + meta pagination" },
+          "404": { "description": "Tidak ditemukan" }
+        }
+      },
+      "delete": {
+        "tags": ["Mobile"],
+        "summary": "Hapus percakapan milik user (identitas dari token mobile)",
+        "description": "Cascade menghapus pesan + sitasi (DROID.md).",
         "security": [{ "userBearer": [] }],
         "parameters": [{ "$ref": "#/components/parameters/id" }],
         "responses": {
-          "200": { "description": "ok" },
+          "200": { "description": "Percakapan berhasil dihapus" },
           "404": { "description": "Tidak ditemukan" }
         }
       }

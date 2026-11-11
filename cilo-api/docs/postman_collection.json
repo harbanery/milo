@@ -131,20 +131,48 @@
           }
         },
         {
-          "name": "Riwayat percakapan saya",
+          "name": "Kirim pesan dengan gambar (multipart)",
           "request": {
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
-            "method": "GET",
-            "url": "{{base_url}}/v1/chat/conversations"
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "conversation_id", "value": "", "type": "text", "description": "Opsional; kosong = sesi baru" },
+                { "key": "message", "value": "Apa isi gambar ini?", "type": "text", "description": "Teks opsional yang menyertai gambar" },
+                { "key": "image", "type": "file", "src": [], "description": "jpg/png/webp, maksimal 5MB (DROID.md chat upload image)" }
+              ]
+            },
+            "url": "{{base_url}}/v1/chat",
+            "description": "Teks (jika ada) tetap menjalankan pencarian konteks (FAQ dulu, baru dokumen); gambar dilampirkan inline ke LLM-1 (multimodal). Tanpa teks, jawaban murni dari gambar. Cache Redis dilewati untuk pesan bergambar."
           }
         },
         {
-          "name": "Detail percakapan",
+          "name": "Riwayat percakapan saya (paginasi)",
           "request": {
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
             "method": "GET",
+            "url": "{{base_url}}/v1/chat/conversations?page=1&page_size=10",
+            "description": "Terpaginasi untuk infinite scroll (DROID.md): param page & page_size (maks 100), respons membawa meta {page, page_size, total, total_pages}."
+          }
+        },
+        {
+          "name": "Detail percakapan (paginasi)",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "method": "GET",
+            "url": "{{base_url}}/v1/chat/conversations/:id?page=1&page_size=20",
+            "description": "Ganti :id dengan conversation_id dari response 'Kirim pesan'. Pesan diurut naik (page 1 = tertua) + meta; muat halaman terakhir dulu lalu gulir ke atas untuk pesan lebih lama."
+          }
+        },
+        {
+          "name": "Hapus percakapan",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "method": "DELETE",
             "url": "{{base_url}}/v1/chat/conversations/:id",
-            "description": "Ganti :id dengan conversation_id dari response 'Kirim pesan'."
+            "description": "Menghapus percakapan milik user login beserta pesan & sitasinya (cascade, DROID.md)."
           }
         }
       ]
@@ -174,19 +202,30 @@
           }
         },
         {
-          "name": "Riwayat percakapan",
+          "name": "Riwayat percakapan (paginasi)",
           "request": {
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
             "method": "GET",
-            "url": "{{base_url}}/v1/mobile/conversations"
+            "url": "{{base_url}}/v1/mobile/conversations?page=1&page_size=10",
+            "description": "Terpaginasi untuk infinite scroll (DROID.md) + meta {page, page_size, total, total_pages}."
           }
         },
         {
-          "name": "Detail percakapan",
+          "name": "Detail percakapan (paginasi)",
           "request": {
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
             "method": "GET",
-            "url": "{{base_url}}/v1/mobile/conversations/:id"
+            "url": "{{base_url}}/v1/mobile/conversations/:id?page=1&page_size=20",
+            "description": "Pesan diurut naik + meta (DROID.md infinite scroll)."
+          }
+        },
+        {
+          "name": "Hapus percakapan",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "method": "DELETE",
+            "url": "{{base_url}}/v1/mobile/conversations/:id",
+            "description": "Cascade menghapus pesan + sitasi (DROID.md)."
           }
         }
       ]

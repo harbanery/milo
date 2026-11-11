@@ -121,7 +121,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 
 	// CHAT MODULE
 	chatRepository := chat.NewChatRepository(config.Log, config.DB)
-	chatUseCase := chat.NewChatUseCase(config.DB, config.Log, config.Validate, config.Config, chatRepository, config.Redis, geminiClient, settingRepository)
+	chatUseCase := chat.NewChatUseCase(config.DB, config.Log, config.Validate, config.Config, chatRepository, config.Redis, geminiClient, cloudinaryClient, settingRepository)
 	chatHandler := chat.NewChatHandler(chatUseCase)
 
 	// INGEST WORKER (merged cilo-worker, DROID.md: background process inside

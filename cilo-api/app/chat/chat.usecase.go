@@ -1,10 +1,12 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 	"time"
@@ -43,6 +45,7 @@ type ChatUseCase interface {
 	SendMessage(c *fiber.Ctx) error
 	ListConversations(c *fiber.Ctx) error
 	GetConversation(c *fiber.Ctx) error
+	DeleteConversation(c *fiber.Ctx) error
 }
 
 type chatUseCase struct {
@@ -53,6 +56,7 @@ type chatUseCase struct {
 	Repo        ChatRepository
 	Redis       *redis.Client
 	Gemini      *helper.GeminiClient
+	Cloudinary  *helper.CloudinaryClient
 	SettingRepo setting.SettingRepository
 }
 
@@ -64,6 +68,7 @@ func NewChatUseCase(
 	repo ChatRepository,
 	redis *redis.Client,
 	gemini *helper.GeminiClient,
+	cloudinary *helper.CloudinaryClient,
 	settingRepo setting.SettingRepository,
 ) ChatUseCase {
 	return &chatUseCase{
@@ -74,6 +79,7 @@ func NewChatUseCase(
 		Repo:        repo,
 		Redis:       redis,
 		Gemini:      gemini,
+		Cloudinary:  cloudinary,
 		SettingRepo: settingRepo,
 	}
 }
@@ -167,29 +173,116 @@ func (u *chatUseCase) resolveRequester(c *fiber.Ctx) (*entity.User, error) {
 	return user, nil
 }
 
+// chatImage is one validated image attachment of a multipart chat request.
+type chatImage struct {
+	FileName string
+	Mime     string
+	Data     []byte
+}
+
+const maxChatImageSize = 5 << 20 // 5MB
+
+var allowedChatImageMimes = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/webp": true,
+}
+
+// parseChatRequest reads the inbound chat message. JSON bodies carry
+// text-only messages; multipart/form-data bodies may attach one image
+// (field "image") plus optional text (field "message") — DROID.md chat
+// upload image.
+func (u *chatUseCase) parseChatRequest(c *fiber.Ctx) (string, *string, *chatImage, error) {
+	contentType := string(c.Request().Header.ContentType())
+	if !strings.HasPrefix(contentType, fiber.MIMEMultipartForm) {
+		request := new(ChatRequest)
+		if err := c.BodyParser(request); err != nil {
+			return "", nil, nil, fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
+		}
+		if err := u.Validate.Struct(request); err != nil {
+			return "", nil, nil, fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
+		}
+		return strings.TrimSpace(request.Message), request.ConversationID, nil, nil
+	}
+
+	message := strings.TrimSpace(c.FormValue("message"))
+	var conversationID *string
+	if raw := strings.TrimSpace(c.FormValue("conversation_id")); raw != "" {
+		conversationID = &raw
+	}
+
+	fileHeader, err := c.FormFile("image")
+	if err != nil {
+		if message == "" {
+			return "", nil, nil, fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
+		}
+		return message, conversationID, nil, nil
+	}
+	if fileHeader.Size <= 0 {
+		return "", nil, nil, fiber.NewError(fiber.StatusBadRequest, "File gambar kosong")
+	}
+	if fileHeader.Size > maxChatImageSize {
+		return "", nil, nil, fiber.NewError(fiber.StatusBadRequest, "Ukuran gambar maksimal 5MB")
+	}
+
+	mime := fileHeader.Header.Get(fiber.HeaderContentType)
+	if !allowedChatImageMimes[mime] {
+		return "", nil, nil, fiber.NewError(fiber.StatusBadRequest, "Format gambar tidak didukung (jpg, png, webp)")
+	}
+
+	file, err := fileHeader.Open()
+	if err != nil {
+		return "", nil, nil, fiber.NewError(fiber.StatusBadRequest, "Gagal membaca gambar")
+	}
+	defer file.Close()
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return "", nil, nil, fiber.NewError(fiber.StatusBadRequest, "Gagal membaca gambar")
+	}
+
+	return message, conversationID, &chatImage{FileName: fileHeader.Filename, Mime: mime, Data: data}, nil
+}
+
+// uploadChatImage stores the attachment in Cloudinary and returns its URL.
+func (u *chatUseCase) uploadChatImage(ctx context.Context, image *chatImage) (string, error) {
+	if u.Cloudinary == nil {
+		return "", fiber.NewError(fiber.StatusServiceUnavailable, "Penyimpanan gambar belum dikonfigurasi")
+	}
+	result, err := u.Cloudinary.UploadImage(ctx, image.FileName, bytes.NewReader(image.Data))
+	if err != nil {
+		u.Log.Errorf("failed to upload chat image: %v", err)
+		return "", fiber.NewError(fiber.StatusBadGateway, "Gagal mengunggah gambar, silakan coba lagi")
+	}
+	return result.SecureURL, nil
+}
+
 // SendMessage handles POST /v1/chat and POST /v1/mobile/chat (DROID.md RAG
-// flow). The response carries an ordered bubbles[] array so the client can
-// render each part as its own bubble.
+// flow). JSON bodies are text-only; multipart/form-data bodies may attach an
+// image (plus optional text). The response carries an ordered bubbles[]
+// array so the client can render each part as its own bubble.
 func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	user, err := u.resolveRequester(c)
 	if err != nil {
 		return err
 	}
 
-	request := new(ChatRequest)
-	if err := c.BodyParser(request); err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
+	message, conversationID, image, err := u.parseChatRequest(c)
+	if err != nil {
+		return err
 	}
-	if err := u.Validate.Struct(request); err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
-	}
-
-	message := strings.TrimSpace(request.Message)
-	if message == "" {
+	if message == "" && image == nil {
 		return fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
 	}
 
-	conversation, err := u.resolveConversation(user.ID, request.ConversationID, message)
+	var imageURL string
+	if image != nil {
+		imageURL, err = u.uploadChatImage(c.Context(), image)
+		if err != nil {
+			return err
+		}
+	}
+
+	conversation, err := u.resolveConversation(user.ID, conversationID, message)
 	if err != nil {
 		return err
 	}
@@ -198,6 +291,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		ConversationID: conversation.ID,
 		Sender:         entity.SenderUser,
 		Text:           message,
+		ImageURL:       imageURL,
 		Unanswered:     false,
 	}
 	if err := u.Repo.CreateMessage(userMessage); err != nil {
@@ -207,8 +301,8 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 	// DROID.md flowchart step A.2: an exact active shortcut command ("/xxx")
 	// is answered instantly with the quick-chat template (bypasses cache and
-	// RAG) and increments usage_count.
-	if strings.HasPrefix(message, "/") {
+	// RAG) and increments usage_count. Shortcut commands are text-only.
+	if image == nil && strings.HasPrefix(message, "/") {
 		quickChat, err := u.Repo.FindActiveQuickChatByShortcut(message)
 		if err == nil {
 			return u.replyShortcut(c, conversation, userMessage, quickChat)
@@ -218,18 +312,30 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		}
 	}
 
-	cacheKey := "chat:ans:" + helper.Sha256Hex(strings.ToLower(message))
-	answer, hit := u.readAnswerCache(c.Context(), cacheKey)
-	if !hit {
-		answer, err = u.generateAnswer(c.Context(), message)
+	var answer cachedAnswer
+	var hit bool
+	if image != nil {
+		// Image answers are request-specific: the Redis answer cache is
+		// bypassed (DROID.md chat upload image).
+		answer, err = u.generateImageAnswer(c.Context(), message, image)
 		if err != nil {
-			u.Log.Errorf("failed to generate answer: %v", err)
+			u.Log.Errorf("failed to generate image answer: %v", err)
 			return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
 		}
-		u.writeAnswerCache(context.Background(), cacheKey, answer)
 	} else {
-		// DROID.md source enum: a cached reply is always tagged CACHE.
-		answer.Source = entity.SourceCache
+		cacheKey := "chat:ans:" + helper.Sha256Hex(strings.ToLower(message))
+		answer, hit = u.readAnswerCache(c.Context(), cacheKey)
+		if !hit {
+			answer, err = u.generateAnswer(c.Context(), message)
+			if err != nil {
+				u.Log.Errorf("failed to generate answer: %v", err)
+				return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
+			}
+			u.writeAnswerCache(context.Background(), cacheKey, answer)
+		} else {
+			// DROID.md source enum: a cached reply is always tagged CACHE.
+			answer.Source = entity.SourceCache
+		}
 	}
 
 	assistantMessage := &entity.Message{
@@ -414,6 +520,13 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 		}
 	}
 
+	// DROID.md: FAQ matches take priority — when present, the document
+	// chunks are not used yet; documents only fill in when the FAQ store
+	// has no match above the threshold.
+	if len(matchedFaqs) > 0 {
+		matchedChunks = nil
+	}
+
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
 		return u.buildFallbackAnswer(message)
 	}
@@ -474,6 +587,117 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 		Answered:   true,
 		Source:     source,
 		Confidence: confidence,
+		Bubbles:    bubbles,
+		Citations:  citations,
+	}, nil
+}
+
+// imageSystemInstruction guides LLM-1 for image-bearing messages
+// (DROID.md chat upload image): the model sees the attached image and, when
+// the accompanying text matched the knowledge base, the retrieved context.
+const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
+	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
+	"Pengguna mengirimkan sebuah gambar. Pahami isinya, jawab pertanyaan pengguna bila ada, " +
+	"atau jelaskan apa yang terlihat pada gambar dan kaitkan dengan topik kepegawaian bila relevan. " +
+	"Jika konteks dokumen diberikan, gunakan juga konteks tersebut dan sebutkan nomor sumber [n]. " +
+	"Jangan mengarang informasi."
+
+// generateImageAnswer answers a chat message that carries an image (with
+// optional text). When text is present it still drives the vector search
+// (FAQ first per DROID.md), and the matched context plus the image go to
+// LLM-1 together; without text (or without matches) the model answers from
+// the image alone. Fallback bubbles do not apply here — the image itself
+// gives the model something to answer.
+func (u *chatUseCase) generateImageAnswer(ctx context.Context, message string, image *chatImage) (cachedAnswer, error) {
+	threshold := float64(u.SettingRepo.Threshold())
+	matchedChunks := []VectorResult{}
+	matchedFaqs := []FaqVectorResult{}
+
+	if strings.TrimSpace(message) != "" {
+		if embedding, err := u.Gemini.EmbedQuery(ctx, message); err != nil {
+			u.Log.Warnf("embedding failed for image message, answering from the image alone: %v", err)
+		} else if len(embedding) > 0 {
+			vector := pgvector.NewVector(embedding)
+			if results, err := u.Repo.VectorSearch(vector, vectorSearchLimit); err != nil {
+				u.Log.Warnf("vector search failed: %v", err)
+			} else {
+				for _, chunk := range results {
+					if chunk.Score*100 >= threshold {
+						matchedChunks = append(matchedChunks, chunk)
+					}
+				}
+			}
+			if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit); err != nil {
+				u.Log.Warnf("faq vector search failed: %v", err)
+			} else {
+				for _, faq := range results {
+					if faq.Score*100 >= threshold {
+						matchedFaqs = append(matchedFaqs, faq)
+					}
+				}
+			}
+			// DROID.md: FAQ matches take priority over document chunks.
+			if len(matchedFaqs) > 0 {
+				matchedChunks = nil
+			}
+		}
+	}
+
+	prompt := buildPrompt(message, matchedChunks, matchedFaqs)
+	if strings.TrimSpace(message) == "" {
+		prompt = "Pengguna mengirimkan gambar ini tanpa pesan teks. Mohon dibantu."
+	}
+
+	timeout := time.Duration(u.SettingRepo.TimeoutSeconds()) * time.Second
+	genCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	answer, err := u.Gemini.GenerateAnswerWithImage(genCtx, imageSystemInstruction, prompt, image.Mime, image.Data, 0.2, 1024)
+	if err != nil {
+		return cachedAnswer{}, fmt.Errorf("gemini multimodal generateContent failed: %w", err)
+	}
+
+	citations := make([]CitationData, 0, len(matchedChunks)+len(matchedFaqs))
+	for _, chunk := range matchedChunks {
+		citations = append(citations, CitationData{
+			SourceType:      "document",
+			SourceID:        chunk.ID.String(),
+			DocumentTitle:   chunk.DocumentTitle,
+			DocumentVersion: chunk.DocumentVersion,
+			PageNumber:      chunk.PageNumber,
+			Bab:             chunk.Bab,
+			Pasal:           chunk.Pasal,
+			Title:           chunk.DocumentTitle,
+			Snippet:         helper.Truncate(chunk.Content, 300),
+			URL:             chunk.DocumentURL,
+			Score:           chunk.Score,
+		})
+	}
+	for _, faq := range matchedFaqs {
+		citations = append(citations, CitationData{
+			SourceType: "faq",
+			SourceID:   faq.ID.String(),
+			Title:      faq.Question,
+			Snippet:    helper.Truncate(faq.Answer, 300),
+			Score:      faq.Score,
+		})
+	}
+
+	source := entity.SourceRAG
+	if len(matchedFaqs) > 0 && len(matchedChunks) == 0 {
+		source = entity.SourceFAQ
+	}
+
+	bubbles := textBubbles(answer)
+	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, QuickChats: quickChats})
+	}
+
+	return cachedAnswer{
+		Answer:     answer,
+		Answered:   true,
+		Source:     source,
+		Confidence: bestConfidence(matchedChunks, matchedFaqs),
 		Bubbles:    bubbles,
 		Citations:  citations,
 	}, nil
@@ -547,7 +771,7 @@ func splitParagraphs(text string) []string {
 // quick-chat hint embeds the ACTUAL quick-chat labels via {quick_chats} (not
 // the literal words "Quick Chat"); the last bubble points to the SDM contact.
 const (
-	fallbackApologyFormat = "Mohon maaf ya, Bpk. 🙏 Data atau informasi mengenai %q saat ini belum tersedia di sistem basis data Cilo."
+	fallbackApologyFormat = "Mohon maaf ya, Bpk/Ibu. 🙏 Data atau informasi mengenai %q saat ini belum tersedia di sistem basis data Cilo."
 	fallbackQuickChatHint = "Kamu bisa coba tanyakan seputar {quick_chats}! 😊"
 	fallbackContactHint   = "Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM."
 )
@@ -692,14 +916,23 @@ func withCitations(data []CitationData) []CitationData {
 }
 
 // ListConversations handles GET /v1/chat/conversations and
-// GET /v1/mobile/conversations.
+// GET /v1/mobile/conversations (DROID.md: paginated for infinite scroll —
+// page & page_size query params, standard meta envelope).
 func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	user, err := u.resolveRequester(c)
 	if err != nil {
 		return err
 	}
 
-	conversations, err := u.Repo.ListUserConversations(user.ID, historyLimit)
+	page, pageSize := helper.GetPagination(c)
+
+	total, err := u.Repo.CountUserConversations(user.ID)
+	if err != nil {
+		u.Log.Errorf("failed to count conversations: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
+	}
+
+	conversations, err := u.Repo.ListUserConversations(user.ID, int(pageSize), helper.PaginationOffset(page, pageSize))
 	if err != nil {
 		u.Log.Errorf("failed to list conversations: %v", err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
@@ -726,11 +959,12 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		})
 	}
 
-	return helper.OK(c, "ok", items)
+	return helper.OKWithMeta(c, "ok", items, helper.BuildMeta(page, pageSize, total))
 }
 
 // GetConversation handles GET /v1/chat/conversations/:id and
-// GET /v1/mobile/conversations/:id.
+// GET /v1/mobile/conversations/:id (DROID.md: messages are paginated —
+// page & page_size query params, ascending order — for infinite scroll).
 func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	user, err := u.resolveRequester(c)
 	if err != nil {
@@ -747,7 +981,15 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
 
-	messages, err := u.Repo.ListMessages(conversationID)
+	page, pageSize := helper.GetPagination(c)
+
+	total, err := u.Repo.CountMessages(conversationID)
+	if err != nil {
+		u.Log.Errorf("failed to count messages: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
+	}
+
+	messages, err := u.Repo.ListMessages(conversationID, int(pageSize), helper.PaginationOffset(page, pageSize))
 	if err != nil {
 		u.Log.Errorf("failed to list messages: %v", err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
@@ -778,6 +1020,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 			ID:         message.ID,
 			Sender:     message.Sender,
 			Text:       message.Text,
+			ImageURL:   message.ImageURL,
 			Source:     message.Source,
 			Confidence: message.Confidence,
 			Unanswered: message.Unanswered,
@@ -788,10 +1031,37 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		})
 	}
 
-	return helper.OK(c, "ok", ConversationDetailResponse{
+	return helper.OKWithMeta(c, "ok", ConversationDetailResponse{
 		Conversation: *conversation,
 		Messages:     items,
-	})
+	}, helper.BuildMeta(page, pageSize, total))
+}
+
+// DeleteConversation handles DELETE /v1/chat/conversations/:id and
+// DELETE /v1/mobile/conversations/:id (DROID.md: users can remove their own
+// conversations; the cascade also removes the messages and citations).
+func (u *chatUseCase) DeleteConversation(c *fiber.Ctx) error {
+	user, err := u.resolveRequester(c)
+	if err != nil {
+		return err
+	}
+
+	conversationID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "ID percakapan tidak valid")
+	}
+
+	conversation, err := u.Repo.FindConversationByID(conversationID)
+	if err != nil || conversation.UserID != user.ID {
+		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
+	}
+
+	if err := u.Repo.DeleteConversation(conversationID); err != nil {
+		u.Log.Errorf("failed to delete conversation %s: %v", conversationID, err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus percakapan")
+	}
+
+	return helper.OK(c, "Percakapan berhasil dihapus", nil)
 }
 
 // citationToData maps a stored citation row back to the client payload.

@@ -31,6 +31,9 @@ type Message struct {
 	// Sender: USER | BOT.
 	Sender string `gorm:"column:sender;type:varchar(10);not null" json:"sender"`
 	Text   string `gorm:"column:text;type:text;not null" json:"text"`
+	// ImageURL holds the Cloudinary URL of a chat image attachment
+	// (DROID.md chat upload image); empty for text-only messages.
+	ImageURL string `gorm:"column:image_url;type:varchar(512)" json:"image_url"`
 	// Source: SHORTCUT | CACHE | FAQ | RAG | FALLBACK (empty for user messages).
 	Source       string     `gorm:"column:source;type:varchar(20)" json:"source"`
 	QuickChatID  *uuid.UUID `gorm:"column:quick_chat_id;type:uuid" json:"quick_chat_id"`

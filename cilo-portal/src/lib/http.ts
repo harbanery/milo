@@ -1,6 +1,6 @@
 import axios, { AxiosError } from "axios";
 import { useSession } from "@/features/web/hooks/useSession";
-import type { ApiEnvelope } from "@/types";
+import type { ApiEnvelope, PaginationMeta } from "@/types";
 import { API_URL } from "@/utils/config/variables";
 
 /**
@@ -19,6 +19,11 @@ http.interceptors.request.use((config) => {
   const token = useSession.getState().token;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+  }
+  if (config.data instanceof FormData) {
+    // Drop the instance-wide JSON header so axios/browser sets the
+    // multipart/form-data boundary (chat image upload).
+    config.headers.delete("Content-Type");
   }
   return config;
 });
@@ -51,6 +56,17 @@ http.interceptors.response.use(
 export async function unwrap<T>(request: Promise<ApiEnvelope<T>>): Promise<T> {
   const envelope = await request;
   return envelope.data;
+}
+
+/**
+ * Await an axios call and return both the `data` payload and the pagination
+ * `meta` — used by infinite-scroll lists (DROID.md paginated history).
+ */
+export async function unwrapWithMeta<T>(
+  request: Promise<ApiEnvelope<T>>,
+): Promise<{ data: T; meta: PaginationMeta | null }> {
+  const envelope = await request;
+  return { data: envelope.data, meta: envelope.meta ?? null };
 }
 
 /** Extract a human-readable error message from an API/axios error. */

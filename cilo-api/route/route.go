@@ -100,6 +100,7 @@ func (c *RouteConfig) Mobile() {
 	mobileRoute.Post("/chat", c.ChatHandler.SendMessage)
 	mobileRoute.Get("/conversations", c.ChatHandler.ListConversations)
 	mobileRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
+	mobileRoute.Delete("/conversations/:id", c.ChatHandler.DeleteConversation)
 }
 
 // Admin registers all admin endpoints behind AdminAuth.
@@ -180,4 +181,5 @@ func (c *RouteConfig) Chat() {
 	chatRoute.Post("/messages", c.ChatHandler.SendMessage)
 	chatRoute.Get("/conversations", c.ChatHandler.ListConversations)
 	chatRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
+	chatRoute.Delete("/conversations/:id", c.ChatHandler.DeleteConversation)
 }

@@ -85,6 +85,8 @@ export interface ChatMessage {
   id: string;
   sender: MessageSender;
   text: string;
+  /** Cloudinary URL of the user's image attachment (DROID.md chat upload image). */
+  image_url?: string | null;
   source?: string | null;
   confidence?: number;
   unanswered?: boolean;

@@ -20,8 +20,20 @@ export function MessageBubble({
   if (message.sender === "USER") {
     return (
       <div className="flex justify-end">
-        <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm shadow-indigo-600/20">
-          {message.text}
+        <div className="flex max-w-[85%] flex-col items-end gap-1.5">
+          {message.image_url && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={message.image_url}
+              alt="Gambar terlampir"
+              className="max-h-64 rounded-2xl rounded-tr-sm border border-indigo-200 object-cover shadow-sm"
+            />
+          )}
+          {message.text && (
+            <div className="whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-sm leading-relaxed text-white shadow-sm shadow-indigo-600/20">
+              {message.text}
+            </div>
+          )}
         </div>
       </div>
     );
