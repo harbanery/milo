@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { getApiErrorMessage } from "@/lib/http";
 import { chatService } from "@/services/chat";
-import type { ChatMessage } from "@/types";
+import type { Bubble, ChatMessage } from "@/types";
 import { generateId } from "@/utils/helpers";
 
 /**
@@ -38,6 +38,9 @@ interface ChatState {
   /** "bottom": scroll to the newest message; "preserve": keep position. */
   anchor: "bottom" | "preserve";
   sendMessage: (question: string, image?: File | null) => Promise<void>;
+  /** Open a quick-chat CATEGORY as topic bubbles (DROID.md conversations
+   *  item 1): the backend serves the reply, rendered as bot bubbles. */
+  openTopic: (categoryId: string) => Promise<void>;
   loadConversation: (id: string) => Promise<void>;
   loadOlderMessages: () => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
@@ -112,6 +115,40 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         error: getApiErrorMessage(error, "Gagal mengirim pesan. Silakan coba lagi."),
         messages: state.messages.filter((message) => message.id !== tempId),
       }));
+    }
+  },
+
+  /**
+   * Open a quick-chat CATEGORY as topic bubbles (DROID.md conversations
+   * item 1): no user message is sent — the backend reply (greeting bubble +
+   * "Kamu dapat menanyakan ... :" bubble with chips, or text-only bubbles
+   * when the category has no quick chats) is appended as a BOT turn.
+   */
+  openTopic: async (categoryId) => {
+    if (!categoryId || get().sending) return;
+
+    set({ sending: true, error: null, anchor: "bottom" });
+    try {
+      const topic = await chatService.topic(categoryId);
+      const bubbles = topic.bubbles ?? [];
+      set((state) => ({
+        sending: false,
+        messages: [
+          ...state.messages,
+          {
+            id: generateId(),
+            sender: "BOT",
+            text: bubbles.map(bubblePlainText).filter(Boolean).join("\n\n"),
+            bubbles,
+            citations: [],
+          },
+        ],
+      }));
+    } catch (error) {
+      set({
+        sending: false,
+        error: getApiErrorMessage(error, "Gagal membuka topik. Silakan coba lagi."),
+      });
     }
   },
 
@@ -209,3 +246,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   clearError: () => set({ error: null }),
 }));
+
+/** Plain-text form of one bubble — the plain-text fallback of a BOT turn. */
+function bubblePlainText(bubble: Bubble): string {
+  return bubble.text ?? "";
+}

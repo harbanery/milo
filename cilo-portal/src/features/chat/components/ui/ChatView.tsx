@@ -24,6 +24,7 @@ export function ChatView() {
   const anchor = useChatStore((state) => state.anchor);
   const clearError = useChatStore((state) => state.clearError);
   const sendMessage = useChatStore((state) => state.sendMessage);
+  const openTopic = useChatStore((state) => state.openTopic);
   const loadOlderMessages = useChatStore((state) => state.loadOlderMessages);
 
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -76,6 +77,12 @@ export function ChatView() {
           ) : messages.length === 0 ? (
             <WelcomeState
               onPickPrompt={(prompt) => void sendMessage(prompt)}
+              onPickGroup={(group) => {
+                // DROID.md conversations item 1: picking a category opens
+                // the backend-served topic bubbles.
+                if (group.id) void openTopic(group.id);
+              }}
+              sending={sending}
             />
           ) : (
             <MessageList
@@ -83,6 +90,9 @@ export function ChatView() {
               sending={sending}
               loadingOlder={loadingOlder}
               onPickPrompt={(prompt) => void sendMessage(prompt)}
+              onPickGroup={(group) => {
+                if (group.id) void openTopic(group.id);
+              }}
               onOpenContacts={() => setContactsOpen(true)}
             />
           )}

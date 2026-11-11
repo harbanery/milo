@@ -197,3 +197,18 @@ export interface WelcomeData {
   /** Two-level quick chat (item 9): categories first, chats on click. */
   quick_chat_groups?: QuickChatGroup[];
 }
+
+/**
+ * GET /v1/chat/topics/:category_id — the bot reply for a picked quick-chat
+ * CATEGORY chip (DROID.md conversations item 1): two text bubbles. When the
+ * category has quick chats the second bubble is a "Kamu dapat menanyakan
+ * ... :" bubble carrying the chips; when it has none, both bubbles are text
+ * only. The nil-UUID id addresses the synthetic "Lainnya" group.
+ */
+export interface TopicResponse {
+  category_id: string;
+  category_name: string;
+  has_chats: boolean;
+  bubbles: Bubble[];
+  quick_chats: QuickChat[];
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ChatMessage } from "@/types";
+import type { ChatMessage, QuickChatGroup } from "@/types";
 import { AssistantBubbles } from "./AssistantBubbles";
 
 /**
@@ -11,10 +11,12 @@ import { AssistantBubbles } from "./AssistantBubbles";
 export function MessageBubble({
   message,
   onPickPrompt,
+  onPickGroup,
   onOpenContacts,
 }: {
   message: ChatMessage;
   onPickPrompt: (prompt: string) => void;
+  onPickGroup: (group: QuickChatGroup) => void;
   onOpenContacts: () => void;
 }) {
   if (message.sender === "USER") {
@@ -49,6 +51,7 @@ export function MessageBubble({
       bubbles={bubbles}
       citations={message.citations ?? []}
       onPickPrompt={onPickPrompt}
+      onPickGroup={onPickGroup}
       onOpenContacts={onOpenContacts}
     />
   );

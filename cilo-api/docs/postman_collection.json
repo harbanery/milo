@@ -110,6 +110,15 @@
           }
         },
         {
+          "name": "Topik kategori quick chat (item 1 conversations)",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
+            "method": "GET",
+            "url": "{{base_url}}/v1/chat/topics/:category_id",
+            "description": "Respons topik saat user memilih chip KATEGORI quick chat (DROID.md conversations item 1): dua bubble — sapaan 'Halo, <Nama>! Siap, seputar <Kategori> ya 😊🚆' lalu bubble quick_chats 'Kamu dapat menanyakan <A>, <B>, hingga <C>:' bila kategori punya quick chat, atau dua bubble teks saja bila tidak ada. Ganti :category_id dengan id dari quick_chat_groups welcome; UUID nil = grup Lainnya."
+          }
+        },
+        {
           "name": "Kirim pesan (alias /v1/chat)",
           "request": {
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
@@ -188,6 +197,15 @@
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/welcome",
             "description": "Isi variabel mobile_token dengan token eksternal C-Office (JWT header.payload.signature, body berisi {fullname, email, nik, userRole} atau nested data). Respons: {greeting ('Halo, Arif! 👋' dari nama depan fullname), intro, quick_chats, quick_chat_groups}. Urutan tampil di aplikasi: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9); quick chat anak muncul setelah kategori diklik."
+          }
+        },
+        {
+          "name": "Topik kategori quick chat (item 1 conversations)",
+          "request": {
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
+            "method": "GET",
+            "url": "{{base_url}}/v1/mobile/topics/:category_id",
+            "description": "Respons topik kategori quick chat yang dipilih user (DROID.md conversations item 1) — sama dengan /v1/chat/topics/:category_id: sapaan + bubble quick_chats 'Kamu dapat menanyakan …:' (bila kategori punya quick chat) atau dua bubble teks saja."
           }
         },
         {

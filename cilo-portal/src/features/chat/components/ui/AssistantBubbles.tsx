@@ -1,6 +1,6 @@
 "use client";
 
-import type { Bubble, Citation, QuickChat } from "@/types";
+import type { Bubble, Citation, QuickChat, QuickChatGroup } from "@/types";
 import { AnswerText } from "./AnswerText";
 import { CitationChips } from "./CitationChips";
 import { CiloAvatar } from "./CiloAvatar";
@@ -10,19 +10,22 @@ import { QuickChatGroupsBlock } from "./QuickChatGroupsBlock";
 /**
  * Renders one assistant message as an ordered stack of separate bubbles
  * (DROID.md): each text part is its own bubble, the quick-chat part is a
- * "Fitur Quick Chat" block outside the bubble (two-level: categories first,
- * item 9), and the contact part carries an inline Kontak button. Citation
- * chips follow below.
+ * "Fitur Quick Chat" block outside the bubble (two-level: picking a category
+ * opens the backend topic bubbles, DROID.md conversations item 1), and the
+ * contact part carries an inline Kontak button. Citation chips follow below.
  */
 export function AssistantBubbles({
   bubbles,
   citations,
   onPickPrompt,
+  onPickGroup,
   onOpenContacts,
 }: {
   bubbles: Bubble[];
   citations: Citation[];
   onPickPrompt: (prompt: string) => void;
+  /** Opens a quick-chat category via the backend topic endpoint. */
+  onPickGroup: (group: QuickChatGroup) => void;
   onOpenContacts: () => void;
 }) {
   const hasCitations = citations.length > 0;
@@ -37,7 +40,7 @@ export function AssistantBubbles({
               <QuickChatGroupsBlock
                 key={index}
                 groups={bubble.quick_chat_groups ?? []}
-                onPickPrompt={onPickPrompt}
+                onPickGroup={onPickGroup}
               />
             );
           }
@@ -47,6 +50,7 @@ export function AssistantBubbles({
               <QuickChatBlock
                 key={index}
                 chips={bubble.quick_chats ?? []}
+                text={bubble.text}
                 onPickPrompt={onPickPrompt}
               />
             );
@@ -121,26 +125,39 @@ export function AssistantBubbles({
   );
 }
 
-/** "Fitur Quick Chat" block rendered outside the bubble. */
+/**
+ * "Fitur Quick Chat" block rendered outside the bubble. When the bubble
+ * carries text (DROID.md conversations item 1: "Kamu dapat menanyakan ... :")
+ * it renders as its own bubble right above the chips.
+ */
 function QuickChatBlock({
   chips,
+  text,
   onPickPrompt,
 }: {
   chips: QuickChat[];
+  text?: string;
   onPickPrompt: (prompt: string) => void;
 }) {
   if (chips.length === 0) return null;
   return (
-    <div>
-      <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-        Fitur Quick Chat
-      </p>
-      {/* DROID.md item 3: a pick sends the quick chat TITLE — the bubble
-          shows what is asked; message/shortcut only work as typed text. */}
-      <QuickChatChips
-        chips={chips}
-        onPick={(chat) => onPickPrompt(chat.title)}
-      />
+    <div className="space-y-3">
+      {text ? (
+        <div className="rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <AnswerText content={text} />
+        </div>
+      ) : null}
+      <div>
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+          Fitur Quick Chat
+        </p>
+        {/* DROID.md item 3: a pick sends the quick chat TITLE — the bubble
+            shows what is asked; message/shortcut only work as typed text. */}
+        <QuickChatChips
+          chips={chips}
+          onPick={(chat) => onPickPrompt(chat.title)}
+        />
+      </div>
     </div>
   );
 }

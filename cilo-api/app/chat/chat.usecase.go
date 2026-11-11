@@ -46,6 +46,7 @@ const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 
 type ChatUseCase interface {
 	Welcome(c *fiber.Ctx) error
+	Topic(c *fiber.Ctx) error
 	SendMessage(c *fiber.Ctx) error
 	ListConversations(c *fiber.Ctx) error
 	GetConversation(c *fiber.Ctx) error
@@ -169,6 +170,105 @@ func greetName(name string) string {
 		return ""
 	}
 	return ", " + first
+}
+
+// Topic opening copies (DROID.md conversations item 1): picking a quick-chat
+// CATEGORY chip answers with two bubbles — a greeting naming the topic, then
+// either a "Kamu dapat menanyakan ... :" bubble carrying the category's quick
+// chats (rendered as the quick-chat chips) or, when the category has no
+// quick chats, an open invitation with text only.
+const (
+	topicGreetingFormat  = "Halo%s! Siap, seputar %s ya 😊🚆"
+	topicNoChatsHint     = "Di KAI Commuter ada cukup banyak aturan dan dokumen kepegawaian nih. Kamu lagi butuh informasi seputar apa atau ada topik tertentu yang ingin kamu cari? Ceritain aja, biar Cilo bantu carikan ya!"
+	topicUncategorized   = "Lainnya"
+	topicUncategorizedHi = "Halo%s! Ini beberapa chat cepat lainnya yang bisa kamu coba ya! 😊🚆"
+)
+
+// joinChatTitles joins quick-chat titles Indonesian-style (DROID.md
+// conversations item 1 example): "A", "A dan B", "A, B, hingga C".
+func joinChatTitles(chats []entity.QuickChat) string {
+	titles := make([]string, 0, len(chats))
+	for _, chat := range chats {
+		titles = append(titles, chat.Title)
+	}
+	switch len(titles) {
+	case 0:
+		return ""
+	case 1:
+		return titles[0]
+	case 2:
+		return titles[0] + " dan " + titles[1]
+	default:
+		return strings.Join(titles[:len(titles)-1], ", ") + ", hingga " + titles[len(titles)-1]
+	}
+}
+
+// Topic handles GET /v1/chat/topics/:category_id and
+// GET /v1/mobile/topics/:category_id (DROID.md conversations item 1): the
+// backend-served bot reply for a picked quick-chat category. The nil UUID
+// addresses the synthetic "Lainnya" bucket of uncategorized quick chats so
+// that chip never dead-ends.
+func (u *chatUseCase) Topic(c *fiber.Ctx) error {
+	user, err := u.resolveRequester(c)
+	if err != nil {
+		return err
+	}
+
+	id, err := uuid.Parse(c.Params("category_id"))
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
+	}
+
+	var categoryName string
+	quickChats := []entity.QuickChat{}
+	if id == uuid.Nil {
+		categoryName = topicUncategorized
+		if list, err := u.Repo.ListActiveQuickChats(); err == nil {
+			for _, chat := range list {
+				if chat.CategoryID == nil {
+					quickChats = append(quickChats, chat)
+				}
+			}
+		} else {
+			u.Log.Warnf("failed to list quick chats for topic: %v", err)
+		}
+	} else {
+		category, err := u.Repo.FindQuickChatCategoryByID(id)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return fiber.NewError(fiber.StatusNotFound, "Kategori quick chat tidak ditemukan")
+			}
+			u.Log.Errorf("failed to load quick chat category: %v", err)
+			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat kategori")
+		}
+		categoryName = category.Name
+		if list, err := u.Repo.ListActiveQuickChatsByCategoryID(id); err == nil {
+			quickChats = list
+		} else {
+			u.Log.Warnf("failed to list quick chats for topic: %v", err)
+		}
+	}
+
+	greeting := fmt.Sprintf(topicGreetingFormat, greetName(user.Name), categoryName)
+	if id == uuid.Nil {
+		greeting = fmt.Sprintf(topicUncategorizedHi, greetName(user.Name))
+	}
+
+	bubbles := []Bubble{{Type: BubbleText, Text: greeting}}
+	if len(quickChats) > 0 {
+		hint := "Kamu dapat menanyakan " + joinChatTitles(quickChats) + ":"
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, Text: hint, QuickChats: quickChats})
+	} else {
+		bubbles = append(bubbles, Bubble{Type: BubbleText, Text: topicNoChatsHint})
+	}
+
+	return helper.OK(c, "ok", TopicResponse{
+		CategoryID:   id,
+		CategoryName: categoryName,
+		HasChats:     len(quickChats) > 0,
+		Bubbles:      bubbles,
+		QuickChats:   quickChats,
+	})
 }
 
 // resolveRequester maps the request identity to a users row for both token

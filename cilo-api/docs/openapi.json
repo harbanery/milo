@@ -6,29 +6,64 @@
     "version": "1.0.0"
   },
   "servers": [
-    { "url": "http://localhost:3081", "description": "Lokal (dev)" },
+    {
+      "url": "http://localhost:3081",
+      "description": "Lokal (dev)"
+    },
     {
       "url": "http://43.173.27.198:4275",
       "description": "Produksi (Dokploy)"
     }
   ],
   "tags": [
-    { "name": "Health" },
-    { "name": "Auth" },
-    { "name": "Portal" },
-    { "name": "Chat" },
-    { "name": "Mobile" },
-    { "name": "Admin • Documents" },
-    { "name": "Admin • FAQs" },
-    { "name": "Admin • Conversations" },
-    { "name": "Admin • Audit Logs" },
-    { "name": "Admin • Categories" },
-    { "name": "Admin • Quick Chats" },
-    { "name": "Admin • Quick Chat Categories" },
-    { "name": "Admin • Settings" },
-    { "name": "Admin • Dashboard" },
-    { "name": "Admin • Notifications" },
-    { "name": "Admin • Worker" }
+    {
+      "name": "Health"
+    },
+    {
+      "name": "Auth"
+    },
+    {
+      "name": "Portal"
+    },
+    {
+      "name": "Chat"
+    },
+    {
+      "name": "Mobile"
+    },
+    {
+      "name": "Admin • Documents"
+    },
+    {
+      "name": "Admin • FAQs"
+    },
+    {
+      "name": "Admin • Conversations"
+    },
+    {
+      "name": "Admin • Audit Logs"
+    },
+    {
+      "name": "Admin • Categories"
+    },
+    {
+      "name": "Admin • Quick Chats"
+    },
+    {
+      "name": "Admin • Quick Chat Categories"
+    },
+    {
+      "name": "Admin • Settings"
+    },
+    {
+      "name": "Admin • Dashboard"
+    },
+    {
+      "name": "Admin • Notifications"
+    },
+    {
+      "name": "Admin • Worker"
+    }
   ],
   "components": {
     "securitySchemes": {
@@ -49,47 +84,89 @@
       "page": {
         "name": "page",
         "in": "query",
-        "schema": { "type": "integer", "default": 1 },
+        "schema": {
+          "type": "integer",
+          "default": 1
+        },
         "description": "Halaman (1-based)"
       },
       "page_size": {
         "name": "page_size",
         "in": "query",
-        "schema": { "type": "integer", "default": 10, "maximum": 100 },
+        "schema": {
+          "type": "integer",
+          "default": 10,
+          "maximum": 100
+        },
         "description": "Baris per halaman"
       },
       "id": {
         "name": "id",
         "in": "path",
         "required": true,
-        "schema": { "type": "string", "format": "uuid" }
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
       },
       "last_message_id": {
         "name": "last_message_id",
         "in": "query",
         "required": false,
-        "schema": { "type": "string", "format": "uuid" },
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
         "description": "Kursor paginasi detail percakapan (DROID.md item 2): param page/page_size dihapus — respons selalu 10 pesan urut naik. Tanpa kursor = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). Pesan acuan harus milik percakapan yang sama, selain itu 400."
+      },
+      "category_id": {
+        "name": "category_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "ID kategori Master Chat Cepat (quick_chat_categories.id); UUID nil = grup Lainnya"
       }
     },
     "schemas": {
       "Meta": {
         "type": "object",
         "properties": {
-          "page": { "type": "integer" },
-          "page_size": { "type": "integer" },
-          "total": { "type": "integer" },
-          "total_pages": { "type": "integer" }
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "total_pages": {
+            "type": "integer"
+          }
         }
       },
       "Admin": {
         "type": "object",
         "description": "users row dengan role=ADMIN; email berisi users.sso_id.",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "name": { "type": "string" },
-          "email": { "type": "string", "example": "admin@cilo.id" },
-          "role": { "type": "string", "example": "admin" },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "example": "admin@cilo.id"
+          },
+          "role": {
+            "type": "string",
+            "example": "admin"
+          },
           "last_login_at": {
             "type": "string",
             "format": "date-time",
@@ -99,56 +176,115 @@
       },
       "AdminLoginRequest": {
         "type": "object",
-        "required": ["email", "password"],
+        "required": [
+          "email",
+          "password"
+        ],
         "properties": {
-          "email": { "type": "string", "example": "admin@cilo.id" },
-          "password": { "type": "string", "example": "Admin#1234" }
+          "email": {
+            "type": "string",
+            "example": "admin@cilo.id"
+          },
+          "password": {
+            "type": "string",
+            "example": "Admin#1234"
+          }
         }
       },
       "AdminLoginResponse": {
         "type": "object",
         "properties": {
-          "token": { "type": "string" },
-          "admin": { "$ref": "#/components/schemas/Admin" }
+          "token": {
+            "type": "string"
+          },
+          "admin": {
+            "$ref": "#/components/schemas/Admin"
+          }
         }
       },
       "SsoRequest": {
         "type": "object",
         "description": "Mode dev (SSO_DEV_MODE=true): cukup name+email. Mode produksi: kirim sso_token.",
         "properties": {
-          "sso_token": { "type": "string" },
-          "name": { "type": "string", "example": "Budi Santoso" },
-          "email": { "type": "string", "example": "budi@perusahaan.com" },
-          "nik": { "type": "string", "example": "1990" },
-          "unit": { "type": "string", "example": "HRD" }
+          "sso_token": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "example": "Budi Santoso"
+          },
+          "email": {
+            "type": "string",
+            "example": "budi@perusahaan.com"
+          },
+          "nik": {
+            "type": "string",
+            "example": "1990"
+          },
+          "unit": {
+            "type": "string",
+            "example": "HRD"
+          }
         }
       },
       "User": {
         "type": "object",
         "description": "users row (14 tabel DROID.md): identitas dari SSO, tanpa email/kolom password.",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "sso_id": { "type": "string" },
-          "nik": { "type": "string" },
-          "name": { "type": "string" },
-          "unit": { "type": "string" },
-          "role": { "type": "string", "enum": ["EMPLOYEE", "ADMIN"] },
-          "is_active": { "type": "boolean" },
-          "created_at": { "type": "string", "format": "date-time" },
-          "updated_at": { "type": "string", "format": "date-time" }
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sso_id": {
+            "type": "string"
+          },
+          "nik": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "EMPLOYEE",
+              "ADMIN"
+            ]
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "SsoResponse": {
         "type": "object",
         "properties": {
-          "token": { "type": "string" },
-          "user": { "$ref": "#/components/schemas/User" }
+          "token": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
         }
       },
       "QuickChat": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "category_id": {
             "type": "string",
             "format": "uuid",
@@ -172,9 +308,21 @@
             "type": "integer",
             "description": "Berapa kali pintasan dipakai"
           },
-          "status": { "type": "string", "enum": ["AKTIF", "NONAKTIF"] },
-          "created_at": { "type": "string", "format": "date-time" },
-          "updated_at": { "type": "string", "format": "date-time" }
+          "status": {
+            "type": "string",
+            "enum": [
+              "AKTIF",
+              "NONAKTIF"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "QuickChatGroup": {
@@ -187,28 +335,46 @@
             "nullable": true,
             "description": "ID quick_chat_categories; null untuk grup sintetis Lainnya"
           },
-          "name": { "type": "string", "example": "Peraturan Undang-Undang" },
+          "name": {
+            "type": "string",
+            "example": "Peraturan Undang-Undang"
+          },
           "quick_chats": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/QuickChat" }
+            "items": {
+              "$ref": "#/components/schemas/QuickChat"
+            }
           }
         }
       },
       "QuickChatPayload": {
         "type": "object",
-        "required": ["title", "message"],
+        "required": [
+          "title",
+          "message"
+        ],
         "properties": {
           "category_id": {
             "type": "string",
             "format": "uuid",
             "nullable": true
           },
-          "shortcut": { "type": "string", "example": "/salam" },
-          "title": { "type": "string" },
-          "message": { "type": "string" },
+          "shortcut": {
+            "type": "string",
+            "example": "/salam"
+          },
+          "title": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "NONAKTIF"],
+            "enum": [
+              "AKTIF",
+              "NONAKTIF"
+            ],
             "default": "AKTIF"
           }
         }
@@ -216,69 +382,125 @@
       "QuickChatCategory": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "name": { "type": "string", "example": "Kepegawaian" },
-          "sort_order": { "type": "integer" },
-          "created_at": { "type": "string", "format": "date-time" }
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Kepegawaian"
+          },
+          "sort_order": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "QuickChatCategoryPayload": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "properties": {
-          "name": { "type": "string" },
-          "sort_order": { "type": "integer", "default": 0 }
+          "name": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer",
+            "default": 0
+          }
         }
       },
       "Contact": {
         "type": "object",
         "description": "categories row sebagai kartu kontak portal.",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "code": { "type": "string", "example": "KAT-001" },
-          "name": { "type": "string", "example": "Kepegawaian & HR" },
-          "contact_name": { "type": "string", "example": "Bapak Budi Santoso" },
-          "description": { "type": "string" },
-          "phone": { "type": "string", "example": "0812-3456-7890" },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string",
+            "example": "KAT-001"
+          },
+          "name": {
+            "type": "string",
+            "example": "Kepegawaian & HR"
+          },
+          "contact_name": {
+            "type": "string",
+            "example": "Bapak Budi Santoso"
+          },
+          "description": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string",
+            "example": "0812-3456-7890"
+          },
           "service_hours": {
             "type": "string",
             "example": "Senin - Jumat, 08:00 - 17:00 WIB"
           },
-          "color": { "type": "string" },
-          "icon": { "type": "string" },
-          "is_default": { "type": "boolean" }
+          "color": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          }
         }
       },
       "PortalConfig": {
         "type": "object",
         "properties": {
-          "app_name": { "type": "string", "example": "Cilo" },
-          "app_description": { "type": "string", "nullable": true }
+          "app_name": {
+            "type": "string",
+            "example": "Cilo"
+          },
+          "app_description": {
+            "type": "string",
+            "nullable": true
+          }
         }
       },
       "WelcomeData": {
         "type": "object",
         "description": "Pesan pembuka percakapan baru (disediakan backend, DROID.md)",
         "properties": {
-          "greeting": { "type": "string", "example": "Halo, Budi! 👋" },
+          "greeting": {
+            "type": "string",
+            "example": "Halo, Budi! 👋"
+          },
           "intro": {
             "type": "string",
             "example": "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊"
           },
           "quick_chats": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/QuickChat" }
+            "items": {
+              "$ref": "#/components/schemas/QuickChat"
+            }
           },
           "quick_chat_groups": {
             "type": "array",
             "description": "Quick chat dua tingkat (item 9): kategori dulu, klik → quick chat anak. quick_chats flat tetap disertakan untuk klien teks sederhana.",
-            "items": { "$ref": "#/components/schemas/QuickChatGroup" }
+            "items": {
+              "$ref": "#/components/schemas/QuickChatGroup"
+            }
           }
         }
       },
       "ChatRequest": {
         "type": "object",
-        "required": ["message"],
+        "required": [
+          "message"
+        ],
         "properties": {
           "conversation_id": {
             "type": "string",
@@ -295,41 +517,83 @@
         "type": "object",
         "description": "message_citations row (metadata dibekukan saat menjawab).",
         "properties": {
-          "source_type": { "type": "string", "enum": ["document", "faq"] },
-          "source_id": { "type": "string" },
-          "document_title": { "type": "string" },
-          "document_version": { "type": "string" },
-          "page_number": { "type": "integer" },
-          "bab": { "type": "string" },
-          "pasal": { "type": "string" },
-          "snippet": { "type": "string" },
-          "position": { "type": "integer" },
-          "score": { "type": "number" }
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "document",
+              "faq"
+            ]
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "document_title": {
+            "type": "string"
+          },
+          "document_version": {
+            "type": "string"
+          },
+          "page_number": {
+            "type": "integer"
+          },
+          "bab": {
+            "type": "string"
+          },
+          "pasal": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer"
+          },
+          "score": {
+            "type": "number"
+          }
         }
       },
       "Bubble": {
         "type": "object",
         "description": "Satu gelembung jawaban. Klien merender tiap elemen `bubbles[]` secara berurutan sebagai gelembung terpisah: text = teks biasa, quick_chats = blok \"Fitur Quick Chat\" flat, quick_chat_groups = blok dua tingkat (kategori dulu → klik → quick chat anak, item 9), contact = kartu kontak.",
-        "required": ["type"],
+        "required": [
+          "type"
+        ],
         "properties": {
           "type": {
             "type": "string",
-            "enum": ["text", "quick_chats", "quick_chat_groups", "contact"]
+            "enum": [
+              "text",
+              "quick_chats",
+              "quick_chat_groups",
+              "contact"
+            ]
           },
-          "text": { "type": "string", "nullable": true },
+          "text": {
+            "type": "string",
+            "nullable": true
+          },
           "quick_chats": {
             "type": "array",
             "nullable": true,
-            "items": { "$ref": "#/components/schemas/QuickChat" }
+            "items": {
+              "$ref": "#/components/schemas/QuickChat"
+            }
           },
           "quick_chat_groups": {
             "type": "array",
             "nullable": true,
-            "items": { "$ref": "#/components/schemas/QuickChatGroup" }
+            "items": {
+              "$ref": "#/components/schemas/QuickChatGroup"
+            }
           },
           "contact": {
             "nullable": true,
-            "allOf": [{ "$ref": "#/components/schemas/Contact" }]
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Contact"
+              }
+            ]
           }
         }
       },
@@ -337,52 +601,113 @@
         "type": "object",
         "description": "Fallback (TIDAK_TERJAWAB): bubbles = [apology, quick-chat hint, blok quick_chat_groups, hint kontak]. Berhasil: bubbles = satu atau beberapa text (dipisah per paragraf) lalu blok quick_chat_groups opsional (hanya bila kategori jawaban diketahui; dua tingkat — kategori dulu, item 9).",
         "properties": {
-          "conversation_id": { "type": "string", "format": "uuid" },
-          "message_id": { "type": "string", "format": "uuid" },
-          "sender": { "type": "string", "enum": ["USER", "BOT"] },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sender": {
+            "type": "string",
+            "enum": [
+              "USER",
+              "BOT"
+            ]
+          },
           "answer": {
             "type": "string",
             "description": "Gabungan teks semua bubble (untuk cache/riwayat)"
           },
-          "answered": { "type": "boolean" },
+          "answered": {
+            "type": "boolean"
+          },
           "source": {
             "type": "string",
-            "enum": ["SHORTCUT", "CACHE", "FAQ", "RAG", "FALLBACK"]
+            "enum": [
+              "SHORTCUT",
+              "CACHE",
+              "FAQ",
+              "RAG",
+              "FALLBACK"
+            ]
           },
-          "confidence": { "type": "number", "format": "double" },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
           "bubbles": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Bubble" }
+            "items": {
+              "$ref": "#/components/schemas/Bubble"
+            }
           },
           "citations": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Citation" }
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            }
           },
           "contact_card": {
             "nullable": true,
-            "allOf": [{ "$ref": "#/components/schemas/Contact" }]
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Contact"
+              }
+            ]
           },
-          "created_at": { "type": "string", "format": "date-time" }
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "ConversationUser": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "name": { "type": "string" },
-          "nik": { "type": "string" },
-          "unit": { "type": "string" }
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "nik": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
         }
       },
       "Conversation": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "code": { "type": "string", "example": "CB-00001" },
-          "user_id": { "type": "string", "format": "uuid" },
-          "user_name": { "type": "string", "nullable": true },
-          "user_nik": { "type": "string", "nullable": true },
-          "user_unit": { "type": "string", "nullable": true },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string",
+            "example": "CB-00001"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_nik": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_unit": {
+            "type": "string",
+            "nullable": true
+          },
           "category_id": {
             "type": "string",
             "format": "uuid",
@@ -390,9 +715,15 @@
           },
           "status": {
             "type": "string",
-            "enum": ["TERJAWAB", "SEBAGIAN", "TIDAK_TERJAWAB"]
+            "enum": [
+              "TERJAWAB",
+              "SEBAGIAN",
+              "TIDAK_TERJAWAB"
+            ]
           },
-          "total_messages": { "type": "integer" },
+          "total_messages": {
+            "type": "integer"
+          },
           "started_at": {
             "type": "string",
             "format": "date-time",
@@ -403,27 +734,55 @@
             "format": "date-time",
             "nullable": true
           },
-          "created_at": { "type": "string", "format": "date-time" },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
           "user": {
             "nullable": true,
-            "allOf": [{ "$ref": "#/components/schemas/ConversationUser" }]
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ConversationUser"
+              }
+            ]
           }
         }
       },
       "Message": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "conversation_id": { "type": "string", "format": "uuid" },
-          "sender": { "type": "string", "enum": ["USER", "BOT"] },
-          "text": { "type": "string" },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sender": {
+            "type": "string",
+            "enum": [
+              "USER",
+              "BOT"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
           "image_url": {
             "type": "string",
             "description": "URL Cloudinary lampiran gambar pesan USER (DROID.md chat upload image); kosong untuk pesan teks"
           },
           "source": {
             "type": "string",
-            "enum": ["SHORTCUT", "CACHE", "FAQ", "RAG", "FALLBACK", ""],
+            "enum": [
+              "SHORTCUT",
+              "CACHE",
+              "FAQ",
+              "RAG",
+              "FALLBACK",
+              ""
+            ],
             "description": "Hanya pesan BOT; kosong untuk pesan USER"
           },
           "quick_chat_id": {
@@ -431,46 +790,90 @@
             "format": "uuid",
             "nullable": true
           },
-          "faq_id": { "type": "string", "format": "uuid", "nullable": true },
-          "confidence": { "type": "number", "format": "double" },
-          "unanswered": { "type": "boolean" },
-          "cache_hit": { "type": "boolean" },
-          "api_call": { "type": "boolean" },
-          "error": { "type": "boolean" },
-          "error_message": { "type": "string" },
-          "latency_ms": { "type": "integer" },
-          "tokens_in": { "type": "integer" },
-          "tokens_out": { "type": "integer" },
-          "created_at": { "type": "string", "format": "date-time" },
+          "faq_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "confidence": {
+            "type": "number",
+            "format": "double"
+          },
+          "unanswered": {
+            "type": "boolean"
+          },
+          "cache_hit": {
+            "type": "boolean"
+          },
+          "api_call": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "boolean"
+          },
+          "error_message": {
+            "type": "string"
+          },
+          "latency_ms": {
+            "type": "integer"
+          },
+          "tokens_in": {
+            "type": "integer"
+          },
+          "tokens_out": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
           "citations": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Citation" }
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            }
           }
         }
       },
       "ConversationDetail": {
         "type": "object",
         "properties": {
-          "conversation": { "$ref": "#/components/schemas/Conversation" },
+          "conversation": {
+            "$ref": "#/components/schemas/Conversation"
+          },
           "messages": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Message" }
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
           }
         }
       },
       "Document": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "title": { "type": "string" },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
           "category_id": {
             "type": "string",
             "format": "uuid",
             "nullable": true
           },
-          "version": { "type": "string", "example": "v1.0" },
-          "description": { "type": "string" },
-          "file_name": { "type": "string" },
+          "version": {
+            "type": "string",
+            "example": "v1.0"
+          },
+          "description": {
+            "type": "string"
+          },
+          "file_name": {
+            "type": "string"
+          },
           "s3_key": {
             "type": "string",
             "description": "Cloudinary public_id (pengganti S3 key)"
@@ -479,8 +882,13 @@
             "type": "string",
             "description": "secure_url Cloudinary untuk unduh"
           },
-          "mime_type": { "type": "string" },
-          "size_bytes": { "type": "integer", "format": "int64" },
+          "mime_type": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
           "checksum_sha256": {
             "type": "string",
             "minLength": 64,
@@ -488,29 +896,51 @@
           },
           "status": {
             "type": "string",
-            "enum": ["PERLU_DIPROSES", "DIPROSES", "AKTIF", "NONAKTIF", "GAGAL"]
+            "enum": [
+              "PERLU_DIPROSES",
+              "DIPROSES",
+              "AKTIF",
+              "NONAKTIF",
+              "GAGAL"
+            ]
           },
           "uploaded_by": {
             "type": "string",
             "format": "uuid",
             "nullable": true
           },
-          "created_at": { "type": "string", "format": "date-time" },
-          "updated_at": { "type": "string", "format": "date-time" },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
           "deleted_at": {
             "type": "string",
             "format": "date-time",
             "nullable": true
           },
-          "category_name": { "type": "string", "nullable": true }
+          "category_name": {
+            "type": "string",
+            "nullable": true
+          }
         }
       },
       "Faq": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "question": { "type": "string" },
-          "answer": { "type": "string" },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
           "category_id": {
             "type": "string",
             "format": "uuid",
@@ -518,7 +948,11 @@
           },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "PERLU_TINJAUAN", "NONAKTIF"]
+            "enum": [
+              "AKTIF",
+              "PERLU_TINJAUAN",
+              "NONAKTIF"
+            ]
           },
           "embedded_at": {
             "type": "string",
@@ -540,17 +974,33 @@
             "format": "uuid",
             "nullable": true
           },
-          "created_at": { "type": "string", "format": "date-time" },
-          "updated_at": { "type": "string", "format": "date-time" },
-          "category_name": { "type": "string", "nullable": true }
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "category_name": {
+            "type": "string",
+            "nullable": true
+          }
         }
       },
       "FaqPayload": {
         "type": "object",
-        "required": ["question", "answer"],
+        "required": [
+          "question",
+          "answer"
+        ],
         "properties": {
-          "question": { "type": "string" },
-          "answer": { "type": "string" },
+          "question": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
           "category_id": {
             "type": "string",
             "format": "uuid",
@@ -558,7 +1008,11 @@
           },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "PERLU_TINJAUAN", "NONAKTIF"],
+            "enum": [
+              "AKTIF",
+              "PERLU_TINJAUAN",
+              "NONAKTIF"
+            ],
             "default": "AKTIF"
           }
         }
@@ -566,111 +1020,253 @@
       "Category": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "code": { "type": "string", "example": "KAT-001" },
-          "name": { "type": "string", "example": "Kepegawaian & HR" },
-          "contact_name": { "type": "string", "example": "Bapak Budi Santoso" },
-          "phone": { "type": "string", "example": "0812-3456-7890" },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string",
+            "example": "KAT-001"
+          },
+          "name": {
+            "type": "string",
+            "example": "Kepegawaian & HR"
+          },
+          "contact_name": {
+            "type": "string",
+            "example": "Bapak Budi Santoso"
+          },
+          "phone": {
+            "type": "string",
+            "example": "0812-3456-7890"
+          },
           "service_hours": {
             "type": "string",
             "example": "Senin - Jumat, 08:00 - 17:00 WIB"
           },
-          "description": { "type": "string" },
-          "status": { "type": "string", "enum": ["AKTIF", "NONAKTIF"] },
-          "color": { "type": "string" },
-          "icon": { "type": "string" },
-          "is_default": { "type": "boolean" },
-          "created_at": { "type": "string", "format": "date-time" },
-          "updated_at": { "type": "string", "format": "date-time" }
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "AKTIF",
+              "NONAKTIF"
+            ]
+          },
+          "color": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "CategoryPayload": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "properties": {
           "code": {
             "type": "string",
             "description": "Kosong = dibuat otomatis (KAT-00x)"
           },
-          "name": { "type": "string" },
-          "contact_name": { "type": "string" },
-          "phone": { "type": "string" },
-          "service_hours": { "type": "string" },
-          "description": { "type": "string" },
+          "name": {
+            "type": "string"
+          },
+          "contact_name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "service_hours": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "NONAKTIF"],
+            "enum": [
+              "AKTIF",
+              "NONAKTIF"
+            ],
             "default": "AKTIF"
           },
-          "color": { "type": "string" },
-          "icon": { "type": "string" },
-          "is_default": { "type": "boolean" }
+          "color": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
+          }
         }
       },
       "AuditLog": {
         "type": "object",
         "properties": {
-          "id": { "type": "integer", "format": "int64" },
-          "user_id": { "type": "string", "format": "uuid", "nullable": true },
-          "action": { "type": "string", "example": "create_document" },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "action": {
+            "type": "string",
+            "example": "create_document"
+          },
           "module": {
             "type": "string",
-            "enum": ["PERCAKAPAN", "KNOWLEDGE_BASE", "PENGATURAN", "SISTEM"]
+            "enum": [
+              "PERCAKAPAN",
+              "KNOWLEDGE_BASE",
+              "PENGATURAN",
+              "SISTEM"
+            ]
           },
-          "entity_type": { "type": "string" },
-          "entity_id": { "type": "string" },
-          "detail": { "type": "object", "nullable": true },
-          "result": { "type": "string", "enum": ["BERHASIL", "GAGAL"] },
-          "ip": { "type": "string", "nullable": true },
-          "created_at": { "type": "string", "format": "date-time" }
+          "entity_type": {
+            "type": "string"
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "nullable": true
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "BERHASIL",
+              "GAGAL"
+            ]
+          },
+          "ip": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         }
       },
       "SystemSettings": {
         "type": "object",
         "description": "Baris tunggal cilo.system_settings (id selalu 1).",
         "properties": {
-          "threshold": { "type": "integer", "example": 85 },
-          "timeout_seconds": { "type": "integer", "example": 5 },
-          "page_size": { "type": "integer", "example": 10 }
+          "threshold": {
+            "type": "integer",
+            "example": 85
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "example": 5
+          },
+          "page_size": {
+            "type": "integer",
+            "example": 10
+          }
         }
       },
       "SettingsUpdateRequest": {
         "type": "object",
         "description": "Semua field opsional; kirim hanya yang diubah.",
         "properties": {
-          "threshold": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "threshold": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
           "timeout_seconds": {
             "type": "integer",
             "minimum": 1,
             "maximum": 300
           },
-          "page_size": { "type": "integer", "minimum": 1, "maximum": 100 }
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
         }
       },
       "DashboardData": {
         "type": "object",
         "properties": {
-          "total_conversations": { "type": "integer" },
-          "answered": { "type": "integer" },
-          "unanswered": { "type": "integer" },
-          "cache_hits": { "type": "integer" },
-          "shortcut_answers": { "type": "integer" },
-          "fallback_answers": { "type": "integer" },
-          "active_documents": { "type": "integer" },
-          "inactive_documents": { "type": "integer" },
-          "total_faqs": { "type": "integer" },
-          "active_faqs": { "type": "integer" },
-          "total_users": { "type": "integer" },
+          "total_conversations": {
+            "type": "integer"
+          },
+          "answered": {
+            "type": "integer"
+          },
+          "unanswered": {
+            "type": "integer"
+          },
+          "cache_hits": {
+            "type": "integer"
+          },
+          "shortcut_answers": {
+            "type": "integer"
+          },
+          "fallback_answers": {
+            "type": "integer"
+          },
+          "active_documents": {
+            "type": "integer"
+          },
+          "inactive_documents": {
+            "type": "integer"
+          },
+          "total_faqs": {
+            "type": "integer"
+          },
+          "active_faqs": {
+            "type": "integer"
+          },
+          "total_users": {
+            "type": "integer"
+          },
           "recent_questions": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "id": { "type": "string", "format": "uuid" },
-                "question": { "type": "string" },
-                "category": { "type": "string", "nullable": true },
-                "time": { "type": "string", "format": "date-time" },
-                "answered": { "type": "boolean" }
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "question": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "time": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "answered": {
+                  "type": "boolean"
+                }
               }
             }
           },
@@ -679,9 +1275,16 @@
             "items": {
               "type": "object",
               "properties": {
-                "date": { "type": "string", "format": "date" },
-                "total_conversations": { "type": "integer" },
-                "total_messages": { "type": "integer" }
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "total_conversations": {
+                  "type": "integer"
+                },
+                "total_messages": {
+                  "type": "integer"
+                }
               }
             }
           }
@@ -690,7 +1293,10 @@
       "Notification": {
         "type": "object",
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "user_id": {
             "type": "string",
             "format": "uuid",
@@ -706,12 +1312,27 @@
               "SISTEM"
             ]
           },
-          "title": { "type": "string" },
-          "body": { "type": "string" },
-          "entity_type": { "type": "string" },
-          "entity_id": { "type": "string", "format": "uuid", "nullable": true },
-          "is_read": { "type": "boolean" },
-          "created_at": { "type": "string", "format": "date-time" },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "is_read": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
           "read_at": {
             "type": "string",
             "format": "date-time",
@@ -724,20 +1345,60 @@
         "properties": {
           "notifications": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Notification" }
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            }
           },
-          "meta": { "$ref": "#/components/schemas/Meta" }
+          "meta": {
+            "$ref": "#/components/schemas/Meta"
+          }
         }
       },
       "WorkerStatus": {
         "type": "object",
         "properties": {
-          "processed": { "type": "integer" },
-          "failed": { "type": "integer" },
+          "processed": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
           "last_job_at": {
             "type": "string",
             "format": "date-time",
             "nullable": true
+          }
+        }
+      },
+      "TopicResponse": {
+        "type": "object",
+        "description": "Respons topik kategori quick chat (DROID.md conversations item 1)",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "category_name": {
+            "type": "string",
+            "example": "Peraturan Undang-Undang"
+          },
+          "has_chats": {
+            "type": "boolean",
+            "description": "True bila kategori memiliki quick chat aktif"
+          },
+          "bubbles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bubble"
+            },
+            "description": "Dua bubble: sapaan topik, lalu bubble quick_chats \"Kamu dapat menanyakan …:\" (bila ada quick chat) atau bubble teks ajakan terbuka."
+          },
+          "quick_chats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuickChat"
+            },
+            "description": "Quick chat aktif kategori tersebut (kosong bila tidak ada)"
           }
         }
       }
@@ -746,7 +1407,9 @@
   "paths": {
     "/health": {
       "get": {
-        "tags": ["Health"],
+        "tags": [
+          "Health"
+        ],
         "summary": "Health check",
         "responses": {
           "200": {
@@ -755,7 +1418,11 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "properties": { "status": { "type": "string" } }
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    }
+                  }
                 }
               }
             }
@@ -765,20 +1432,30 @@
     },
     "/version": {
       "get": {
-        "tags": ["Health"],
+        "tags": [
+          "Health"
+        ],
         "summary": "Versi service",
-        "responses": { "200": { "description": "ok" } }
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       }
     },
     "/v1/auth/admin/login": {
       "post": {
-        "tags": ["Auth"],
+        "tags": [
+          "Auth"
+        ],
         "summary": "Login admin (validasi terhadap ADMIN_EMAIL + ADMIN_PASSWORD/_HASH, rate-limit per IP)",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/AdminLoginRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/AdminLoginRequest"
+              }
             }
           }
         },
@@ -790,8 +1467,12 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "success": { "type": "boolean" },
-                    "message": { "type": "string" },
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
                     "data": {
                       "$ref": "#/components/schemas/AdminLoginResponse"
                     }
@@ -800,20 +1481,28 @@
               }
             }
           },
-          "401": { "description": "Email/password salah" },
-          "429": { "description": "Terlalu banyak percobaan" }
+          "401": {
+            "description": "Email/password salah"
+          },
+          "429": {
+            "description": "Terlalu banyak percobaan"
+          }
         }
       }
     },
     "/v1/auth/sso": {
       "post": {
-        "tags": ["Auth"],
+        "tags": [
+          "Auth"
+        ],
         "summary": "Login/SSO user portal (dev: name+email)",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/SsoRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/SsoRequest"
+              }
             }
           }
         },
@@ -825,22 +1514,34 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "success": { "type": "boolean" },
-                    "data": { "$ref": "#/components/schemas/SsoResponse" }
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SsoResponse"
+                    }
                   }
                 }
               }
             }
           },
-          "401": { "description": "SSO token tidak valid" }
+          "401": {
+            "description": "SSO token tidak valid"
+          }
         }
       }
     },
     "/v1/auth/admin/me": {
       "get": {
-        "tags": ["Auth"],
+        "tags": [
+          "Auth"
+        ],
         "summary": "Profil admin saat ini",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Profil admin",
@@ -852,7 +1553,9 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "admin": { "$ref": "#/components/schemas/Admin" }
+                        "admin": {
+                          "$ref": "#/components/schemas/Admin"
+                        }
                       }
                     }
                   }
@@ -865,9 +1568,15 @@
     },
     "/v1/auth/me": {
       "get": {
-        "tags": ["Auth"],
+        "tags": [
+          "Auth"
+        ],
         "summary": "Profil user saat ini",
-        "security": [{ "userBearer": [] }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "Profil user",
@@ -879,7 +1588,9 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "user": { "$ref": "#/components/schemas/User" }
+                        "user": {
+                          "$ref": "#/components/schemas/User"
+                        }
                       }
                     }
                   }
@@ -892,7 +1603,9 @@
     },
     "/v1/portal/quick-chats": {
       "get": {
-        "tags": ["Portal"],
+        "tags": [
+          "Portal"
+        ],
         "summary": "Daftar quick chat aktif (publik)",
         "responses": {
           "200": {
@@ -904,7 +1617,9 @@
                   "properties": {
                     "data": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/QuickChat" }
+                      "items": {
+                        "$ref": "#/components/schemas/QuickChat"
+                      }
                     }
                   }
                 }
@@ -916,7 +1631,9 @@
     },
     "/v1/portal/contacts": {
       "get": {
-        "tags": ["Portal"],
+        "tags": [
+          "Portal"
+        ],
         "summary": "Kartu kontak kategori aktif (publik)",
         "responses": {
           "200": {
@@ -928,7 +1645,9 @@
                   "properties": {
                     "data": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/Contact" }
+                      "items": {
+                        "$ref": "#/components/schemas/Contact"
+                      }
                     }
                   }
                 }
@@ -940,7 +1659,9 @@
     },
     "/v1/portal/config": {
       "get": {
-        "tags": ["Portal"],
+        "tags": [
+          "Portal"
+        ],
         "summary": "Konfigurasi publik (nama & deskripsi app)",
         "responses": {
           "200": {
@@ -950,7 +1671,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/PortalConfig" }
+                    "data": {
+                      "$ref": "#/components/schemas/PortalConfig"
+                    }
                   }
                 }
               }
@@ -961,10 +1684,16 @@
     },
     "/v1/portal/welcome": {
       "get": {
-        "tags": ["Portal"],
+        "tags": [
+          "Portal"
+        ],
         "summary": "Pesan pembuka percakapan baru + quick chat (DROID.md)",
         "description": "Sapaan memakai nama depan dari user login (\"ARIF RACHMAN\" → \"Halo, Arif! 👋\"). Urutan tampil klien: greeting → loading → intro → loading → quick chats.",
-        "security": [{ "userBearer": [] }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok",
@@ -973,7 +1702,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/WelcomeData" }
+                    "data": {
+                      "$ref": "#/components/schemas/WelcomeData"
+                    }
                   }
                 }
               }
@@ -984,15 +1715,23 @@
     },
     "/v1/chat": {
       "post": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Kirim pesan (alur: pintasan → cache → RAG pgvector+FAQ → fallback)",
         "description": "Alias: `POST /v1/chat/messages` (kontrak DROID.md). Respons `bubbles[]` dirender klien sebagai gelembung terpisah. Body JSON untuk pesan teks; `multipart/form-data` untuk pesan dengan gambar (field `image`, jpg/png/webp maks 5MB, plus `message` opsional — DROID.md chat upload image). Jawaban multimodal: teks tetap mencari konteks (FAQ dulu, baru dokumen), gambar dilampirkan ke LLM-1.",
-        "security": [{ "userBearer": [] }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/ChatRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
             },
             "multipart/form-data": {
               "schema": {
@@ -1012,7 +1751,9 @@
                     "description": "jpg/png/webp, maksimal 5MB"
                   }
                 },
-                "required": ["image"]
+                "required": [
+                  "image"
+                ]
               }
             }
           }
@@ -1029,26 +1770,38 @@
                       "type": "string",
                       "example": "Jawaban berhasil dibuat"
                     },
-                    "data": { "$ref": "#/components/schemas/ChatResponse" }
+                    "data": {
+                      "$ref": "#/components/schemas/ChatResponse"
+                    }
                   }
                 }
               }
             }
           },
-          "502": { "description": "Gagal menghasilkan jawaban (LLM)" }
+          "502": {
+            "description": "Gagal menghasilkan jawaban (LLM)"
+          }
         }
       }
     },
     "/v1/chat/messages": {
       "post": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Alias kontrak DROID.md untuk POST /v1/chat",
-        "security": [{ "userBearer": [] }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/ChatRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
             }
           }
         },
@@ -1060,38 +1813,66 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/ChatResponse" }
+                    "data": {
+                      "$ref": "#/components/schemas/ChatResponse"
+                    }
                   }
                 }
               }
             }
           },
-          "502": { "description": "Gagal menghasilkan jawaban (LLM)" }
+          "502": {
+            "description": "Gagal menghasilkan jawaban (LLM)"
+          }
         }
       }
     },
     "/v1/chat/conversations": {
       "get": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Riwayat percakapan user login (terpaginasi untuk infinite scroll)",
         "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` {page, page_size, total, total_pages} (DROID.md). Tiap baris: {id, code, title, message, status, last_message_at, message_count} — item 11: `title` = kategori quick chat percakapan (dari quick_chat_id pesan pembuka; fallback: kategori dokumen/FAQ yang cocok dengan tag chat cepat; fallback terakhir: teks pembuka terpotong), `message` = nilai title lama (teks pesan pembuka, atau NAMA quick chat bila percakapan dimulai dari pintasan — tidak pernah '/xxx').",
-        "security": [{ "userBearer": [] }],
-        "parameters": [
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" }
+        "security": [
+          {
+            "userBearer": []
+          }
         ],
-        "responses": { "200": { "description": "ok + meta pagination" } }
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok + meta pagination"
+          }
+        }
       }
     },
     "/v1/chat/conversations/{id}": {
       "get": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
         "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional). Pesan diurut naik (created_at ASC) dalam window tetap 10 pesan — tanpa kursor respons = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). meta.page selalu 1; awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen dipetakan ulang ke documents.file_url yang masih hidup (item 3).",
-        "security": [{ "userBearer": [] }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/id" },
-          { "$ref": "#/components/parameters/last_message_id" }
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "$ref": "#/components/parameters/last_message_id"
+          }
         ],
         "responses": {
           "200": {
@@ -1109,27 +1890,49 @@
               }
             }
           },
-          "404": { "description": "Tidak ditemukan" }
+          "404": {
+            "description": "Tidak ditemukan"
+          }
         }
       },
       "delete": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Hapus percakapan milik user login",
         "description": "Menghapus percakapan beserta pesan dan sitasinya (cascade). Hanya pemilik yang bisa menghapus (DROID.md).",
-        "security": [{ "userBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "responses": {
-          "200": { "description": "Percakapan berhasil dihapus" },
-          "404": { "description": "Tidak ditemukan" }
+          "200": {
+            "description": "Percakapan berhasil dihapus"
+          },
+          "404": {
+            "description": "Tidak ditemukan"
+          }
         }
       }
     },
     "/v1/mobile/welcome": {
       "get": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Endpoint pertama percakapan baru (DROID.md path mobile Flutter)",
         "description": "Token eksternal C-Office (body {fullname, email, nik, userRole}, decode tanpa verifikasi ala coffice-chatbot) atau token internal user. Nama depan title-case dari fullname: \"ARIF RACHMAN\" → \"Halo, Arif! 👋\". Urutan tampil klien: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9); quick chat anak muncul setelah kategori diklik.",
-        "security": [{ "userBearer": [] }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok",
@@ -1138,7 +1941,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/WelcomeData" }
+                    "data": {
+                      "$ref": "#/components/schemas/WelcomeData"
+                    }
                   }
                 }
               }
@@ -1149,25 +1954,42 @@
     },
     "/v1/mobile/chat": {
       "post": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Kirim pesan dari aplikasi mobile (alur sama dengan /v1/chat)",
         "description": "Menerima JSON teks atau `multipart/form-data` dengan field `image` (jpg/png/webp maks 5MB) + `message` opsional (DROID.md chat upload image).",
-        "security": [{ "userBearer": [] }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/ChatRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
             },
             "multipart/form-data": {
               "schema": {
                 "type": "object",
                 "properties": {
-                  "conversation_id": { "type": "string" },
-                  "message": { "type": "string" },
-                  "image": { "type": "string", "format": "binary" }
+                  "conversation_id": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "image": {
+                    "type": "string",
+                    "format": "binary"
+                  }
                 },
-                "required": ["image"]
+                "required": [
+                  "image"
+                ]
               }
             }
           }
@@ -1180,69 +2002,134 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/ChatResponse" }
+                    "data": {
+                      "$ref": "#/components/schemas/ChatResponse"
+                    }
                   }
                 }
               }
             }
           },
-          "502": { "description": "Gagal menghasilkan jawaban (LLM)" }
+          "502": {
+            "description": "Gagal menghasilkan jawaban (LLM)"
+          }
         }
       }
     },
     "/v1/mobile/conversations": {
       "get": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Riwayat percakapan user (terpaginasi, identitas dari token mobile)",
         "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` (DROID.md infinite scroll). Baris sama dengan portal — item 11: `title` = kategori quick chat, `message` = teks pembuka / nama quick chat (bukan '/xxx').",
-        "security": [{ "userBearer": [] }],
-        "parameters": [
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" }
+        "security": [
+          {
+            "userBearer": []
+          }
         ],
-        "responses": { "200": { "description": "ok + meta pagination" } }
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok + meta pagination"
+          }
+        }
       }
     },
     "/v1/mobile/conversations/{id}": {
       "get": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
         "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional) — window tetap 10 pesan urut naik; tanpa kursor = 10 pesan terbaru, ID pesan acuan = 10 pesan lebih tua (window stabil, kebal pergeseran offset). Kursor sama dengan endpoint portal.",
-        "security": [{ "userBearer": [] }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/id" },
-          { "$ref": "#/components/parameters/last_message_id" }
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "$ref": "#/components/parameters/last_message_id"
+          }
         ],
         "responses": {
-          "200": { "description": "ok + meta pagination" },
-          "404": { "description": "Tidak ditemukan" }
+          "200": {
+            "description": "ok + meta pagination"
+          },
+          "404": {
+            "description": "Tidak ditemukan"
+          }
         }
       },
       "delete": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Hapus percakapan milik user (identitas dari token mobile)",
         "description": "Cascade menghapus pesan + sitasi (DROID.md).",
-        "security": [{ "userBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "responses": {
-          "200": { "description": "Percakapan berhasil dihapus" },
-          "404": { "description": "Tidak ditemukan" }
+          "200": {
+            "description": "Percakapan berhasil dihapus"
+          },
+          "404": {
+            "description": "Tidak ditemukan"
+          }
         }
       }
     },
     "/v1/admin/documents": {
       "get": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Daftar dokumen (filter search/category_id/status)",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" },
-          { "name": "search", "in": "query", "schema": { "type": "string" } },
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "category_id",
             "in": "query",
-            "schema": { "type": "string", "format": "uuid" }
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           },
           {
             "name": "status",
@@ -1269,9 +2156,13 @@
                   "properties": {
                     "data": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/Document" }
+                      "items": {
+                        "$ref": "#/components/schemas/Document"
+                      }
                     },
-                    "meta": { "$ref": "#/components/schemas/Meta" }
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
                   }
                 }
               }
@@ -1280,23 +2171,45 @@
         }
       },
       "post": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Upload dokumen (multipart, maks 25MB: pdf/doc/docx/xls/xlsx/txt)",
         "description": "Upload ke Cloudinary → status PERLU_DIPROSES + baris ingest_jobs(ANTRE) → job ke antrean Redis → worker ingest (di dalam cilo-api) memproses hingga AKTIF/GAGAL. Respons langsung berisi objek dokumen (tanpa pembungkus).",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": ["file", "title"],
+                "required": [
+                  "file",
+                  "title"
+                ],
                 "properties": {
-                  "file": { "type": "string", "format": "binary" },
-                  "title": { "type": "string" },
-                  "category_id": { "type": "string", "format": "uuid" },
-                  "version": { "type": "string", "example": "v1.0" },
-                  "description": { "type": "string" }
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "category_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "version": {
+                    "type": "string",
+                    "example": "v1.0"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
                 }
               }
             }
@@ -1310,63 +2223,128 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/Document" }
+                    "data": {
+                      "$ref": "#/components/schemas/Document"
+                    }
                   }
                 }
               }
             }
           },
-          "503": { "description": "Cloudinary belum dikonfigurasi" }
+          "503": {
+            "description": "Cloudinary belum dikonfigurasi"
+          }
         }
       }
     },
     "/v1/admin/documents/{id}": {
       "get": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Detail dokumen",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "responses": {
-          "200": { "description": "ok" },
-          "404": { "description": "Tidak ditemukan" }
+          "200": {
+            "description": "ok"
+          },
+          "404": {
+            "description": "Tidak ditemukan"
+          }
         }
       },
       "put": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Ubah metadata dokumen (tanpa file)",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "properties": {
-                  "title": { "type": "string" },
-                  "description": { "type": "string" },
-                  "category_id": { "type": "string", "format": "uuid" },
-                  "version": { "type": "string" }
+                  "title": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "category_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
                 }
               }
             }
           }
         },
-        "responses": { "200": { "description": "ok" } }
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       },
       "delete": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Hapus dokumen (soft delete + hapus aset Cloudinary)",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
-        "responses": { "200": { "description": "ok" } }
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       }
     },
     "/v1/admin/documents/{id}/reindex": {
       "post": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Indeks ulang dokumen (hapus chunks lama → job baru)",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok",
@@ -1378,7 +2356,10 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "document_id": { "type": "string", "format": "uuid" },
+                        "document_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
                         "status": {
                           "type": "string",
                           "example": "PERLU_DIPROSES"
@@ -1395,79 +2376,175 @@
     },
     "/v1/admin/faqs": {
       "get": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Daftar FAQ (+search/status)",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" },
-          { "name": "search", "in": "query", "schema": { "type": "string" } },
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "status",
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["AKTIF", "PERLU_TINJAUAN", "NONAKTIF"]
+              "enum": [
+                "AKTIF",
+                "PERLU_TINJAUAN",
+                "NONAKTIF"
+              ]
             }
           }
         ],
-        "responses": { "200": { "description": "ok" } }
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       },
       "post": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Buat FAQ (embedding dibuat via LLM-2)",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/FaqPayload" }
+              "schema": {
+                "$ref": "#/components/schemas/FaqPayload"
+              }
             }
           }
         },
-        "responses": { "201": { "description": "FAQ dibuat" } }
+        "responses": {
+          "201": {
+            "description": "FAQ dibuat"
+          }
+        }
       }
     },
     "/v1/admin/faqs/{id}": {
       "get": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Detail FAQ",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
-        "responses": { "200": { "description": "ok" } }
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       },
       "put": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Ubah FAQ (embedding diperbarui bila question/answer berubah)",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/FaqPayload" }
+              "schema": {
+                "$ref": "#/components/schemas/FaqPayload"
+              }
             }
           }
         },
-        "responses": { "200": { "description": "ok" } }
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       },
       "delete": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Hapus FAQ",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
-        "responses": { "200": { "description": "ok" } }
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       }
     },
     "/v1/admin/conversations": {
       "get": {
-        "tags": ["Admin • Conversations"],
+        "tags": [
+          "Admin • Conversations"
+        ],
         "summary": "Daftar percakapan (+search pada kode/nama/NIK)",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" },
-          { "name": "search", "in": "query", "schema": { "type": "string" } }
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -1479,9 +2556,13 @@
                   "properties": {
                     "data": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/Conversation" }
+                      "items": {
+                        "$ref": "#/components/schemas/Conversation"
+                      }
                     },
-                    "meta": { "$ref": "#/components/schemas/Meta" }
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
                   }
                 }
               }
@@ -1492,10 +2573,20 @@
     },
     "/v1/admin/conversations/{id}": {
       "get": {
-        "tags": ["Admin • Conversations"],
+        "tags": [
+          "Admin • Conversations"
+        ],
         "summary": "Transkrip percakapan",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok",
@@ -1517,35 +2608,68 @@
     },
     "/v1/admin/audit-logs": {
       "get": {
-        "tags": ["Admin • Audit Logs"],
+        "tags": [
+          "Admin • Audit Logs"
+        ],
         "summary": "Jejak aksi admin",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" },
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          },
           {
             "name": "module",
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["PERCAKAPAN", "KNOWLEDGE_BASE", "PENGATURAN", "SISTEM"]
+              "enum": [
+                "PERCAKAPAN",
+                "KNOWLEDGE_BASE",
+                "PENGATURAN",
+                "SISTEM"
+              ]
             }
           },
-          { "name": "action", "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "action",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "result",
             "in": "query",
-            "schema": { "type": "string", "enum": ["BERHASIL", "GAGAL"] }
+            "schema": {
+              "type": "string",
+              "enum": [
+                "BERHASIL",
+                "GAGAL"
+              ]
+            }
           },
           {
             "name": "start",
             "in": "query",
-            "schema": { "type": "string", "format": "date" }
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
           },
           {
             "name": "end",
             "in": "query",
-            "schema": { "type": "string", "format": "date" }
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
           }
         ],
         "responses": {
@@ -1558,9 +2682,13 @@
                   "properties": {
                     "data": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/AuditLog" }
+                      "items": {
+                        "$ref": "#/components/schemas/AuditLog"
+                      }
                     },
-                    "meta": { "$ref": "#/components/schemas/Meta" }
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
                   }
                 }
               }
@@ -1571,12 +2699,22 @@
     },
     "/v1/admin/categories": {
       "get": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Daftar kategori",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" }
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          }
         ],
         "responses": {
           "200": {
@@ -1588,9 +2726,13 @@
                   "properties": {
                     "data": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/Category" }
+                      "items": {
+                        "$ref": "#/components/schemas/Category"
+                      }
                     },
-                    "meta": { "$ref": "#/components/schemas/Meta" }
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
                   }
                 }
               }
@@ -1599,62 +2741,124 @@
         }
       },
       "post": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Buat kategori (kode otomatis KAT-00x bila kosong)",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/CategoryPayload" }
+              "schema": {
+                "$ref": "#/components/schemas/CategoryPayload"
+              }
             }
           }
         },
         "responses": {
-          "201": { "description": "ok" },
-          "409": { "description": "Nama/kode sudah dipakai" }
+          "201": {
+            "description": "ok"
+          },
+          "409": {
+            "description": "Nama/kode sudah dipakai"
+          }
         }
       }
     },
     "/v1/admin/categories/{id}": {
       "get": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Detail kategori",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
-        "responses": { "200": { "description": "ok" } }
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       },
       "put": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Ubah kategori",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/CategoryPayload" }
+              "schema": {
+                "$ref": "#/components/schemas/CategoryPayload"
+              }
             }
           }
         },
-        "responses": { "200": { "description": "ok" } }
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       },
       "delete": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Hapus kategori (409 bila masih dipakai dokumen/FAQ)",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "responses": {
-          "200": { "description": "ok" },
-          "409": { "description": "Kategori masih dipakai" }
+          "200": {
+            "description": "ok"
+          },
+          "409": {
+            "description": "Kategori masih dipakai"
+          }
         }
       }
     },
     "/v1/admin/quick-chats": {
       "get": {
-        "tags": ["Admin • Quick Chats"],
+        "tags": [
+          "Admin • Quick Chats"
+        ],
         "summary": "Daftar chat cepat",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok (array tanpa meta)",
@@ -1665,7 +2869,9 @@
                   "properties": {
                     "data": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/QuickChat" }
+                      "items": {
+                        "$ref": "#/components/schemas/QuickChat"
+                      }
                     }
                   }
                 }
@@ -1675,52 +2881,100 @@
         }
       },
       "post": {
-        "tags": ["Admin • Quick Chats"],
+        "tags": [
+          "Admin • Quick Chats"
+        ],
         "summary": "Buat chat cepat (shortcut opsional, unik, diawali /)",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/QuickChatPayload" }
+              "schema": {
+                "$ref": "#/components/schemas/QuickChatPayload"
+              }
             }
           }
         },
         "responses": {
-          "201": { "description": "ok" },
-          "409": { "description": "Pintasan sudah dipakai" }
+          "201": {
+            "description": "ok"
+          },
+          "409": {
+            "description": "Pintasan sudah dipakai"
+          }
         }
       }
     },
     "/v1/admin/quick-chats/{id}": {
       "put": {
-        "tags": ["Admin • Quick Chats"],
+        "tags": [
+          "Admin • Quick Chats"
+        ],
         "summary": "Ubah chat cepat",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/QuickChatPayload" }
+              "schema": {
+                "$ref": "#/components/schemas/QuickChatPayload"
+              }
             }
           }
         },
-        "responses": { "200": { "description": "ok" } }
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       },
       "delete": {
-        "tags": ["Admin • Quick Chats"],
+        "tags": [
+          "Admin • Quick Chats"
+        ],
         "summary": "Hapus chat cepat",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
-        "responses": { "200": { "description": "ok" } }
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       }
     },
     "/v1/admin/quick-chat-categories": {
       "get": {
-        "tags": ["Admin • Quick Chat Categories"],
+        "tags": [
+          "Admin • Quick Chat Categories"
+        ],
         "summary": "Daftar kategori chat cepat (tag filter Master Chat Cepat)",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok (array tanpa meta)",
@@ -1743,9 +2997,15 @@
         }
       },
       "post": {
-        "tags": ["Admin • Quick Chat Categories"],
+        "tags": [
+          "Admin • Quick Chat Categories"
+        ],
         "summary": "Buat kategori chat cepat",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1757,17 +3017,31 @@
           }
         },
         "responses": {
-          "201": { "description": "ok" },
-          "409": { "description": "Nama sudah dipakai" }
+          "201": {
+            "description": "ok"
+          },
+          "409": {
+            "description": "Nama sudah dipakai"
+          }
         }
       }
     },
     "/v1/admin/quick-chat-categories/{id}": {
       "put": {
-        "tags": ["Admin • Quick Chat Categories"],
+        "tags": [
+          "Admin • Quick Chat Categories"
+        ],
         "summary": "Ubah kategori chat cepat",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1777,24 +3051,48 @@
             }
           }
         },
-        "responses": { "200": { "description": "ok" } }
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       },
       "delete": {
-        "tags": ["Admin • Quick Chat Categories"],
+        "tags": [
+          "Admin • Quick Chat Categories"
+        ],
         "summary": "Hapus kategori chat cepat (409 bila masih dipakai)",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "responses": {
-          "200": { "description": "ok" },
-          "409": { "description": "Masih dipakai chat cepat" }
+          "200": {
+            "description": "ok"
+          },
+          "409": {
+            "description": "Masih dipakai chat cepat"
+          }
         }
       }
     },
     "/v1/admin/settings": {
       "get": {
-        "tags": ["Admin • Settings"],
+        "tags": [
+          "Admin • Settings"
+        ],
         "summary": "Pengaturan sistem (baris tunggal system_settings)",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok",
@@ -1803,7 +3101,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/SystemSettings" }
+                    "data": {
+                      "$ref": "#/components/schemas/SystemSettings"
+                    }
                   }
                 }
               }
@@ -1812,14 +3112,22 @@
         }
       },
       "put": {
-        "tags": ["Admin • Settings"],
+        "tags": [
+          "Admin • Settings"
+        ],
         "summary": "Perbarui pengaturan sistem",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/SettingsUpdateRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/SettingsUpdateRequest"
+              }
             }
           }
         },
@@ -1831,7 +3139,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/SystemSettings" }
+                    "data": {
+                      "$ref": "#/components/schemas/SystemSettings"
+                    }
                   }
                 }
               }
@@ -1842,9 +3152,15 @@
     },
     "/v1/admin/dashboard": {
       "get": {
-        "tags": ["Admin • Dashboard"],
+        "tags": [
+          "Admin • Dashboard"
+        ],
         "summary": "Metrik dashboard",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok",
@@ -1853,7 +3169,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/DashboardData" }
+                    "data": {
+                      "$ref": "#/components/schemas/DashboardData"
+                    }
                   }
                 }
               }
@@ -1864,16 +3182,32 @@
     },
     "/v1/admin/notifications": {
       "get": {
-        "tags": ["Admin • Notifications"],
+        "tags": [
+          "Admin • Notifications"
+        ],
         "summary": "Daftar notifikasi",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "parameters": [
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" },
+          {
+            "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          },
           {
             "name": "unread",
             "in": "query",
-            "schema": { "type": "string", "enum": ["1", "true"] },
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "true"
+              ]
+            },
             "description": "Hanya yang belum dibaca"
           }
         ],
@@ -1885,7 +3219,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/NotificationList" }
+                    "data": {
+                      "$ref": "#/components/schemas/NotificationList"
+                    }
                   }
                 }
               }
@@ -1896,9 +3232,15 @@
     },
     "/v1/admin/notifications/unread-count": {
       "get": {
-        "tags": ["Admin • Notifications"],
+        "tags": [
+          "Admin • Notifications"
+        ],
         "summary": "Jumlah belum dibaca",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok",
@@ -1909,7 +3251,11 @@
                   "properties": {
                     "data": {
                       "type": "object",
-                      "properties": { "unread": { "type": "integer" } }
+                      "properties": {
+                        "unread": {
+                          "type": "integer"
+                        }
+                      }
                     }
                   }
                 }
@@ -1921,29 +3267,59 @@
     },
     "/v1/admin/notifications/read-all": {
       "put": {
-        "tags": ["Admin • Notifications"],
+        "tags": [
+          "Admin • Notifications"
+        ],
         "summary": "Tandai semua dibaca",
-        "security": [{ "adminBearer": [] }],
-        "responses": { "200": { "description": "ok" } }
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
       }
     },
     "/v1/admin/notifications/{id}/read": {
       "put": {
-        "tags": ["Admin • Notifications"],
+        "tags": [
+          "Admin • Notifications"
+        ],
         "summary": "Tandai satu dibaca",
-        "security": [{ "adminBearer": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/id" }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
         "responses": {
-          "200": { "description": "ok" },
-          "404": { "description": "Tidak ditemukan" }
+          "200": {
+            "description": "ok"
+          },
+          "404": {
+            "description": "Tidak ditemukan"
+          }
         }
       }
     },
     "/v1/admin/worker": {
       "get": {
-        "tags": ["Admin • Worker"],
+        "tags": [
+          "Admin • Worker"
+        ],
         "summary": "Statistik worker ingest (menyatu di cilo-api)",
-        "security": [{ "adminBearer": [] }],
+        "security": [
+          {
+            "adminBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "ok",
@@ -1952,11 +3328,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "data": { "$ref": "#/components/schemas/WorkerStatus" }
+                    "data": {
+                      "$ref": "#/components/schemas/WorkerStatus"
+                    }
                   }
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/chat/topics/{category_id}": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Respons topik kategori quick chat yang dipilih (DROID.md conversations item 1)",
+        "description": "Balasan bot saat user memilih chip KATEGORI quick chat (mis. \"Peraturan Undang-Undang\") — disediakan backend, bukan expand inline. Kategori punya quick chat: dua bubble — sapaan \"Halo, <Nama Depan>! Siap, seputar <Kategori> ya 😊🚆\" lalu bubble quick_chats \"Kamu dapat menanyakan <A>, <B>, hingga <C>:\" disertai chip quick chat kategori tersebut. Kategori tanpa quick chat: dua bubble teks saja (sapaan + ajakan terbuka). UUID nil (00000000-0000-0000-0000-000000000000) mengarah ke grup sintetis \"Lainnya\" (chat cepat tanpa kategori). Respons tidak menyimpan baris pesan.",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/category_id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/TopicResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ID kategori tidak valid (bukan UUID)"
+          },
+          "404": {
+            "description": "Kategori quick chat tidak ditemukan"
+          }
+        }
+      }
+    },
+    "/v1/mobile/topics/{category_id}": {
+      "get": {
+        "tags": [
+          "Mobile"
+        ],
+        "summary": "Respons topik kategori quick chat yang dipilih (DROID.md conversations item 1)",
+        "description": "Balasan bot saat user memilih chip KATEGORI quick chat (mis. \"Peraturan Undang-Undang\") — disediakan backend, bukan expand inline. Kategori punya quick chat: dua bubble — sapaan \"Halo, <Nama Depan>! Siap, seputar <Kategori> ya 😊🚆\" lalu bubble quick_chats \"Kamu dapat menanyakan <A>, <B>, hingga <C>:\" disertai chip quick chat kategori tersebut. Kategori tanpa quick chat: dua bubble teks saja (sapaan + ajakan terbuka). UUID nil (00000000-0000-0000-0000-000000000000) mengarah ke grup sintetis \"Lainnya\" (chat cepat tanpa kategori). Respons tidak menyimpan baris pesan.",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/category_id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/TopicResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ID kategori tidak valid (bukan UUID)"
+          },
+          "404": {
+            "description": "Kategori quick chat tidak ditemukan"
           }
         }
       }

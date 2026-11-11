@@ -3,9 +3,11 @@
 import { useEffect, useState } from "react";
 import { useWelcome } from "@/features/web/hooks/useWelcome";
 import { useSession } from "@/features/web/hooks/useSession";
+import type { QuickChatGroup } from "@/types";
 import { CiloAvatar } from "./CiloAvatar";
 import { QuickChatChips } from "./QuickChatChips";
 import { QuickChatGroupsBlock } from "./QuickChatGroupsBlock";
+import { TypingIndicator } from "./TypingIndicator";
 import { firstName } from "@/utils/helpers";
 
 /** Compact bouncing-dots bubble for the staged welcome reveal. */
@@ -35,8 +37,14 @@ function StagedDots() {
  */
 export function WelcomeState({
   onPickPrompt,
+  onPickGroup,
+  sending = false,
 }: {
   onPickPrompt: (prompt: string) => void;
+  /** Opens a quick-chat category via the backend topic bubbles. */
+  onPickGroup: (group: QuickChatGroup) => void;
+  /** True while a topic pick is being answered (typing dots). */
+  sending?: boolean;
 }) {
   const user = useSession((state) => state.user);
   const { greeting, intro, chips, groups, loading } = useWelcome();
@@ -95,7 +103,11 @@ export function WelcomeState({
             Coba tanyakan
           </p>
           {groups.length > 0 ? (
-            <QuickChatGroupsBlock groups={groups} onPickPrompt={onPickPrompt} title="" />
+            <QuickChatGroupsBlock
+              groups={groups}
+              onPickGroup={onPickGroup}
+              title=""
+            />
           ) : (
             <QuickChatChips
               chips={chips}
@@ -104,6 +116,14 @@ export function WelcomeState({
               onPick={(chat) => onPickPrompt(chat.title)}
             />
           )}
+        </div>
+      )}
+
+      {/* Picking a category asks the backend for the topic bubbles
+          (DROID.md conversations item 1) — show the typing dots meanwhile. */}
+      {!loading && sending && (
+        <div className="mt-6 flex w-full justify-start pl-4">
+          <TypingIndicator />
         </div>
       )}
     </div>

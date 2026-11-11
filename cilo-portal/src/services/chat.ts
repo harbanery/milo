@@ -4,6 +4,7 @@ import type {
   ChatResponse,
   ConversationDetail,
   ConversationSummary,
+  TopicResponse,
 } from "@/types";
 
 export interface SendMessagePayload {
@@ -38,6 +39,20 @@ export const chatService = {
     form.append("image", payload.image);
     return unwrap(
       http.post<ChatResponse, ApiEnvelope<ChatResponse>>("/chat", form),
+    );
+  },
+
+  /**
+   * GET /v1/chat/topics/:categoryId — the backend-served bot reply for a
+   * picked quick-chat CATEGORY chip (DROID.md conversations item 1): two
+   * bubbles; the second carries the category's quick chats as chips when it
+   * has any, otherwise both are text only.
+   */
+  topic(categoryId: string) {
+    return unwrap(
+      http.get<TopicResponse, ApiEnvelope<TopicResponse>>(
+        `/chat/topics/${categoryId}`,
+      ),
     );
   },
 

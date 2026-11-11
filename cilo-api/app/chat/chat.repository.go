@@ -57,6 +57,14 @@ type ChatRepository interface {
 	// ListQuickChatCategories returns the Master Chat Cepat categories in
 	// canonical chip order (two-level quick chat, item 9).
 	ListQuickChatCategories() ([]entity.QuickChatCategory, error)
+	// FindQuickChatCategoryByID loads one Master Chat Cepat category; used to
+	// open a topic (DROID.md conversations item 1: picking a category chip
+	// makes the backend answer with the topic bubbles).
+	FindQuickChatCategoryByID(id uuid.UUID) (*entity.QuickChatCategory, error)
+	// ListActiveQuickChatsByCategoryID returns the active quick chats of one
+	// Master Chat Cepat category in chip order (DROID.md conversations item
+	// 1: the topic bubbles embed the category's quick chats when any exist).
+	ListActiveQuickChatsByCategoryID(categoryID uuid.UUID) ([]entity.QuickChat, error)
 	// ListActiveQuickChatsByTagMatch returns active quick chats whose Master
 	// Chat Cepat tag (quick_chat_categories.name) matches the given category
 	// name. quick_chats.category_id references quick_chat_categories, NOT
@@ -354,6 +362,27 @@ func (r *chatRepository) ListQuickChatCategories() ([]entity.QuickChatCategory, 
 	categories := []entity.QuickChatCategory{}
 	err := r.DB.Order("sort_order ASC, name ASC").Find(&categories).Error
 	return categories, err
+}
+
+// FindQuickChatCategoryByID loads one Master Chat Cepat category row.
+func (r *chatRepository) FindQuickChatCategoryByID(id uuid.UUID) (*entity.QuickChatCategory, error) {
+	category := new(entity.QuickChatCategory)
+	if err := r.DB.Where("id = ?", id).First(category).Error; err != nil {
+		return nil, err
+	}
+	return category, nil
+}
+
+// ListActiveQuickChatsByCategoryID returns the active quick chats of one
+// Master Chat Cepat category, oldest first (the canonical chip order).
+func (r *chatRepository) ListActiveQuickChatsByCategoryID(categoryID uuid.UUID) ([]entity.QuickChat, error) {
+	quickChats := []entity.QuickChat{}
+	err := r.DB.
+		Preload("Category").
+		Where("status = ? AND category_id = ?", entity.QuickChatActive, categoryID).
+		Order("created_at ASC").
+		Find(&quickChats).Error
+	return quickChats, err
 }
 
 // ListActiveQuickChatsByTagMatch returns the active quick chats tagged with a
