@@ -1,0 +1,69 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 3348 >>
+stream
+BT /F2 18 Tf 1 0 0 1 50 776.0 Tm (PANDUAN CTOD) Tj ET
+BT /F2 11 Tf 1 0 0 1 50 760.0 Tm (Commuter Train Operation Data - Sistem Data Operasi KAI Commuter) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 740.0 Tm (CTOD \(Commuter Train Operation Data\) adalah sistem data operasi KAI Commuter yang menghimpun) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 720.0 Tm (rencana dan realisasi perjalanan kereta commuter menjadi satu sumber data untuk melapor, memantau,) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 700.0 Tm (dan mengevaluasi layanan. Panduan satu halaman ini merangkum pengertian, data yang dikelola, manfaat) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 680.0 Tm (bagi pegawai, serta ketentuan aksesnya.) Tj ET
+BT /F2 12 Tf 1 0 0 1 50 658.0 Tm (1. Pengertian) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 644.0 Tm (CTOD mencatat data operasi perjalanan secara terstruktur: jadwal \(grafik perjalanan kereta\) beserta) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 630.0 Tm (realisasinya, ketepatan waktu, ketersediaan armada dan rangkaian, serta insiden dan gangguan operasi.) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 610.0 Tm (Data CTOD menjadi acuan tunggal laporan kinerja operasi harian serta bahan evaluasi layanan berkala bagi) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 590.0 Tm (stasiun, depot, pusat pengendalian operasi, dan manajemen.) Tj ET
+BT /F2 12 Tf 1 0 0 1 50 568.0 Tm (2. Data yang Dikelola) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 554.0 Tm (Jadwal operasi \(grafik perjalanan kereta\) beserta perubahan harian yang berlaku pada hari berjalan.) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 540.0 Tm (Realisasi perjalanan per rangkaian: waktu keberangkatan, waktu kedatangan, dan simpangan jadwal) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 526.0 Tm (terhadap rencana.) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 512.0 Tm (Ketepatan waktu layanan, ketersediaan armada dan rangkaian cadangan, serta catatan insiden dan) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 498.0 Tm (gangguan beserta penanganannya.) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 478.0 Tm (Rekap harian, mingguan, dan bulanan yang diarsipkan sebagai bahan evaluasi kinerja dan rapat operasi.) Tj ET
+BT /F2 12 Tf 1 0 0 1 50 456.0 Tm (3. Manfaat bagi Pegawai) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 442.0 Tm (Laporan harian tersusun otomatis dari data operasi sehingga pencatatan manual ganda berkurang.) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 428.0 Tm (Menjadi dasar evaluasi kinerja layanan dan bahan rapat operasi harian antarunit kerja.) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 408.0 Tm (Rujukan cepat saat gangguan: riwayat kejadian dan penanganannya dapat ditelusuri kapan saja.) Tj ET
+BT /F2 12 Tf 1 0 0 1 50 386.0 Tm (4. Akses dan Ketentuan) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 372.0 Tm (Pegawai mengakses CTOD melalui portal internal sesuai hak akses jabatan; laporan stasiun dan pusat) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 358.0 Tm (pengendalian operasi direkap otomatis ke dalam sistem.) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 344.0 Tm (Permintaan data khusus diajukan ke pengelola CTOD di Pusat Pengendalian Operasi; data operasi bersifat) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 330.0 Tm (internal dan tidak boleh disebar tanpa izin.) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 310.0 Tm (Pencatatan dilakukan secara real-time oleh petugas berwenang; setiap koreksi data dilakukan melalui) Tj ET
+BT /F1 10 Tf 1 0 0 1 50 290.0 Tm (mekanisme koreksi yang tercatat dan dapat diaudit.) Tj ET
+BT /F1 9 Tf 1 0 0 1 50 268.0 Tm (Panduan ringkas CTOD untuk pegawai KAI Commuter \(dokumen pengetahuan awal Cilo\).) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Title (Panduan CTOD KAI Commuter) /Producer (cilo seed generator) >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000212 00000 n 
+0000000314 00000 n 
+0000000450 00000 n 
+0000003850 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R /Info 7 0 R >>
+startxref
+3938
+%%EOF

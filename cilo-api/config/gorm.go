@@ -199,8 +199,9 @@ func needsSchemaReset(db *gorm.DB) bool {
 }
 
 func seedDatabase(db *gorm.DB, viper *viper.Viper, redis *redis.Client, log *logrus.Logger) {
-	// DROID.md seed kategori "Time Management": take out everything outside
-	// the Time Management seed set first, then (re)create the seed rows.
+	// DROID.md seed kategori "Time Management", "Peraturan Perusahaan", dan
+	// "CTOD" (Time Management is NOT taken out): remove everything outside
+	// the seed set first, then (re)create the seed rows.
 	seedKnowledgeBaseCleanup(db, log)
 	seedAdminUser(db, viper, log)
 	seedSystemSettings(db, log)
@@ -289,10 +290,15 @@ func seedSystemSettings(db *gorm.DB, log *logrus.Logger) {
 }
 
 func seedCategories(db *gorm.DB, log *logrus.Logger) {
-	// DROID.md seed kategori "Time Management": the only seeded category. It
-	// is also the is_default contact card for the fallback flow.
+	// DROID.md seed kategori "Time Management", "Peraturan Perusahaan", dan
+	// "CTOD". Time Management stays the is_default contact card for the
+	// fallback flow; the two new categories pair 1:1 with their knowledge
+	// documents ("Peraturan Perusahaan" has no FAQ/quick chat, "CTOD" has
+	// FAQs where one is PERLU_TINJAUAN).
 	defaults := []entity.Category{
 		{Code: "KAT-005", Name: "Time Management", ContactName: "Bagian Pengembangan SDM", Phone: "0812-3456-7895", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Panduan dan konsultasi manajemen waktu kerja.", Status: entity.CategoryActive, Color: "#7c3aed", Icon: "clock", IsDefault: true},
+		{Code: "KAT-006", Name: "Peraturan Perusahaan", ContactName: "Bagian Hukum & Hubungan Industrial", Phone: "0812-3456-7896", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Konsultasi PKWT, cuti, lembur, dan pesangon (ringkasan UU 27/2026).", Status: entity.CategoryActive, Color: "#b91c1c", Icon: "gavel", IsDefault: false},
+		{Code: "KAT-007", Name: "CTOD", ContactName: "Pusat Pengendalian Operasi", Phone: "0812-3456-7897", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Pengelolaan data operasi dan CTOD KAI Commuter.", Status: entity.CategoryActive, Color: "#0ea5e9", Icon: "train", IsDefault: false},
 	}
 
 	for i := range defaults {
@@ -311,11 +317,16 @@ func seedCategories(db *gorm.DB, log *logrus.Logger) {
 }
 
 func seedQuickChatCategories(db *gorm.DB, log *logrus.Logger) {
-	// DROID.md seed kategori "Time Management": the only seeded Master Chat
-	// Cepat tag (paired with the KAT-005 category above so the success-path
-	// quick-chat block matches by name).
+	// DROID.md seed kategori "Time Management", "Peraturan Perusahaan", dan
+	// "CTOD": the seeded Master Chat Cepat tags (each paired with the
+	// same-named KAT-00x category above so the success-path quick-chat block
+	// matches by name). "Peraturan Perusahaan" deliberately has NO quick
+	// chats (DROID.md item 4): its chip opens the topic invitation and the
+	// user directly asks, answered with document citations.
 	defaults := []entity.QuickChatCategory{
 		{Name: "Time Management", SortOrder: 1},
+		{Name: "Peraturan Perusahaan", SortOrder: 2},
+		{Name: "CTOD", SortOrder: 3},
 	}
 
 	for i := range defaults {
@@ -333,9 +344,8 @@ func seedQuickChatCategories(db *gorm.DB, log *logrus.Logger) {
 	log.Info("default quick chat categories are available")
 }
 
-// tmQuickChatSeeds is the single source of the Time Management quick-chat
-// seed set (DROID.md seed kategori "Time Management", isi quick chat bebas);
-// the boot cleanup keeps exactly these shortcuts.
+// tmQuickChatSeeds is the Time Management quick-chat seed set (DROID.md seed
+// kategori "Time Management", isi quick chat bebas).
 var tmQuickChatSeeds = []entity.QuickChat{
 	{Title: "Ringkasan Time Management", Shortcut: "/tm-ringkas", Message: "Apa itu time management dan apa saja prinsip utamanya?"},
 	{Title: "Matriks Eisenhower", Shortcut: "/tm-eisenhower", Message: "Bagaimana cara menggunakan matriks Eisenhower untuk menyusun prioritas tugas?"},
@@ -343,23 +353,53 @@ var tmQuickChatSeeds = []entity.QuickChat{
 	{Title: "Aturan Dua Menit", Shortcut: "/tm-dua-menit", Message: "Apa itu aturan dua menit dalam manajemen waktu?"},
 }
 
-func tmQuickChatShortcuts() []string {
-	shortcuts := make([]string, 0, len(tmQuickChatSeeds))
-	for i := range tmQuickChatSeeds {
-		shortcuts = append(shortcuts, tmQuickChatSeeds[i].Shortcut)
+// ctodQuickChatSeeds is the CTOD quick-chat seed set (DROID.md seed kategori
+// "CTOD", isi quick chat bebas; questions mirror the CTOD FAQs so the RAG
+// flow answers them from the one-page CTOD guide).
+var ctodQuickChatSeeds = []entity.QuickChat{
+	{Title: "Apa itu CTOD?", Shortcut: "/ctod-apa", Message: "Apa itu CTOD?"},
+	{Title: "Data di CTOD", Shortcut: "/ctod-data", Message: "Data apa saja yang dikelola CTOD?"},
+	{Title: "Akses CTOD", Shortcut: "/ctod-akses", Message: "Bagaimana cara pegawai mengakses data CTOD?"},
+}
+
+// seedQuickChatSeedsAll pairs every quick-chat seed set with its Master Chat
+// Cepat tag. "Peraturan Perusahaan" is intentionally absent (DROID.md item 4:
+// no quick chats, only the quick-chat category).
+func seedQuickChatSeedsAll() []struct {
+	category string
+	chats    []entity.QuickChat
+} {
+	return []struct {
+		category string
+		chats    []entity.QuickChat
+	}{
+		{category: tmCategoryName, chats: tmQuickChatSeeds},
+		{category: ctodCategoryName, chats: ctodQuickChatSeeds},
+	}
+}
+
+// seedQuickChatShortcutsAll lists every seeded shortcut; the boot cleanup
+// keeps exactly these quick chats.
+func seedQuickChatShortcutsAll() []string {
+	var shortcuts []string
+	for _, set := range seedQuickChatSeedsAll() {
+		for i := range set.chats {
+			shortcuts = append(shortcuts, set.chats[i].Shortcut)
+		}
 	}
 	return shortcuts
 }
 
 func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
-	timeManagementID := quickChatCategoryID(db, tmCategoryName)
-
-	defaults := make([]entity.QuickChat, 0, len(tmQuickChatSeeds))
-	for i := range tmQuickChatSeeds {
-		seed := tmQuickChatSeeds[i]
-		seed.CategoryID = timeManagementID
-		seed.Status = entity.QuickChatActive
-		defaults = append(defaults, seed)
+	defaults := make([]entity.QuickChat, 0, len(seedQuickChatShortcutsAll()))
+	for _, set := range seedQuickChatSeedsAll() {
+		categoryID := quickChatCategoryID(db, set.category)
+		for i := range set.chats {
+			seed := set.chats[i]
+			seed.CategoryID = categoryID
+			seed.Status = entity.QuickChatActive
+			defaults = append(defaults, seed)
+		}
 	}
 
 	// Match on the (partial-unique) shortcut, not the title, so a renamed
@@ -387,9 +427,8 @@ func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
 	log.Info("default quick chats are available")
 }
 
-// tmFaqSeeds is the single source of the Time Management FAQ seed set
-// (DROID.md seed kategori "Time Management", isi FAQ bebas); the boot
-// cleanup keeps exactly these questions. Answers quote the bundled one-page
+// tmFaqSeeds is the Time Management FAQ seed set (DROID.md seed kategori
+// "Time Management", isi FAQ bebas); answers quote the bundled one-page
 // guide (Panduan Time Management untuk Karyawan).
 var tmFaqSeeds = []entity.Faq{
 	{
@@ -422,14 +461,80 @@ func tmFaqQuestions() []string {
 	return questions
 }
 
-// seedFaqs registers the Time Management knowledge-base FAQs (DROID.md seed
-// kategori "Time Management"). Embedding runs best-effort via LLM-2 at boot:
-// a successfully embedded FAQ is AKTIF immediately; without a Gemini key (or
-// on failure) the row is stored as PERLU_TINJAUAN so an admin can review and
-// re-save it from the admin UI (which re-embeds). Idempotent by question.
+// ctodFaqSeed marks whether a CTOD FAQ must STAY PERLU_TINJAUAN even after a
+// successful LLM-2 embedding (DROID.md item 3: "untuk CTOD, faqnya ada yang
+// perlu tinjauan") — the admin review workflow decides when to activate it.
+// PERLU_TINJAUAN FAQs are still vector-searched (chat item 1), so they cite
+// while awaiting review.
+type ctodFaqSeed struct {
+	faq         entity.Faq
+	needsReview bool
+}
+
+// ctodFaqSeeds is the CTOD FAQ seed set (DROID.md: "data faq tidak terlalu
+// banyak"). Answers quote the bundled one-page Panduan CTOD KAI Commuter.
+var ctodFaqSeeds = []ctodFaqSeed{
+	{
+		faq: entity.Faq{
+			Question: "Apa itu CTOD?",
+			Answer:   "CTOD (Commuter Train Operation Data) adalah sistem data operasi KAI Commuter yang mencatat jadwal (grafik perjalanan kereta), realisasi perjalanan, ketepatan waktu, ketersediaan armada dan rangkaian, serta insiden dan gangguan operasi sebagai satu sumber data laporan dan evaluasi layanan.",
+		},
+	},
+	{
+		faq: entity.Faq{
+			Question: "Data apa saja yang dikelola CTOD?",
+			Answer:   "CTOD mengelola jadwal operasi (grafik perjalanan kereta) beserta perubahan hariannya, realisasi perjalanan per rangkaian, ketepatan waktu layanan, ketersediaan armada dan rangkaian cadangan, serta catatan insiden dan gangguan yang direkap harian, mingguan, dan bulanan.",
+		},
+	},
+	{
+		faq: entity.Faq{
+			Question: "Bagaimana cara pegawai mengakses data CTOD?",
+			Answer:   "Pegawai mengakses CTOD melalui portal internal sesuai hak akses jabatan; laporan stasiun dan pusat pengendalian operasi direkap otomatis ke dalam sistem, sedangkan permintaan data khusus diajukan ke pengelola CTOD di Pusat Pengendalian Operasi.",
+		},
+		needsReview: true,
+	},
+}
+
+func ctodFaqQuestions() []string {
+	questions := make([]string, 0, len(ctodFaqSeeds))
+	for i := range ctodFaqSeeds {
+		questions = append(questions, ctodFaqSeeds[i].faq.Question)
+	}
+	return questions
+}
+
+// ctodFaqQuestionsNeedingReview lists the seeded questions whose status must
+// survive every boot as PERLU_TINJAUAN; the embedding reconciliation below
+// never auto-activates them.
+func ctodFaqQuestionsNeedingReview() map[string]struct{} {
+	questions := make(map[string]struct{}, len(ctodFaqSeeds))
+	for i := range ctodFaqSeeds {
+		if ctodFaqSeeds[i].needsReview {
+			questions[ctodFaqSeeds[i].faq.Question] = struct{}{}
+		}
+	}
+	return questions
+}
+
+// seedFaqQuestionsAll lists every seeded FAQ question; the boot cleanup keeps
+// exactly these. "Peraturan Perusahaan" contributes none (DROID.md item 4).
+func seedFaqQuestionsAll() []string {
+	questions := make([]string, 0, len(tmFaqSeeds)+len(ctodFaqSeeds))
+	questions = append(questions, tmFaqQuestions()...)
+	questions = append(questions, ctodFaqQuestions()...)
+	return questions
+}
+
+// seedFaqs registers the knowledge-base FAQs (DROID.md: Time Management 5
+// AKTIF; CTOD 3 with "Bagaimana cara pegawai mengakses data CTOD?" seeded as
+// PERLU_TINJAUAN; Peraturan Perusahaan none). Embedding runs best-effort via
+// LLM-2 at boot: a successfully embedded FAQ is AKTIF immediately unless its
+// seed marks needsReview (kept PERLU_TINJAUAN for admin review); without a
+// Gemini key (or on failure) the row is stored as PERLU_TINJAUAN so an admin
+// can review and re-save it from the admin UI (which re-embeds). Idempotent
+// by question.
 func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	createdBy := adminUserID(db, viper)
-	categoryID := categoryIDByName(db, tmCategoryName)
 
 	var gemini *helper.GeminiClient
 	if viper.GetString("gemini_api_key") != "" {
@@ -441,20 +546,38 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 		)
 	}
 
+	// seedFaqRow pairs one FAQ seed with its category and review intent.
+	type seedFaqRow struct {
+		faq         entity.Faq
+		category    string
+		needsReview bool
+	}
+	rows := make([]seedFaqRow, 0, len(tmFaqSeeds)+len(ctodFaqSeeds))
 	for i := range tmFaqSeeds {
+		rows = append(rows, seedFaqRow{faq: tmFaqSeeds[i], category: tmCategoryName})
+	}
+	for i := range ctodFaqSeeds {
+		rows = append(rows, seedFaqRow{faq: ctodFaqSeeds[i].faq, category: ctodCategoryName, needsReview: ctodFaqSeeds[i].needsReview})
+	}
+
+	for _, row := range rows {
+		question := row.faq.Question
 		var count int64
-		if err := db.Model(&entity.Faq{}).Where("question = ?", tmFaqSeeds[i].Question).Count(&count).Error; err != nil {
-			log.Warnf("failed to query seed faq %q: %v", tmFaqSeeds[i].Question, err)
+		if err := db.Model(&entity.Faq{}).Where("question = ?", question).Count(&count).Error; err != nil {
+			log.Warnf("failed to query seed faq %q: %v", question, err)
 			continue
 		}
 		if count > 0 {
 			continue
 		}
 
-		faq := tmFaqSeeds[i]
-		faq.CategoryID = categoryID
-		faq.CreatedBy = createdBy
-		faq.Status = entity.FaqNeedsReview
+		faq := entity.Faq{
+			Question:   question,
+			Answer:     row.faq.Answer,
+			CategoryID: categoryIDByName(db, row.category),
+			CreatedBy:  createdBy,
+			Status:     entity.FaqNeedsReview,
+		}
 		if gemini != nil {
 			// Same embedding shape as the admin FAQ flow (LLM-2,
 			// question + answer, 768 dims).
@@ -468,7 +591,13 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 				now := time.Now()
 				faq.Embedding = pgvector.NewVector(vector)
 				faq.EmbeddedAt = &now
+				// DROID.md item 3: an intentionally reviewed FAQ keeps
+				// PERLU_TINJAUAN for admin review; it is still searchable
+				// in that status (chat item 1).
 				faq.Status = entity.FaqActive
+				if row.needsReview {
+					faq.Status = entity.FaqNeedsReview
+				}
 			}
 		} else {
 			log.Warnf("seed faq %q stored as PERLU_TINJAUAN (GEMINI_API_KEY not configured)", faq.Question)
@@ -483,13 +612,16 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	// (e.g. seeded before GEMINI_API_KEY was configured → PERLU_TINJAUAN)
 	// never match the vector search, so in-context questions got no FAQ
 	// citations. Retry their embedding at boot (best-effort) and activate
-	// them on success — mirroring what an admin re-save does.
+	// them on success — mirroring what an admin re-save does. The CTOD FAQs
+	// seeded intentionally as PERLU_TINJAUAN (DROID.md item 3) keep that
+	// status; only their embedding is backfilled.
 	if gemini != nil {
 		var pending []entity.Faq
 		if err := db.Where("embedding IS NULL").Find(&pending).Error; err != nil {
 			log.Warnf("failed to load unembedded faqs: %v", err)
 			pending = nil
 		}
+		keepReview := ctodFaqQuestionsNeedingReview()
 		for i := range pending {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			text := strings.TrimSpace(pending[i].Question + "\n" + pending[i].Answer)
@@ -502,11 +634,13 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 				"embedding":   pgvector.NewVector(vector),
 				"embedded_at": time.Now(),
 			}
-			if pending[i].Status == entity.FaqNeedsReview {
+			if _, keep := keepReview[pending[i].Question]; pending[i].Status == entity.FaqNeedsReview && !keep {
 				updates["status"] = entity.FaqActive
 			}
 			if err := db.Model(&entity.Faq{}).Where("id = ?", pending[i].ID).Updates(updates).Error; err != nil {
 				log.Warnf("failed to backfill faq embedding %q: %v", pending[i].Question, err)
+			} else if _, keep := keepReview[pending[i].Question]; keep {
+				log.Infof("seed faq %q embedded (kept PERLU_TINJAUAN by seed)", pending[i].Question)
 			} else {
 				log.Infof("seed faq %q embedded and activated", pending[i].Question)
 			}

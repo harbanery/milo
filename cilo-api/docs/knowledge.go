@@ -16,3 +16,27 @@ var TimeManagementKnowledgePDF []byte
 // TimeManagementKnowledgeFileName is the original file name recorded on the
 // documents row seeded from TimeManagementKnowledgePDF.
 const TimeManagementKnowledgeFileName = "Panduan Time Management.pdf"
+
+// CompanyRegulationKnowledgePDF is the bundled seed knowledge document
+// (DROID.md seed kategori "Peraturan Perusahaan"): a two-page A4 digest of
+// Undang-Undang Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan
+// focused on PKWT, cuti, lembur, and pesangon, written as vector text.
+//
+//go:embed "knowledge/Peraturan Perusahaan.pdf"
+var CompanyRegulationKnowledgePDF []byte
+
+// CompanyRegulationKnowledgeFileName is the original file name recorded on
+// the documents row seeded from CompanyRegulationKnowledgePDF.
+const CompanyRegulationKnowledgeFileName = "Peraturan Perusahaan.pdf"
+
+// CTODKnowledgePDF is the bundled seed knowledge document (DROID.md seed
+// kategori "CTOD"): a one-page A4 guide on Commuter Train Operation Data,
+// the KAI Commuter operations-data system (pengertian, data yang dikelola,
+// manfaat, akses), written as vector text.
+//
+//go:embed "knowledge/Panduan CTOD.pdf"
+var CTODKnowledgePDF []byte
+
+// CTODKnowledgeFileName is the original file name recorded on the documents
+// row seeded from CTODKnowledgePDF.
+const CTODKnowledgeFileName = "Panduan CTOD.pdf"

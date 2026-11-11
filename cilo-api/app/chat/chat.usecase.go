@@ -160,10 +160,14 @@ func (u *chatUseCase) groupQuickChats(chats []entity.QuickChat) []QuickChatGroup
 		}
 	}
 
-	// Drop empty groups (an empty "Lainnya" should not render a chip).
+	// Real categories stay listed even when they currently hold no quick
+	// chats (DROID.md seed "Peraturan Perusahaan", item 4: the chip must
+	// still appear so picking it opens the topic invitation and the user
+	// directly asks — answered with document citations). Only the synthetic
+	// empty "Lainnya" bucket is dropped so it never renders a chip.
 	result := make([]QuickChatGroup, 0, len(groups))
 	for _, group := range groups {
-		if len(group.QuickChats) > 0 {
+		if len(group.QuickChats) > 0 || group.ID != uncategorized {
 			result = append(result, group)
 		}
 	}
