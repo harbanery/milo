@@ -17,30 +17,30 @@ import (
 	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
-// Seed identities (DROID.md item 8). Everything in the knowledge-base/master
-// tables that is NOT part of this set is removed at boot ("untuk data yang
-// lain (selain user) yang lain takeout/hapus dulu"). Users, settings,
-// conversations, messages, audit logs, and notifications are untouched.
+// Seed identities (DROID.md seed kategori "Time Management"). Everything in
+// the knowledge-base/master tables that is NOT part of this set is removed at
+// boot. Users, settings, conversations, messages, audit logs, and
+// notifications are untouched.
 const (
-	uu27CategoryName = "Peraturan Undang-Undang"
-	uu27Title        = "UU Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan"
+	tmCategoryName = "Time Management"
+	tmTitle        = "Panduan Time Management untuk Karyawan"
 )
 
-var uu27Checksum = helper.Sha256Hex(string(docs.UU27KnowledgePDF))
+var tmChecksum = helper.Sha256Hex(string(docs.TimeManagementKnowledgePDF))
 
 // seedKnowledgeBaseCleanup runs before the idempotent seeds and removes every
-// knowledge-base/master row outside the Peraturan Undang-Undang seed set:
-// quick chats, quick-chat tags, documents, FAQs, and contact categories.
-// Order matters: documents before categories (FK RESTRICT); quick-chat tags
-// are safe anytime (quick_chats.category_id is SET NULL).
+// knowledge-base/master row outside the Time Management seed set: quick
+// chats, quick-chat tags, documents, FAQs, and contact categories. Order
+// matters: documents before categories (FK RESTRICT); quick-chat tags are
+// safe anytime (quick_chats.category_id is SET NULL).
 func seedKnowledgeBaseCleanup(db *gorm.DB, log *logrus.Logger) {
-	if res := db.Where("LOWER(shortcut) NOT IN ?", uu27QuickChatShortcuts()).Delete(&entity.QuickChat{}); res.Error != nil {
+	if res := db.Where("LOWER(shortcut) NOT IN ?", tmQuickChatShortcuts()).Delete(&entity.QuickChat{}); res.Error != nil {
 		log.Warnf("knowledge seed cleanup: quick chats: %v", res.Error)
 	} else if res.RowsAffected > 0 {
 		log.Infof("knowledge seed cleanup: removed %d quick chat(s) outside the seed set", res.RowsAffected)
 	}
 
-	if res := db.Where("name <> ?", uu27CategoryName).Delete(&entity.QuickChatCategory{}); res.Error != nil {
+	if res := db.Where("name <> ?", tmCategoryName).Delete(&entity.QuickChatCategory{}); res.Error != nil {
 		log.Warnf("knowledge seed cleanup: quick chat categories: %v", res.Error)
 	} else if res.RowsAffected > 0 {
 		log.Infof("knowledge seed cleanup: removed %d quick chat tag(s) outside the seed set", res.RowsAffected)
@@ -49,32 +49,33 @@ func seedKnowledgeBaseCleanup(db *gorm.DB, log *logrus.Logger) {
 	// Unscoped: also purge previously soft-deleted rows; document_chunks and
 	// ingest_jobs follow via CASCADE.
 	if res := db.Unscoped().
-		Where("checksum_sha256 <> ? AND title <> ?", uu27Checksum, uu27Title).
+		Where("checksum_sha256 <> ? AND title <> ?", tmChecksum, tmTitle).
 		Delete(&entity.Document{}); res.Error != nil {
 		log.Warnf("knowledge seed cleanup: documents: %v", res.Error)
 	} else if res.RowsAffected > 0 {
 		log.Infof("knowledge seed cleanup: removed %d document(s) outside the seed set", res.RowsAffected)
 	}
 
-	if res := db.Where("question NOT IN ?", uu27FaqQuestions()).Delete(&entity.Faq{}); res.Error != nil {
+	if res := db.Where("question NOT IN ?", tmFaqQuestions()).Delete(&entity.Faq{}); res.Error != nil {
 		log.Warnf("knowledge seed cleanup: faqs: %v", res.Error)
 	} else if res.RowsAffected > 0 {
 		log.Infof("knowledge seed cleanup: removed %d faq(s) outside the seed set", res.RowsAffected)
 	}
 
-	if res := db.Where("name <> ?", uu27CategoryName).Delete(&entity.Category{}); res.Error != nil {
+	if res := db.Where("name <> ?", tmCategoryName).Delete(&entity.Category{}); res.Error != nil {
 		log.Warnf("knowledge seed cleanup: categories: %v", res.Error)
 	} else if res.RowsAffected > 0 {
 		log.Infof("knowledge seed cleanup: removed %d categor(y/ies) outside the seed set", res.RowsAffected)
 	}
 }
 
-// seedKnowledgeDocument registers the bundled UU 27/2026 PDF (DROID.md item 8)
-// as the initial knowledge-base document through the REAL ingest pipeline —
-// the same path as an admin upload: Cloudinary upload → documents row
-// (PERLU_DIPROSES) → ingest_jobs ANTRE → LPUSH queue:ingest (the embedded
-// worker then parses, chunks, and embeds it). Idempotent: the checksum of the
-// bundled bytes is matched first, so a re-boot never re-uploads.
+// seedKnowledgeDocument registers the bundled one-page Time Management PDF
+// (DROID.md seed kategori "Time Management") as the initial knowledge-base
+// document through the REAL ingest pipeline — the same path as an admin
+// upload: Cloudinary upload → documents row (PERLU_DIPROSES) → ingest_jobs
+// ANTRE → LPUSH queue:ingest (the embedded worker then parses, chunks, and
+// embeds it). Idempotent: the checksum of the bundled bytes is matched first,
+// so a re-boot never re-uploads.
 //
 // Best-effort by design: when Cloudinary or Redis is unavailable the seed is
 // skipped with a warning (the file can still be uploaded via the admin UI);
@@ -89,7 +90,7 @@ func seedKnowledgeDocument(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, log
 		return
 	}
 
-	checksum := uu27Checksum
+	checksum := tmChecksum
 
 	var count int64
 	if err := db.Model(&entity.Document{}).
@@ -99,7 +100,7 @@ func seedKnowledgeDocument(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, log
 		return
 	}
 	if count > 0 {
-		log.Info("knowledge seed: bundled UU 27/2026 document is already registered")
+		log.Info("knowledge seed: bundled Time Management document is already registered")
 		return
 	}
 
@@ -117,22 +118,22 @@ func seedKnowledgeDocument(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, log
 		return
 	}
 
-	upload, err := cloudinary.UploadDocument(ctx, docs.UU27KnowledgeFileName, bytes.NewReader(docs.UU27KnowledgePDF), int64(len(docs.UU27KnowledgePDF)))
+	upload, err := cloudinary.UploadDocument(ctx, docs.TimeManagementKnowledgeFileName, bytes.NewReader(docs.TimeManagementKnowledgePDF), int64(len(docs.TimeManagementKnowledgePDF)))
 	if err != nil {
 		log.Warnf("knowledge seed skipped: cloudinary upload failed: %v", err)
 		return
 	}
 
 	document := &entity.Document{
-		Title:          uu27Title,
-		CategoryID:     categoryIDByName(db, uu27CategoryName),
+		Title:          tmTitle,
+		CategoryID:     categoryIDByName(db, tmCategoryName),
 		Version:        "v1.0",
-		Description:    "Ringkasan poin-poin penting UU Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan — dokumen pengetahuan awal Cilo (seed). Naskah resmi (~12,8 MB) melebihi batas unggah 10 MB, sehingga yang disematkan adalah versi sariannya.",
-		FileName:       docs.UU27KnowledgeFileName,
+		Description:    "Panduan satu halaman tentang time management: pengertian, prinsip utama, teknik yang dianjurkan (matriks Eisenhower, Pomodoro, time blocking, aturan dua menit), penerapan di tempat kerja, dan evaluasi mingguan — dokumen pengetahuan awal Cilo (seed).",
+		FileName:       docs.TimeManagementKnowledgeFileName,
 		S3Key:          upload.PublicID,
 		FileURL:        upload.SecureURL,
 		MimeType:       "application/pdf",
-		SizeBytes:      int64(len(docs.UU27KnowledgePDF)),
+		SizeBytes:      int64(len(docs.TimeManagementKnowledgePDF)),
 		ChecksumSHA256: checksum,
 		Status:         entity.DocumentPending,
 		UploadedBy:     adminUserID(db, cfg),
@@ -162,7 +163,7 @@ func seedKnowledgeDocument(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, log
 		return
 	}
 
-	log.Infof("knowledge seed: bundled UU 27/2026 registered (document %s, ingest queued)", document.ID)
+	log.Infof("knowledge seed: bundled Time Management document registered (document %s, ingest queued)", document.ID)
 }
 
 // categoryIDByName resolves a seeded contact category id (nil when missing).

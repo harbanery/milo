@@ -327,7 +327,7 @@
           },
           "name": {
             "type": "string",
-            "example": "Peraturan Undang-Undang"
+            "example": "Time Management"
           },
           "quick_chats": {
             "type": "array",

@@ -1177,7 +1177,7 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		opening := openings[conversation.ID]
 
 		// `message` carries the old title value; a shortcut opening shows
-		// the quick-chat NAME, not "/uu-27-ringkas" (item 11).
+		// the quick-chat NAME, not "/tm-ringkas" (item 11).
 		message := opening.Text
 		if opening.QuickChatTitle != nil && *opening.QuickChatTitle != "" {
 			message = *opening.QuickChatTitle

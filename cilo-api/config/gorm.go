@@ -199,8 +199,8 @@ func needsSchemaReset(db *gorm.DB) bool {
 }
 
 func seedDatabase(db *gorm.DB, viper *viper.Viper, redis *redis.Client, log *logrus.Logger) {
-	// DROID.md item 8: take out everything outside the Peraturan
-	// Undang-Undang seed set first, then (re)create the seed rows.
+	// DROID.md seed kategori "Time Management": take out everything outside
+	// the Time Management seed set first, then (re)create the seed rows.
 	seedKnowledgeBaseCleanup(db, log)
 	seedAdminUser(db, viper, log)
 	seedSystemSettings(db, log)
@@ -239,35 +239,60 @@ func seedAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	log.Infof("seeded admin user: %s", email)
 }
 
-// seedSystemSettings ensures the single system_settings row (id = 1) exists.
+// Threshold calibration (DROID.md chat fix): the score compared against
+// system_settings.threshold is pgvector cosine similarity as a percent
+// (1 - distance). Relevant question↔context pairs score ~45–80 on that
+// scale, so the original default 85 was unreachable — every in-context
+// question fell back without FAQ/document citations. New installs seed 50;
+// rows still carrying the legacy 85 default are recalibrated once (admin
+// customizations are preserved).
+const (
+	defaultSeedThreshold = 50
+	legacyThreshold      = 85
+)
+
+// seedSystemSettings ensures the single system_settings row (id = 1) exists,
+// recalibrating a legacy threshold default once when it does.
 func seedSystemSettings(db *gorm.DB, log *logrus.Logger) {
 	var count int64
 	if err := db.Model(&entity.SystemSetting{}).Where("id = ?", 1).Count(&count).Error; err != nil {
 		log.Fatalf("failed to query system_settings: %v", err)
 	}
-	if count > 0 {
+	if count == 0 {
+		setting := entity.SystemSetting{
+			ID:             1,
+			Threshold:      defaultSeedThreshold,
+			TimeoutSeconds: 5,
+			PageSize:       10,
+			UpdatedAt:      time.Now(),
+		}
+		if err := db.Create(&setting).Error; err != nil {
+			log.Fatalf("failed to seed system_settings: %v", err)
+		}
+		log.Info("default system settings are available")
 		return
 	}
 
-	setting := entity.SystemSetting{
-		ID:             1,
-		Threshold:      85,
-		TimeoutSeconds: 5,
-		PageSize:       10,
-		UpdatedAt:      time.Now(),
+	var setting entity.SystemSetting
+	if err := db.Where("id = ?", 1).First(&setting).Error; err != nil {
+		log.Warnf("failed to load system_settings for threshold recalibration: %v", err)
+		return
 	}
-	if err := db.Create(&setting).Error; err != nil {
-		log.Fatalf("failed to seed system_settings: %v", err)
+	if setting.Threshold == legacyThreshold {
+		if err := db.Model(&entity.SystemSetting{}).Where("id = ?", 1).
+			Update("threshold", defaultSeedThreshold).Error; err != nil {
+			log.Warnf("failed to recalibrate threshold %d -> %d: %v", legacyThreshold, defaultSeedThreshold, err)
+		} else {
+			log.Infof("system_settings.threshold recalibrated %d -> %d (cosine similarity scale)", legacyThreshold, defaultSeedThreshold)
+		}
 	}
-	log.Info("default system settings are available")
 }
 
 func seedCategories(db *gorm.DB, log *logrus.Logger) {
-	// DROID.md item 8: the only seeded category is "Peraturan Undang-Undang"
-	// (lebih baik peraturan undang-undang saja tidak ada yang lain). It is
-	// also the is_default contact card for the fallback flow.
+	// DROID.md seed kategori "Time Management": the only seeded category. It
+	// is also the is_default contact card for the fallback flow.
 	defaults := []entity.Category{
-		{Code: "KAT-005", Name: "Peraturan Undang-Undang", ContactName: "Bagian Hukum & Sekretariat", Phone: "0812-3456-7894", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Informasi peraturan perusahaan dan undang-undang ketenagakerjaan.", Status: entity.CategoryActive, Color: "#7c3aed", Icon: "scale", IsDefault: true},
+		{Code: "KAT-005", Name: "Time Management", ContactName: "Bagian Pengembangan SDM", Phone: "0812-3456-7895", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Panduan dan konsultasi manajemen waktu kerja.", Status: entity.CategoryActive, Color: "#7c3aed", Icon: "clock", IsDefault: true},
 	}
 
 	for i := range defaults {
@@ -286,11 +311,11 @@ func seedCategories(db *gorm.DB, log *logrus.Logger) {
 }
 
 func seedQuickChatCategories(db *gorm.DB, log *logrus.Logger) {
-	// DROID.md item 8: the only seeded Master Chat Cepat tag is
-	// "Peraturan Undang-Undang" (paired with the KAT-005 category above so
-	// the success-path quick-chat block matches by name).
+	// DROID.md seed kategori "Time Management": the only seeded Master Chat
+	// Cepat tag (paired with the KAT-005 category above so the success-path
+	// quick-chat block matches by name).
 	defaults := []entity.QuickChatCategory{
-		{Name: "Peraturan Undang-Undang", SortOrder: 1},
+		{Name: "Time Management", SortOrder: 1},
 	}
 
 	for i := range defaults {
@@ -308,29 +333,31 @@ func seedQuickChatCategories(db *gorm.DB, log *logrus.Logger) {
 	log.Info("default quick chat categories are available")
 }
 
-// uu27QuickChatSeeds is the single source of the UU 27/2026 quick-chat seed
-// set (DROID.md item 8); the boot cleanup keeps exactly these shortcuts.
-var uu27QuickChatSeeds = []entity.QuickChat{
-	{Title: "Ringkasan UU 27/2026", Shortcut: "/uu-27-ringkas", Message: "Apa ringkasan UU Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan?"},
-	{Title: "Latar belakang UU 27/2026", Shortcut: "/uu-27-latar", Message: "Apa latar belakang dibentuknya UU Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan?"},
-	{Title: "Definisi ketenagakerjaan", Shortcut: "/uu-27-definisi", Message: "Apa definisi Ketenagakerjaan dan Tenaga Kerja menurut UU Nomor 27 Tahun 2026?"},
+// tmQuickChatSeeds is the single source of the Time Management quick-chat
+// seed set (DROID.md seed kategori "Time Management", isi quick chat bebas);
+// the boot cleanup keeps exactly these shortcuts.
+var tmQuickChatSeeds = []entity.QuickChat{
+	{Title: "Ringkasan Time Management", Shortcut: "/tm-ringkas", Message: "Apa itu time management dan apa saja prinsip utamanya?"},
+	{Title: "Matriks Eisenhower", Shortcut: "/tm-eisenhower", Message: "Bagaimana cara menggunakan matriks Eisenhower untuk menyusun prioritas tugas?"},
+	{Title: "Teknik Pomodoro", Shortcut: "/tm-pomodoro", Message: "Bagaimana cara menerapkan teknik Pomodoro saat bekerja?"},
+	{Title: "Aturan Dua Menit", Shortcut: "/tm-dua-menit", Message: "Apa itu aturan dua menit dalam manajemen waktu?"},
 }
 
-func uu27QuickChatShortcuts() []string {
-	shortcuts := make([]string, 0, len(uu27QuickChatSeeds))
-	for i := range uu27QuickChatSeeds {
-		shortcuts = append(shortcuts, uu27QuickChatSeeds[i].Shortcut)
+func tmQuickChatShortcuts() []string {
+	shortcuts := make([]string, 0, len(tmQuickChatSeeds))
+	for i := range tmQuickChatSeeds {
+		shortcuts = append(shortcuts, tmQuickChatSeeds[i].Shortcut)
 	}
 	return shortcuts
 }
 
 func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
-	peraturanID := quickChatCategoryID(db, uu27CategoryName)
+	timeManagementID := quickChatCategoryID(db, tmCategoryName)
 
-	defaults := make([]entity.QuickChat, 0, len(uu27QuickChatSeeds))
-	for i := range uu27QuickChatSeeds {
-		seed := uu27QuickChatSeeds[i]
-		seed.CategoryID = peraturanID
+	defaults := make([]entity.QuickChat, 0, len(tmQuickChatSeeds))
+	for i := range tmQuickChatSeeds {
+		seed := tmQuickChatSeeds[i]
+		seed.CategoryID = timeManagementID
 		seed.Status = entity.QuickChatActive
 		defaults = append(defaults, seed)
 	}
@@ -360,44 +387,49 @@ func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
 	log.Info("default quick chats are available")
 }
 
-// uu27FaqSeeds is the single source of the UU 27/2026 FAQ seed set (DROID.md
-// item 8); the boot cleanup keeps exactly these questions. Answers quote the
-// bundled document (Pasal 1 dan bagian menimbang).
-var uu27FaqSeeds = []entity.Faq{
+// tmFaqSeeds is the single source of the Time Management FAQ seed set
+// (DROID.md seed kategori "Time Management", isi FAQ bebas); the boot
+// cleanup keeps exactly these questions. Answers quote the bundled one-page
+// guide (Panduan Time Management untuk Karyawan).
+var tmFaqSeeds = []entity.Faq{
 	{
-		Question: "Apa yang diatur UU Nomor 27 Tahun 2026?",
-		Answer: "UU Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan mengatur pelindungan tenaga kerja di Indonesia, mencakup kepastian dan perlindungan hukum bagi masyarakat serta peningkatan kualitas tenaga kerja yang berkeahlian, tangguh, adaptif, inovatif, dan kompeten. Undang-undang ini menata ulang pengaturan ketenagakerjaan yang sebelumnya terbagi dalam UU Nomor 13 Tahun 2003 tentang Ketenagakerjaan dan UU Nomor 6 Tahun 2023 tentang Penetapan Peraturan Pemerintah Pengganti Undang-Undang Nomor 2 Tahun 2022 tentang Cipta Kerja menjadi Undang-Undang.",
+		Question: "Apa itu time management?",
+		Answer:   "Time management (manajemen waktu) adalah kemampuan merencanakan dan mengendalikan alokasi waktu pada tugas-tugas penting agar pekerjaan selesai tepat waktu dengan kualitas terbaik dan beban stres yang minimal.",
 	},
 	{
-		Question: "Apa definisi Ketenagakerjaan menurut UU Nomor 27 Tahun 2026?",
-		Answer:   "Sesuai Pasal 1 UU Nomor 27 Tahun 2026, Ketenagakerjaan adalah segala hal yang berhubungan dengan tenaga kerja dan/atau pemberi kerja pada waktu sebelum, selama, dan sesudah masa kerja.",
+		Question: "Apa saja prinsip utama time management?",
+		Answer:   "Prinsip utama time management: menyusun prioritas tugas sebelum mulai bekerja setiap hari; menetapkan batas waktu (deadline) yang realistis untuk setiap tugas; menghindari multitasking dan menyelesaikan satu tugas secara tuntas; serta meninjau ulang jadwal dan capaian pada akhir hari kerja.",
 	},
 	{
-		Question: "Apa definisi Tenaga Kerja menurut UU Nomor 27 Tahun 2026?",
-		Answer:   "Sesuai Pasal 1 UU Nomor 27 Tahun 2026, Tenaga Kerja adalah setiap orang yang mampu melakukan pekerjaan guna menghasilkan barang dan/atau jasa baik untuk memenuhi kebutuhan sendiri maupun untuk masyarakat.",
+		Question: "Bagaimana cara menggunakan matriks Eisenhower?",
+		Answer:   "Matriks Eisenhower mengurutkan tugas berdasarkan sisi penting dan mendesak: penting dan mendesak dikerjakan segera; penting tapi tidak mendesak dijadwalkan; tidak penting tetapi mendesak didelegasikan; tidak penting dan tidak mendesak dieliminasi.",
 	},
 	{
-		Question: "Apa latar belakang dibentuknya UU Nomor 27 Tahun 2026?",
-		Answer: "UU Nomor 27 Tahun 2026 dibentuk karena pengaturan ketenagakerjaan sebelumnya diatur dalam dua undang-undang (UU Nomor 13 Tahun 2003 tentang Ketenagakerjaan dan UU Nomor 6 Tahun 2023 tentang Cipta Kerja) sehingga terbuka kemungkinan materi di antara keduanya tidak sinkron atau tidak harmonis. Pembentukannya juga menjadi tindak lanjut Putusan Mahkamah Konstitusi Nomor 168/PUU-XXII/2023 yang memberikan pertimbangan agar pengaturan ketenagakerjaan ditata ulang dalam undang-undang tersendiri.",
+		Question: "Bagaimana cara menerapkan teknik Pomodoro?",
+		Answer:   "Teknik Pomodoro diterapkan dengan bekerja fokus selama 25 menit lalu beristirahat 5 menit; setelah empat siklus, ambil istirahat panjang 15-30 menit.",
+	},
+	{
+		Question: "Apa itu aturan dua menit dalam manajemen waktu?",
+		Answer:   "Aturan dua menit menyatakan bahwa tugas yang bisa diselesaikan kurang dari dua menit dikerjakan segera tanpa ditunda.",
 	},
 }
 
-func uu27FaqQuestions() []string {
-	questions := make([]string, 0, len(uu27FaqSeeds))
-	for i := range uu27FaqSeeds {
-		questions = append(questions, uu27FaqSeeds[i].Question)
+func tmFaqQuestions() []string {
+	questions := make([]string, 0, len(tmFaqSeeds))
+	for i := range tmFaqSeeds {
+		questions = append(questions, tmFaqSeeds[i].Question)
 	}
 	return questions
 }
 
-// seedFaqs registers the UU 27/2026 knowledge-base FAQs (DROID.md item 8).
-// Embedding runs best-effort via LLM-2 at boot: a successfully embedded FAQ
-// is AKTIF immediately; without a Gemini key (or on failure) the row is
-// stored as PERLU_TINJAUAN so an admin can review and re-save it from the
-// admin UI (which re-embeds). Idempotent by question.
+// seedFaqs registers the Time Management knowledge-base FAQs (DROID.md seed
+// kategori "Time Management"). Embedding runs best-effort via LLM-2 at boot:
+// a successfully embedded FAQ is AKTIF immediately; without a Gemini key (or
+// on failure) the row is stored as PERLU_TINJAUAN so an admin can review and
+// re-save it from the admin UI (which re-embeds). Idempotent by question.
 func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	createdBy := adminUserID(db, viper)
-	categoryID := categoryIDByName(db, uu27CategoryName)
+	categoryID := categoryIDByName(db, tmCategoryName)
 
 	var gemini *helper.GeminiClient
 	if viper.GetString("gemini_api_key") != "" {
@@ -409,17 +441,17 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 		)
 	}
 
-	for i := range uu27FaqSeeds {
+	for i := range tmFaqSeeds {
 		var count int64
-		if err := db.Model(&entity.Faq{}).Where("question = ?", uu27FaqSeeds[i].Question).Count(&count).Error; err != nil {
-			log.Warnf("failed to query seed faq %q: %v", uu27FaqSeeds[i].Question, err)
+		if err := db.Model(&entity.Faq{}).Where("question = ?", tmFaqSeeds[i].Question).Count(&count).Error; err != nil {
+			log.Warnf("failed to query seed faq %q: %v", tmFaqSeeds[i].Question, err)
 			continue
 		}
 		if count > 0 {
 			continue
 		}
 
-		faq := uu27FaqSeeds[i]
+		faq := tmFaqSeeds[i]
 		faq.CategoryID = categoryID
 		faq.CreatedBy = createdBy
 		faq.Status = entity.FaqNeedsReview
@@ -446,6 +478,41 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 			log.Warnf("failed to seed faq %q: %v", faq.Question, err)
 		}
 	}
+
+	// Reconciliation (DROID.md chat fix): FAQs stored WITHOUT an embedding
+	// (e.g. seeded before GEMINI_API_KEY was configured → PERLU_TINJAUAN)
+	// never match the vector search, so in-context questions got no FAQ
+	// citations. Retry their embedding at boot (best-effort) and activate
+	// them on success — mirroring what an admin re-save does.
+	if gemini != nil {
+		var pending []entity.Faq
+		if err := db.Where("embedding IS NULL").Find(&pending).Error; err != nil {
+			log.Warnf("failed to load unembedded faqs: %v", err)
+			pending = nil
+		}
+		for i := range pending {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			text := strings.TrimSpace(pending[i].Question + "\n" + pending[i].Answer)
+			vector, err := gemini.EmbedQuery(ctx, text)
+			cancel()
+			if err != nil || len(vector) == 0 {
+				continue
+			}
+			updates := map[string]any{
+				"embedding":   pgvector.NewVector(vector),
+				"embedded_at": time.Now(),
+			}
+			if pending[i].Status == entity.FaqNeedsReview {
+				updates["status"] = entity.FaqActive
+			}
+			if err := db.Model(&entity.Faq{}).Where("id = ?", pending[i].ID).Updates(updates).Error; err != nil {
+				log.Warnf("failed to backfill faq embedding %q: %v", pending[i].Question, err)
+			} else {
+				log.Infof("seed faq %q embedded and activated", pending[i].Question)
+			}
+		}
+	}
+
 	log.Info("default faqs are available")
 }
 

@@ -273,7 +273,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Peraturan Undang-Undang\"\n}"
+              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Time Management\"\n}"
             },
             "url": "{{base_url}}/v1/chat/messages",
             "description": "Pesan = NAMA kategori quick chat (item 1 conversations): dijawab bubble topik dan DISIMPAN ke DB — bubble user nama kategori, bubble sapaan Halo <Nama>! Siap seputar <Kategori> ya, lalu bubble quick_chats Kamu dapat menanyakan ... : disertai chip bila kategorinya punya quick chat (tanpa quick chat: dua bubble teks saja). Coba juga kategori tanpa quick chat untuk membandingkan."
@@ -504,7 +504,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Peraturan Undang-Undang\"\n}"
+              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Time Management\"\n}"
             },
             "url": "{{base_url}}/v1/mobile/chat",
             "description": "Pesan = NAMA kategori quick chat (item 1 conversations): dijawab bubble topik dan DISIMPAN ke DB — bubble user nama kategori, bubble sapaan Halo <Nama>! Siap seputar <Kategori> ya, lalu bubble quick_chats Kamu dapat menanyakan ... : disertai chip bila kategorinya punya quick chat (tanpa quick chat: dua bubble teks saja). Coba juga kategori tanpa quick chat untuk membandingkan."

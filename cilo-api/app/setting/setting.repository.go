@@ -29,8 +29,15 @@ func NewSettingRepository(log *logrus.Logger, db *gorm.DB) SettingRepository {
 }
 
 // defaults are used when the system_settings row is missing or zero-valued.
+//
+// defaultThreshold sits on the pgvector COSINE SIMILARITY scale (score =
+// 1 - distance, shown as a percent). Relevant question↔context pairs score
+// roughly 45–80 on that scale, while unrelated ones land around 10–40, so 50
+// separates them well. The original 85 was unreachable for real matches and
+// made every in-context question fall back without citations (DROID.md chat
+// fix) — raise the setting only when irrelevant answers slip through.
 const (
-	defaultThreshold      = 85
+	defaultThreshold      = 50
 	defaultTimeoutSeconds = 5
 	defaultPageSize       = 10
 )
@@ -48,7 +55,8 @@ func (r *settingRepository) Save(setting *entity.SystemSetting) error {
 	return r.DB.Save(setting).Error
 }
 
-// Threshold returns the configured answer threshold (default 85).
+// Threshold returns the configured answer threshold in cosine-similarity
+// percent (default 50; see defaultThreshold for the calibration notes).
 func (r *settingRepository) Threshold() int {
 	setting, err := r.Get()
 	if err != nil || setting.Threshold <= 0 {

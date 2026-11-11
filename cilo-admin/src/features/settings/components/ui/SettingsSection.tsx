@@ -41,14 +41,14 @@ export function SettingsSection() {
   const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
-  const [threshold, setThreshold] = useState("85");
+  const [threshold, setThreshold] = useState("50");
   const [timeoutSeconds, setTimeoutSeconds] = useState("5");
   const [pageSize, setPageSize] = useState("10");
 
   const [reloadKey, setReloadKey] = useState(0);
 
   function applySettings(settings: SystemSettings) {
-    setThreshold(String(settings.threshold ?? 85));
+    setThreshold(String(settings.threshold ?? 50));
     setTimeoutSeconds(String(settings.timeout_seconds ?? 5));
     setPageSize(String(settings.page_size ?? 10));
   }
@@ -197,7 +197,7 @@ export function SettingsSection() {
                 type="number"
                 min={0}
                 max={100}
-                placeholder="85"
+                placeholder="50"
                 value={threshold}
                 onChange={(event) => setThreshold(event.target.value)}
               />
@@ -222,6 +222,13 @@ export function SettingsSection() {
                 onChange={(event) => setPageSize(event.target.value)}
               />
             </div>
+            <p className="text-xs leading-relaxed text-slate-500">
+              Ambang akurasi memakai skala kemiripan cosine (0–100): konteks
+              relevan umumnya berada di kisaran 45–80, sedangkan pertanyaan di
+              luar konteks di bawah 40. Nilai 50 seimbang — jika dinaikkan
+              terlalu tinggi (mis. 85), hampir semua pertanyaan dianggap
+              tidak terjawab dan turun ke kartu kontak tanpa sitasi.
+            </p>
             <div className="flex justify-end">
               <Button type="submit" loading={saving}>
                 Simpan Perubahan
