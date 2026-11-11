@@ -19,7 +19,7 @@ export function ChatView() {
   const sending = useChatStore((state) => state.sending);
   const loadingConversation = useChatStore((state) => state.loadingConversation);
   const loadingOlder = useChatStore((state) => state.loadingOlder);
-  const detailPage = useChatStore((state) => state.detailPage);
+  const hasOlder = useChatStore((state) => state.hasOlder);
   const error = useChatStore((state) => state.error);
   const anchor = useChatStore((state) => state.anchor);
   const clearError = useChatStore((state) => state.clearError);
@@ -31,7 +31,7 @@ export function ChatView() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const previousHeightRef = useRef(0);
 
-  const canLoadOlder = detailPage > 1 && !loadingOlder && !loadingConversation && !sending;
+  const canLoadOlder = hasOlder && !loadingOlder && !loadingConversation && !sending;
 
   // Infinite scroll upward (DROID.md): near the top, load the previous page.
   const handleScroll = () => {

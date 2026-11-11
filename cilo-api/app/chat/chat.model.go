@@ -11,10 +11,20 @@ import (
 // Bubble types of the ordered `bubbles` array (DROID.md: each part of a chat
 // response is its own separate bubble).
 const (
-	BubbleText       = "text"
-	BubbleQuickChats = "quick_chats"
-	BubbleContact    = "contact"
+	BubbleText            = "text"
+	BubbleQuickChats      = "quick_chats"
+	BubbleQuickChatGroups = "quick_chat_groups"
+	BubbleContact         = "contact"
 )
+
+// QuickChatGroup is one level of the two-level quick chat (DROID.md item 9):
+// the chips first render the CATEGORY names; clicking one reveals the quick
+// chats belonging to that category.
+type QuickChatGroup struct {
+	ID         uuid.UUID          `json:"id"`
+	Name       string             `json:"name"`
+	QuickChats []entity.QuickChat `json:"quick_chats"`
+}
 
 type ChatRequest struct {
 	ConversationID *string `json:"conversation_id"`
@@ -22,13 +32,16 @@ type ChatRequest struct {
 }
 
 // Bubble is one entry of the ordered response bubbles. Type=text carries the
-// answer/apology/hint text; Type=quick_chats carries the "Fitur Quick Chat"
-// chips; Type=contact carries the Human Capital hint plus the contact card.
+// answer/apology/hint text; Type=quick_chats carries the flat "Fitur Quick
+// Chat" chips; Type=quick_chat_groups carries the two-level category →
+// quick-chat block (item 9); Type=contact carries the Human Capital hint
+// plus the contact card.
 type Bubble struct {
-	Type       string             `json:"type"`
-	Text       string             `json:"text,omitempty"`
-	QuickChats []entity.QuickChat `json:"quick_chats,omitempty"`
-	Contact    *ContactCardData   `json:"contact,omitempty"`
+	Type            string             `json:"type"`
+	Text            string             `json:"text,omitempty"`
+	QuickChats      []entity.QuickChat `json:"quick_chats,omitempty"`
+	QuickChatGroups []QuickChatGroup   `json:"quick_chat_groups,omitempty"`
+	Contact         *ContactCardData   `json:"contact,omitempty"`
 }
 
 // ContactCardData is the SDM/HR contact card (DROID.md contact_card).
@@ -100,11 +113,14 @@ type VectorResult struct {
 }
 
 // WelcomeResponse is the GET /v1/portal/welcome and GET /v1/mobile/welcome
-// payload (DROID.md: new-conversation opening messages + quick chats).
+// payload (DROID.md: new-conversation opening messages + quick chats). The
+// two-level quick chat (item 9) is served via quick_chat_groups (categories
+// first); the flat quick_chats list is kept for plain-text clients.
 type WelcomeResponse struct {
-	Greeting   string             `json:"greeting"`
-	Intro      string             `json:"intro"`
-	QuickChats []entity.QuickChat `json:"quick_chats"`
+	Greeting        string             `json:"greeting"`
+	Intro           string             `json:"intro"`
+	QuickChats      []entity.QuickChat `json:"quick_chats"`
+	QuickChatGroups []QuickChatGroup   `json:"quick_chat_groups"`
 }
 
 type ChatHistoryItem struct {

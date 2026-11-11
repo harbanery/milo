@@ -5,12 +5,14 @@ import { AnswerText } from "./AnswerText";
 import { CitationChips } from "./CitationChips";
 import { CiloAvatar } from "./CiloAvatar";
 import { QuickChatChips } from "./QuickChatChips";
+import { QuickChatGroupsBlock } from "./QuickChatGroupsBlock";
 
 /**
  * Renders one assistant message as an ordered stack of separate bubbles
  * (DROID.md): each text part is its own bubble, the quick-chat part is a
- * "Fitur Quick Chat" block outside the bubble, and the contact part carries
- * an inline Kontak button. Citation chips follow below.
+ * "Fitur Quick Chat" block outside the bubble (two-level: categories first,
+ * item 9), and the contact part carries an inline Kontak button. Citation
+ * chips follow below.
  */
 export function AssistantBubbles({
   bubbles,
@@ -30,6 +32,16 @@ export function AssistantBubbles({
       <CiloAvatar className="size-8" />
       <div className="max-w-[85%] space-y-3">
         {bubbles.map((bubble, index) => {
+          if (bubble.type === "quick_chat_groups") {
+            return (
+              <QuickChatGroupsBlock
+                key={index}
+                groups={bubble.quick_chat_groups ?? []}
+                onPickPrompt={onPickPrompt}
+              />
+            );
+          }
+
           if (bubble.type === "quick_chats") {
             return (
               <QuickChatBlock

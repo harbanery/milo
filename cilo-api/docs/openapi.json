@@ -8,8 +8,8 @@
   "servers": [
     { "url": "http://localhost:3081", "description": "Lokal (dev)" },
     {
-      "url": "https://api.domainmu.com",
-      "description": "Produksi (Dokploy) — ganti dengan domain API kamu"
+      "url": "http://43.173.27.198:4275",
+      "description": "Produksi (Dokploy)"
     }
   ],
   "tags": [
@@ -63,6 +63,13 @@
         "in": "path",
         "required": true,
         "schema": { "type": "string", "format": "uuid" }
+      },
+      "last_id_message": {
+        "name": "last_id_message",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "string", "format": "uuid" },
+        "description": "Kursor paginasi (item 10): ID pesan acuan — respons memuat page_size pesan yang lebih tua dari pesan itu (window stabil, kebal pergeseran offset saat pesan baru masuk). Pesan acuan harus milik percakapan yang sama, selain itu 400."
       }
     },
     "schemas": {
@@ -170,11 +177,32 @@
           "updated_at": { "type": "string", "format": "date-time" }
         }
       },
+      "QuickChatGroup": {
+        "type": "object",
+        "description": "Quick chat dua tingkat (item 9): satu kategori Master Chat Cepat beserta quick chat anaknya. Chip kategori tampil lebih dulu; quick chat anak muncul setelah kategori diklik.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true,
+            "description": "ID quick_chat_categories; null untuk grup sintetis Lainnya"
+          },
+          "name": { "type": "string", "example": "Peraturan Undang-Undang" },
+          "quick_chats": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/QuickChat" }
+          }
+        }
+      },
       "QuickChatPayload": {
         "type": "object",
         "required": ["title", "message"],
         "properties": {
-          "category_id": { "type": "string", "format": "uuid", "nullable": true },
+          "category_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
           "shortcut": { "type": "string", "example": "/salam" },
           "title": { "type": "string" },
           "message": { "type": "string" },
@@ -240,6 +268,11 @@
           "quick_chats": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/QuickChat" }
+          },
+          "quick_chat_groups": {
+            "type": "array",
+            "description": "Quick chat dua tingkat (item 9): kategori dulu, klik → quick chat anak. quick_chats flat tetap disertakan untuk klien teks sederhana.",
+            "items": { "$ref": "#/components/schemas/QuickChatGroup" }
           }
         }
       },
@@ -276,15 +309,23 @@
       },
       "Bubble": {
         "type": "object",
-        "description": "Satu gelembung jawaban. Klien merender tiap elemen `bubbles[]` secara berurutan sebagai gelembung terpisah: text = teks biasa, quick_chats = blok \"Fitur Quick Chat\", contact = kartu kontak.",
+        "description": "Satu gelembung jawaban. Klien merender tiap elemen `bubbles[]` secara berurutan sebagai gelembung terpisah: text = teks biasa, quick_chats = blok \"Fitur Quick Chat\" flat, quick_chat_groups = blok dua tingkat (kategori dulu → klik → quick chat anak, item 9), contact = kartu kontak.",
         "required": ["type"],
         "properties": {
-          "type": { "type": "string", "enum": ["text", "quick_chats", "contact"] },
+          "type": {
+            "type": "string",
+            "enum": ["text", "quick_chats", "quick_chat_groups", "contact"]
+          },
           "text": { "type": "string", "nullable": true },
           "quick_chats": {
             "type": "array",
             "nullable": true,
             "items": { "$ref": "#/components/schemas/QuickChat" }
+          },
+          "quick_chat_groups": {
+            "type": "array",
+            "nullable": true,
+            "items": { "$ref": "#/components/schemas/QuickChatGroup" }
           },
           "contact": {
             "nullable": true,
@@ -294,7 +335,7 @@
       },
       "ChatResponse": {
         "type": "object",
-        "description": "Fallback (TIDAK_TERJAWAB): bubbles = [apology, quick-chat hint, blok quick_chats, hint kontak]. Berhasil: bubbles = satu atau beberapa text (dipisah per paragraf) lalu blok quick_chats opsional (hanya bila kategori jawaban diketahui).",
+        "description": "Fallback (TIDAK_TERJAWAB): bubbles = [apology, quick-chat hint, blok quick_chat_groups, hint kontak]. Berhasil: bubbles = satu atau beberapa text (dipisah per paragraf) lalu blok quick_chat_groups opsional (hanya bila kategori jawaban diketahui; dua tingkat — kategori dulu, item 9).",
         "properties": {
           "conversation_id": { "type": "string", "format": "uuid" },
           "message_id": { "type": "string", "format": "uuid" },
@@ -440,7 +481,11 @@
           },
           "mime_type": { "type": "string" },
           "size_bytes": { "type": "integer", "format": "int64" },
-          "checksum_sha256": { "type": "string", "minLength": 64, "maxLength": 64 },
+          "checksum_sha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64
+          },
           "status": {
             "type": "string",
             "enum": ["PERLU_DIPROSES", "DIPROSES", "AKTIF", "NONAKTIF", "GAGAL"]
@@ -485,8 +530,16 @@
             "format": "date-time",
             "nullable": true
           },
-          "created_by": { "type": "string", "format": "uuid", "nullable": true },
-          "updated_by": { "type": "string", "format": "uuid", "nullable": true },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "updated_by": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
           "created_at": { "type": "string", "format": "date-time" },
           "updated_at": { "type": "string", "format": "date-time" },
           "category_name": { "type": "string", "nullable": true }
@@ -498,7 +551,11 @@
         "properties": {
           "question": { "type": "string" },
           "answer": { "type": "string" },
-          "category_id": { "type": "string", "format": "uuid", "nullable": true },
+          "category_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
           "status": {
             "type": "string",
             "enum": ["AKTIF", "PERLU_TINJAUAN", "NONAKTIF"],
@@ -531,7 +588,10 @@
         "type": "object",
         "required": ["name"],
         "properties": {
-          "code": { "type": "string", "description": "Kosong = dibuat otomatis (KAT-00x)" },
+          "code": {
+            "type": "string",
+            "description": "Kosong = dibuat otomatis (KAT-00x)"
+          },
           "name": { "type": "string" },
           "contact_name": { "type": "string" },
           "phone": { "type": "string" },
@@ -579,7 +639,11 @@
         "description": "Semua field opsional; kirim hanya yang diubah.",
         "properties": {
           "threshold": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          },
           "page_size": { "type": "integer", "minimum": 1, "maximum": 100 }
         }
       },
@@ -1023,12 +1087,13 @@
       "get": {
         "tags": ["Chat"],
         "summary": "Detail percakapan (transkrip + sitasi, terpaginasi)",
-        "description": "Pesan diurut naik (created_at ASC); `page` 1 = pesan tertua. Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` — muat halaman terakhir dulu lalu gulir ke atas untuk pesan lebih lama (DROID.md infinite scroll).",
+        "description": "Pesan diurut naik (created_at ASC); `page` 1 = pesan tertua. Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` — muat halaman terakhir dulu lalu gulir ke atas untuk pesan lebih lama (DROID.md infinite scroll). Param `last_id_message` (item 10) mengaktifkan mode kursor: respons menjadi page_size pesan yang lebih tua dari pesan acuan tersebut (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk); pada mode kursor meta.page selalu 1 dan klien mendeteksi awal riwayat dari halaman yang pendek (< page_size).",
         "security": [{ "userBearer": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/id" },
           { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" }
+          { "$ref": "#/components/parameters/page_size" },
+          { "$ref": "#/components/parameters/last_id_message" }
         ],
         "responses": {
           "200": {
@@ -1065,7 +1130,7 @@
       "get": {
         "tags": ["Mobile"],
         "summary": "Endpoint pertama percakapan baru (DROID.md path mobile Flutter)",
-        "description": "Token eksternal C-Office (body {fullname, email, nik, userRole}, decode tanpa verifikasi ala coffice-chatbot) atau token internal user. Nama depan title-case dari fullname: \"ARIF RACHMAN\" → \"Halo, Arif! 👋\". Urutan tampil klien: greeting → loading sedikit → intro → loading → quick chats.",
+        "description": "Token eksternal C-Office (body {fullname, email, nik, userRole}, decode tanpa verifikasi ala coffice-chatbot) atau token internal user. Nama depan title-case dari fullname: \"ARIF RACHMAN\" → \"Halo, Arif! 👋\". Urutan tampil klien: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9); quick chat anak muncul setelah kategori diklik.",
         "security": [{ "userBearer": [] }],
         "responses": {
           "200": {
@@ -1144,12 +1209,13 @@
       "get": {
         "tags": ["Mobile"],
         "summary": "Detail percakapan (transkrip + sitasi, terpaginasi)",
-        "description": "Pesan diurut naik; `page` & `page_size` + `meta` (DROID.md infinite scroll).",
+        "description": "Pesan diurut naik; `page` & `page_size` + `meta` (DROID.md infinite scroll). Param `last_id_message` (item 10) mengaktifkan mode kursor: page_size pesan yang lebih tua dari pesan acuan (window stabil, kebal pergeseran offset).",
         "security": [{ "userBearer": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/id" },
           { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" }
+          { "$ref": "#/components/parameters/page_size" },
+          { "$ref": "#/components/parameters/last_id_message" }
         ],
         "responses": {
           "200": { "description": "ok + meta pagination" },
@@ -1187,7 +1253,13 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["PERLU_DIPROSES", "DIPROSES", "AKTIF", "NONAKTIF", "GAGAL"]
+              "enum": [
+                "PERLU_DIPROSES",
+                "DIPROSES",
+                "AKTIF",
+                "NONAKTIF",
+                "GAGAL"
+              ]
             }
           }
         ],
@@ -1311,7 +1383,10 @@
                       "type": "object",
                       "properties": {
                         "document_id": { "type": "string", "format": "uuid" },
-                        "status": { "type": "string", "example": "PERLU_DIPROSES" }
+                        "status": {
+                          "type": "string",
+                          "example": "PERLU_DIPROSES"
+                        }
                       }
                     }
                   }

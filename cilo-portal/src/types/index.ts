@@ -71,12 +71,18 @@ export interface ContactCard {
 }
 
 /** Ordered response bubble (DROID.md: each part is its own bubble). */
-export type BubbleType = "text" | "quick_chats" | "contact";
+export type BubbleType =
+  | "text"
+  | "quick_chats"
+  | "quick_chat_groups"
+  | "contact";
 
 export interface Bubble {
   type: BubbleType;
   text?: string;
   quick_chats?: QuickChat[];
+  /** Two-level quick chat (DROID.md item 9): category chips first. */
+  quick_chat_groups?: QuickChatGroup[];
   contact?: ContactCard | null;
 }
 
@@ -149,6 +155,17 @@ export interface QuickChat {
   status?: string;
 }
 
+/**
+ * Two-level quick chat (DROID.md item 9): one Master Chat Cepat category
+ * with its child quick chats. Chips render the category names first; the
+ * quick chats appear after the user picks a category.
+ */
+export interface QuickChatGroup {
+  id: string | null;
+  name: string;
+  quick_chats: QuickChat[];
+}
+
 /** cilo.categories rendered as contact cards. */
 export interface Contact {
   id: string;
@@ -173,4 +190,6 @@ export interface WelcomeData {
   greeting: string;
   intro: string;
   quick_chats: QuickChat[];
+  /** Two-level quick chat (item 9): categories first, chats on click. */
+  quick_chat_groups?: QuickChatGroup[];
 }

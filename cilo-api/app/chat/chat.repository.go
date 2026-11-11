@@ -26,6 +26,11 @@ type ChatRepository interface {
 	// ListMessages returns one ascending page of a conversation's messages
 	// (DROID.md infinite scroll). Pass limit<=0 to fetch everything.
 	ListMessages(conversationID uuid.UUID, limit int, offset int) ([]entity.Message, error)
+	// ListMessagesBefore returns up to `limit` messages strictly older than
+	// the (created_at, id) anchor pair, as one ascending window directly
+	// preceding it (DROID.md item 10: cursor pagination via last_id_message
+	// keeps the window stable while new messages arrive).
+	ListMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int) ([]entity.Message, error)
 	CountMessages(conversationID uuid.UUID) (int64, error)
 
 	CreateCitations(citations []entity.MessageCitation) error
@@ -39,6 +44,9 @@ type ChatRepository interface {
 	FindActiveQuickChatByShortcut(shortcut string) (*entity.QuickChat, error)
 	IncrementQuickChatUsage(id uuid.UUID) error
 	ListActiveQuickChats() ([]entity.QuickChat, error)
+	// ListQuickChatCategories returns the Master Chat Cepat categories in
+	// canonical chip order (two-level quick chat, item 9).
+	ListQuickChatCategories() ([]entity.QuickChatCategory, error)
 	// ListActiveQuickChatsByTagMatch returns active quick chats whose Master
 	// Chat Cepat tag (quick_chat_categories.name) matches the given category
 	// name. quick_chats.category_id references quick_chat_categories, NOT
@@ -147,6 +155,29 @@ func (r *chatRepository) CountMessages(conversationID uuid.UUID) (int64, error) 
 	var count int64
 	err := r.DB.Model(&entity.Message{}).Where("conversation_id = ?", conversationID).Count(&count).Error
 	return count, err
+}
+
+// ListMessagesBefore implements the last_id_message cursor (item 10): it
+// selects the page_size messages immediately preceding the anchor message,
+// ordered newest-first then reversed to ascending, so a concurrent insert
+// can never shift the window the way an OFFSET page would.
+func (r *chatRepository) ListMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int) ([]entity.Message, error) {
+	messages := []entity.Message{}
+	if limit <= 0 {
+		return messages, nil
+	}
+	err := r.DB.
+		Where(
+			"conversation_id = ? AND (created_at < ? OR (created_at = ? AND id < ?))",
+			conversationID, before, before, beforeID,
+		).
+		Order("created_at DESC, id DESC").
+		Limit(limit).
+		Find(&messages).Error
+	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
+		messages[i], messages[j] = messages[j], messages[i]
+	}
+	return messages, err
 }
 
 func (r *chatRepository) CreateCitations(citations []entity.MessageCitation) error {
@@ -259,8 +290,21 @@ func (r *chatRepository) IncrementQuickChatUsage(id uuid.UUID) error {
 
 func (r *chatRepository) ListActiveQuickChats() ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
-	err := r.DB.Where("status = ?", entity.QuickChatActive).Order("created_at ASC").Find(&quickChats).Error
+	// Category preloaded: the two-level quick chat (item 9) groups the chips
+	// by their Master Chat Cepat category.
+	err := r.DB.Preload("Category", func(db *gorm.DB) *gorm.DB {
+		return db.Order("cilo.quick_chat_categories.sort_order ASC, cilo.quick_chat_categories.name ASC")
+	}).Where("status = ?", entity.QuickChatActive).Order("created_at ASC").Find(&quickChats).Error
 	return quickChats, err
+}
+
+// ListQuickChatCategories returns every Master Chat Cepat category ordered by
+// sort_order then name — the canonical order of the two-level quick-chat
+// category chips (item 9).
+func (r *chatRepository) ListQuickChatCategories() ([]entity.QuickChatCategory, error) {
+	categories := []entity.QuickChatCategory{}
+	err := r.DB.Order("sort_order ASC, name ASC").Find(&categories).Error
+	return categories, err
 }
 
 // ListActiveQuickChatsByTagMatch returns the active quick chats tagged with a
@@ -289,6 +333,7 @@ func (r *chatRepository) ListActiveQuickChatsByTagMatch(categoryName string) ([]
 
 	quickChats := []entity.QuickChat{}
 	err := r.DB.
+		Preload("Category").
 		Where("status = ? AND category_id IN ?", entity.QuickChatActive, matched).
 		Order("created_at ASC").
 		Find(&quickChats).Error

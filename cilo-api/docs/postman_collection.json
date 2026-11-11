@@ -163,7 +163,7 @@
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations/:id?page=1&page_size=20",
-            "description": "Ganti :id dengan conversation_id dari response 'Kirim pesan'. Pesan diurut naik (page 1 = tertua) + meta; muat halaman terakhir dulu lalu gulir ke atas untuk pesan lebih lama."
+            "description": "Ganti :id dengan conversation_id dari response 'Kirim pesan'. Pesan diurut naik (page 1 = tertua) + meta; muat halaman terakhir dulu lalu gulir ke atas untuk pesan lebih lama. Kursor (item 10): tambahkan &last_id_message=<pesan tertua yang sudah dimuat> untuk memuat page_size pesan yang lebih tua — window stabil (created_at, id), pesan baru yang masuk saat menggulir tidak menggeser urutan/menduplikasi; meta.page selalu 1 pada mode kursor, awal riwayat terdeteksi dari halaman pendek (< page_size)."
           }
         },
         {
@@ -187,7 +187,7 @@
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/welcome",
-            "description": "Isi variabel mobile_token dengan token eksternal C-Office (JWT header.payload.signature, body berisi {fullname, email, nik, userRole} atau nested data). Respons: {greeting ('Halo, Arif! 👋' dari nama depan fullname), intro, quick_chats}. Urutan tampil di aplikasi: greeting → loading sedikit → intro → loading → quick chats."
+            "description": "Isi variabel mobile_token dengan token eksternal C-Office (JWT header.payload.signature, body berisi {fullname, email, nik, userRole} atau nested data). Respons: {greeting ('Halo, Arif! 👋' dari nama depan fullname), intro, quick_chats, quick_chat_groups}. Urutan tampil di aplikasi: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9); quick chat anak muncul setelah kategori diklik."
           }
         },
         {
@@ -216,7 +216,7 @@
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/conversations/:id?page=1&page_size=20",
-            "description": "Pesan diurut naik + meta (DROID.md infinite scroll)."
+            "description": "Pesan diurut naik + meta (DROID.md infinite scroll). Kursor (item 10): &last_id_message=<pesan tertua yang sudah dimuat> memuat page_size pesan lebih tua (window stabil)."
           }
         },
         {

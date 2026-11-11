@@ -5,6 +5,7 @@ import { useWelcome } from "@/features/web/hooks/useWelcome";
 import { useSession } from "@/features/web/hooks/useSession";
 import { CiloAvatar } from "./CiloAvatar";
 import { QuickChatChips } from "./QuickChatChips";
+import { QuickChatGroupsBlock } from "./QuickChatGroupsBlock";
 import { firstName } from "@/utils/helpers";
 
 /** Compact bouncing-dots bubble for the staged welcome reveal. */
@@ -38,7 +39,7 @@ export function WelcomeState({
   onPickPrompt: (prompt: string) => void;
 }) {
   const user = useSession((state) => state.user);
-  const { greeting, intro, chips, loading } = useWelcome();
+  const { greeting, intro, chips, groups, loading } = useWelcome();
 
   // Fallback mode (welcome endpoint failed): render everything at once.
   const fallback = !loading && greeting == null;
@@ -93,11 +94,15 @@ export function WelcomeState({
           <p className="mb-3 ml-4 text-xs font-semibold uppercase tracking-wider text-slate-400">
             Coba tanyakan
           </p>
-          <QuickChatChips
-            chips={chips}
-            loading={loading}
-            onPick={(chat) => onPickPrompt(chat.shortcut || chat.message)}
-          />
+          {groups.length > 0 ? (
+            <QuickChatGroupsBlock groups={groups} onPickPrompt={onPickPrompt} title="" />
+          ) : (
+            <QuickChatChips
+              chips={chips}
+              loading={loading}
+              onPick={(chat) => onPickPrompt(chat.shortcut || chat.message)}
+            />
+          )}
         </div>
       )}
     </div>

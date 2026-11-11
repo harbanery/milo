@@ -185,8 +185,12 @@ NEXT_PUBLIC_APP_NAME=Cilo
    loading singkat → intro "Aku Cilo, asisten kepegawaianmu..." → loading →
    chip quick chat. Semua teks disajikan backend via `GET /v1/portal/welcome`.
 3. Kirim pesan "halo" → muncul gelembung terpisah: permintaan maaf → hint quick
-   chat → blok **Fitur Quick Chat** → hint kontak SDM. Coba juga pintasan `/salam`
-   (dibalas instan, `usage_count` naik).
+   chat → blok **Fitur Quick Chat** → hint kontak SDM. Coba juga pintasan
+   `/uu-27-ringkas` (dibalas instan, `usage_count` naik). Dokumen seed
+   **UU Nomor 27 Tahun 2026** otomatis terdaftar saat boot pertama (butuh
+   `CLOUDINARY_URL` + Redis aktif); setelah statusnya `AKTIF`, tanya misalnya
+   "Apa definisi Ketenagakerjaan menurut UU Nomor 27 Tahun 2026?" — jawaban
+   menyertakan chip **Sitasi** ke dokumen tersebut.
 4. Buka admin → login → Knowledge → unggah dokumen PDF kecil
    → status berubah `PERLU_DIPROSES` → `DIPROSES` → `AKTIF` (worker di dalam
    cilo-api memproses; keberhasilan/gagalnya muncul di bel Notifikasi dan

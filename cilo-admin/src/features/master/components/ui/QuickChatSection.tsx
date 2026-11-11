@@ -419,7 +419,7 @@ export function QuickChatSection() {
           <Input
             label="Pintasan (opsional)"
             name="shortcut"
-            placeholder="/salam"
+            placeholder="/uu-27-ringkas"
             value={form.shortcut}
             onChange={(event) =>
               setForm((prev) => ({ ...prev, shortcut: event.target.value }))

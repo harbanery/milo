@@ -20,9 +20,11 @@ func main() {
 
 	viperConfig := config.NewViper()
 	log := config.NewLogger(viperConfig)
-	db := config.NewDatabase(viperConfig, log)
-	validate := config.NewValidator(viperConfig)
+	// Redis is created before the database so the boot-time knowledge seed
+	// (DROID.md item 8) can enqueue its ingest job onto the shared client.
 	redis := config.NewRedisConfig(viperConfig, log)
+	db := config.NewDatabase(viperConfig, log, redis)
+	validate := config.NewValidator(viperConfig)
 	app := config.NewFiber(viperConfig, log)
 
 	// Bootstrap wires all modules, registers routes, and starts the embedded

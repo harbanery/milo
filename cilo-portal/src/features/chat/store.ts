@@ -14,8 +14,11 @@ export const DETAIL_PAGE_SIZE = 20;
  * - loadConversation: hydrate the LATEST page of messages from
  *   GET /v1/chat/conversations/:id (page 1 is fetched first to learn the
  *   page count, then the last page).
- * - loadOlderMessages: infinite scroll upward — prepends the previous page
- *   and marks the anchor "preserve" so the view keeps its scroll position.
+ * - loadOlderMessages: infinite scroll upward (item 10) — requests the
+ *   page_size messages strictly older than the oldest loaded message via
+ *   the last_id_message cursor, so messages arriving mid-scroll can never
+ *   shift the window or create duplicates; prepends them and marks the
+ *   anchor "preserve" so the view keeps its scroll position.
  * - deleteConversation: removes a conversation (DROID.md).
  *
  * The backend returns an ordered `bubbles` array (DROID.md): each element is
@@ -28,9 +31,8 @@ interface ChatState {
   loadingConversation: boolean;
   loadingOlder: boolean;
   error: string | null;
-  /** Oldest message page currently loaded (1-based, ascending pages). */
-  detailPage: number;
-  detailTotalPages: number;
+  /** True while older messages remain above the loaded window. */
+  hasOlder: boolean;
   /** "bottom": scroll to the newest message; "preserve": keep position. */
   anchor: "bottom" | "preserve";
   sendMessage: (question: string, image?: File | null) => Promise<void>;
@@ -48,8 +50,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   loadingConversation: false,
   loadingOlder: false,
   error: null,
-  detailPage: 1,
-  detailTotalPages: 1,
+  hasOlder: false,
   anchor: "bottom",
 
   sendMessage: async (question, image) => {
@@ -118,11 +119,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     try {
       const first = await chatService.conversationDetail(id, 1, DETAIL_PAGE_SIZE);
       const totalPages = Math.max(1, first.meta?.total_pages ?? 1);
-      let page = 1;
       let result = first;
       if (totalPages > 1) {
-        page = totalPages;
-        result = await chatService.conversationDetail(id, page, DETAIL_PAGE_SIZE);
+        result = await chatService.conversationDetail(id, totalPages, DETAIL_PAGE_SIZE);
       }
       set({
         loadingConversation: false,
@@ -132,8 +131,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           bubbles: message.bubbles ?? [],
           citations: message.citations ?? [],
         })),
-        detailPage: page,
-        detailTotalPages: totalPages,
+        // Older messages exist above the loaded window only when the
+        // conversation spans more than one page.
+        hasOlder: totalPages > 1,
         anchor: "bottom",
       });
     } catch (error) {
@@ -147,28 +147,34 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   loadOlderMessages: async () => {
     const {
       conversationId,
-      detailPage,
+      messages,
+      hasOlder,
       loadingOlder,
       loadingConversation,
       sending,
     } = get();
-    if (!conversationId || loadingOlder || loadingConversation || sending) return;
-    if (detailPage <= 1) return;
+    if (!conversationId || !hasOlder || loadingOlder || loadingConversation || sending) return;
+    // Cursor anchor (item 10): the oldest message currently loaded.
+    const oldestId = messages.find((message) => message.id)?.id;
+    if (!oldestId) return;
 
     set({ loadingOlder: true });
     try {
-      const page = detailPage - 1;
       const result = await chatService.conversationDetail(
         conversationId,
-        page,
+        1,
         DETAIL_PAGE_SIZE,
+        oldestId,
       );
+      const known = new Set(messages.map((message) => message.id));
+      const fetched = result.data.messages.filter((message) => !known.has(message.id));
       set((state) => ({
         loadingOlder: false,
-        detailPage: page,
+        // A short cursor page means the top of the history is reached.
+        hasOlder: result.data.messages.length >= DETAIL_PAGE_SIZE,
         anchor: "preserve",
         messages: [
-          ...result.data.messages.map((message) => ({
+          ...fetched.map((message) => ({
             ...message,
             bubbles: message.bubbles ?? [],
             citations: message.citations ?? [],
@@ -191,8 +197,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         conversationId: null,
         messages: [],
         error: null,
-        detailPage: 1,
-        detailTotalPages: 1,
+        hasOlder: false,
         anchor: "bottom",
       });
     }
@@ -203,8 +208,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       conversationId: null,
       messages: [],
       error: null,
-      detailPage: 1,
-      detailTotalPages: 1,
+      hasOlder: false,
       anchor: "bottom",
     });
   },

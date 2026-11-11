@@ -56,13 +56,19 @@ export const chatService = {
 
   /**
    * GET /v1/chat/conversations/:id — one ascending page of the conversation
-   * messages (DROID.md infinite scroll).
+   * messages (DROID.md infinite scroll). Passing lastIdMessage (item 10)
+   * switches to cursor mode: the page_size messages strictly older than that
+   * message, immune to offset shifts when new messages arrive mid-scroll.
    */
-  conversationDetail(id: string, page = 1, pageSize = 20) {
+  conversationDetail(id: string, page = 1, pageSize = 20, lastIdMessage?: string) {
     return unwrapWithMeta(
       http.get<ConversationDetail, ApiEnvelope<ConversationDetail>>(
         `/chat/conversations/${id}`,
-        { params: { page, page_size: pageSize } },
+        {
+          params: lastIdMessage
+            ? { page_size: pageSize, last_id_message: lastIdMessage }
+            : { page, page_size: pageSize },
+        },
       ),
     );
   },

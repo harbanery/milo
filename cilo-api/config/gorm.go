@@ -1,12 +1,16 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pgvector/pgvector-go"
+	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 	"gorm.io/driver/postgres"
@@ -19,7 +23,11 @@ import (
 
 var schemaNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
-func NewDatabase(viper *viper.Viper, log *logrus.Logger) *gorm.DB {
+// NewDatabase connects Postgres, migrates the schema, and runs the idempotent
+// seeds. redis (may be nil) is only used by the knowledge-document seed
+// (DROID.md item 8) to enqueue the ingest job; pass the shared client so the
+// document is registered before the worker loop starts in Bootstrap.
+func NewDatabase(viper *viper.Viper, log *logrus.Logger, redis *redis.Client) *gorm.DB {
 	rawURL := viper.GetString("database_url")
 	if rawURL == "" {
 		log.Fatal("DATABASE_URL is required")
@@ -55,7 +63,7 @@ func NewDatabase(viper *viper.Viper, log *logrus.Logger) *gorm.DB {
 	ensureSchema(db, schema, log)
 	ensureVectorExtension(db, log)
 	migrateSchema(db, log)
-	seedDatabase(db, viper, log)
+	seedDatabase(db, viper, redis, log)
 
 	return db
 }
@@ -190,12 +198,17 @@ func needsSchemaReset(db *gorm.DB) bool {
 	return !db.Migrator().HasColumn(&entity.Message{}, "sender")
 }
 
-func seedDatabase(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
+func seedDatabase(db *gorm.DB, viper *viper.Viper, redis *redis.Client, log *logrus.Logger) {
+	// DROID.md item 8: take out everything outside the Peraturan
+	// Undang-Undang seed set first, then (re)create the seed rows.
+	seedKnowledgeBaseCleanup(db, log)
 	seedAdminUser(db, viper, log)
 	seedSystemSettings(db, log)
 	seedCategories(db, log)
 	seedQuickChatCategories(db, log)
 	seedQuickChats(db, log)
+	seedFaqs(db, viper, log)
+	seedKnowledgeDocument(db, viper, redis, log)
 }
 
 // seedAdminUser creates the initial ADMIN users row. Admin credentials are
@@ -250,11 +263,11 @@ func seedSystemSettings(db *gorm.DB, log *logrus.Logger) {
 }
 
 func seedCategories(db *gorm.DB, log *logrus.Logger) {
+	// DROID.md item 8: the only seeded category is "Peraturan Undang-Undang"
+	// (lebih baik peraturan undang-undang saja tidak ada yang lain). It is
+	// also the is_default contact card for the fallback flow.
 	defaults := []entity.Category{
-		{Code: "KAT-001", Name: "Kepegawaian & HR", ContactName: "Bapak Budi Santoso", Phone: "0812-3456-7890", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Layanan administrasi dan konsultasi pegawai.", Status: entity.CategoryActive, Color: "#4f46e5", Icon: "users", IsDefault: true},
-		{Code: "KAT-002", Name: "IT Helpdesk", ContactName: "Bapak Andi Wijaya", Phone: "0812-3456-7891", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Dukungan teknis, akun, perangkat, dan aplikasi kantor.", Status: entity.CategoryActive, Color: "#0ea5e9", Icon: "monitor"},
-		{Code: "KAT-003", Name: "Penggajian", ContactName: "Ibu Sari Dewi", Phone: "0812-3456-7892", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Gaji, tunjangan, slip gaji, dan reimbursement.", Status: entity.CategoryActive, Color: "#10b981", Icon: "wallet"},
-		{Code: "KAT-004", Name: "Fasilitas", ContactName: "Bapak Rudi Hartono", Phone: "0812-3456-7893", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Fasilitas kantor, ruang rapat, dan aset perusahaan.", Status: entity.CategoryActive, Color: "#f59e0b", Icon: "building"},
+		{Code: "KAT-005", Name: "Peraturan Undang-Undang", ContactName: "Bagian Hukum & Sekretariat", Phone: "0812-3456-7894", ServiceHours: "Senin - Jumat, 08:00 - 17:00 WIB", Description: "Informasi peraturan perusahaan dan undang-undang ketenagakerjaan.", Status: entity.CategoryActive, Color: "#7c3aed", Icon: "scale", IsDefault: true},
 	}
 
 	for i := range defaults {
@@ -273,9 +286,11 @@ func seedCategories(db *gorm.DB, log *logrus.Logger) {
 }
 
 func seedQuickChatCategories(db *gorm.DB, log *logrus.Logger) {
+	// DROID.md item 8: the only seeded Master Chat Cepat tag is
+	// "Peraturan Undang-Undang" (paired with the KAT-005 category above so
+	// the success-path quick-chat block matches by name).
 	defaults := []entity.QuickChatCategory{
-		{Name: "Kepegawaian", SortOrder: 1},
-		{Name: "Umum", SortOrder: 2},
+		{Name: "Peraturan Undang-Undang", SortOrder: 1},
 	}
 
 	for i := range defaults {
@@ -293,16 +308,31 @@ func seedQuickChatCategories(db *gorm.DB, log *logrus.Logger) {
 	log.Info("default quick chat categories are available")
 }
 
-func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
-	kepegawaianID := quickChatCategoryID(db, "Kepegawaian")
-	umumID := quickChatCategoryID(db, "Umum")
+// uu27QuickChatSeeds is the single source of the UU 27/2026 quick-chat seed
+// set (DROID.md item 8); the boot cleanup keeps exactly these shortcuts.
+var uu27QuickChatSeeds = []entity.QuickChat{
+	{Title: "Ringkasan UU 27/2026", Shortcut: "/uu-27-ringkas", Message: "Apa ringkasan UU Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan?"},
+	{Title: "Latar belakang UU 27/2026", Shortcut: "/uu-27-latar", Message: "Apa latar belakang dibentuknya UU Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan?"},
+	{Title: "Definisi ketenagakerjaan", Shortcut: "/uu-27-definisi", Message: "Apa definisi Ketenagakerjaan dan Tenaga Kerja menurut UU Nomor 27 Tahun 2026?"},
+}
 
-	defaults := []entity.QuickChat{
-		{Title: "Aturan cuti tahunan", Shortcut: "/cuti-tahunan", Message: "Bagaimana aturan cuti tahunan di perusahaan?", CategoryID: kepegawaianID, Status: entity.QuickChatActive},
-		{Title: "Pengajuan izin sakit", Shortcut: "/izin-sakit", Message: "Bagaimana cara mengajukan izin sakit?", CategoryID: kepegawaianID, Status: entity.QuickChatActive},
-		{Title: "Slip gaji", Shortcut: "/slip-gaji", Message: "Bagaimana cara mendapatkan slip gaji saya?", CategoryID: kepegawaianID, Status: entity.QuickChatActive},
-		{Title: "Jam kerja kantor", Shortcut: "/jam-kerja", Message: "Apa jam kerja kantor saat ini?", CategoryID: umumID, Status: entity.QuickChatActive},
-		{Title: "Salam", Shortcut: "/salam", Message: "Halo! Saya Cilo, asisten kepegawaian Anda. Silakan tanyakan hal seputar kebijakan kantor, cuti, izin, atau fasilitas perusahaan. 😊", CategoryID: umumID, Status: entity.QuickChatActive},
+func uu27QuickChatShortcuts() []string {
+	shortcuts := make([]string, 0, len(uu27QuickChatSeeds))
+	for i := range uu27QuickChatSeeds {
+		shortcuts = append(shortcuts, uu27QuickChatSeeds[i].Shortcut)
+	}
+	return shortcuts
+}
+
+func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
+	peraturanID := quickChatCategoryID(db, uu27CategoryName)
+
+	defaults := make([]entity.QuickChat, 0, len(uu27QuickChatSeeds))
+	for i := range uu27QuickChatSeeds {
+		seed := uu27QuickChatSeeds[i]
+		seed.CategoryID = peraturanID
+		seed.Status = entity.QuickChatActive
+		defaults = append(defaults, seed)
 	}
 
 	// Match on the (partial-unique) shortcut, not the title, so a renamed
@@ -328,6 +358,95 @@ func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
 		}
 	}
 	log.Info("default quick chats are available")
+}
+
+// uu27FaqSeeds is the single source of the UU 27/2026 FAQ seed set (DROID.md
+// item 8); the boot cleanup keeps exactly these questions. Answers quote the
+// bundled document (Pasal 1 dan bagian menimbang).
+var uu27FaqSeeds = []entity.Faq{
+	{
+		Question: "Apa yang diatur UU Nomor 27 Tahun 2026?",
+		Answer: "UU Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan mengatur pelindungan tenaga kerja di Indonesia, mencakup kepastian dan perlindungan hukum bagi masyarakat serta peningkatan kualitas tenaga kerja yang berkeahlian, tangguh, adaptif, inovatif, dan kompeten. Undang-undang ini menata ulang pengaturan ketenagakerjaan yang sebelumnya terbagi dalam UU Nomor 13 Tahun 2003 tentang Ketenagakerjaan dan UU Nomor 6 Tahun 2023 tentang Penetapan Peraturan Pemerintah Pengganti Undang-Undang Nomor 2 Tahun 2022 tentang Cipta Kerja menjadi Undang-Undang.",
+	},
+	{
+		Question: "Apa definisi Ketenagakerjaan menurut UU Nomor 27 Tahun 2026?",
+		Answer:   "Sesuai Pasal 1 UU Nomor 27 Tahun 2026, Ketenagakerjaan adalah segala hal yang berhubungan dengan tenaga kerja dan/atau pemberi kerja pada waktu sebelum, selama, dan sesudah masa kerja.",
+	},
+	{
+		Question: "Apa definisi Tenaga Kerja menurut UU Nomor 27 Tahun 2026?",
+		Answer:   "Sesuai Pasal 1 UU Nomor 27 Tahun 2026, Tenaga Kerja adalah setiap orang yang mampu melakukan pekerjaan guna menghasilkan barang dan/atau jasa baik untuk memenuhi kebutuhan sendiri maupun untuk masyarakat.",
+	},
+	{
+		Question: "Apa latar belakang dibentuknya UU Nomor 27 Tahun 2026?",
+		Answer: "UU Nomor 27 Tahun 2026 dibentuk karena pengaturan ketenagakerjaan sebelumnya diatur dalam dua undang-undang (UU Nomor 13 Tahun 2003 tentang Ketenagakerjaan dan UU Nomor 6 Tahun 2023 tentang Cipta Kerja) sehingga terbuka kemungkinan materi di antara keduanya tidak sinkron atau tidak harmonis. Pembentukannya juga menjadi tindak lanjut Putusan Mahkamah Konstitusi Nomor 168/PUU-XXII/2023 yang memberikan pertimbangan agar pengaturan ketenagakerjaan ditata ulang dalam undang-undang tersendiri.",
+	},
+}
+
+func uu27FaqQuestions() []string {
+	questions := make([]string, 0, len(uu27FaqSeeds))
+	for i := range uu27FaqSeeds {
+		questions = append(questions, uu27FaqSeeds[i].Question)
+	}
+	return questions
+}
+
+// seedFaqs registers the UU 27/2026 knowledge-base FAQs (DROID.md item 8).
+// Embedding runs best-effort via LLM-2 at boot: a successfully embedded FAQ
+// is AKTIF immediately; without a Gemini key (or on failure) the row is
+// stored as PERLU_TINJAUAN so an admin can review and re-save it from the
+// admin UI (which re-embeds). Idempotent by question.
+func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
+	createdBy := adminUserID(db, viper)
+	categoryID := categoryIDByName(db, uu27CategoryName)
+
+	var gemini *helper.GeminiClient
+	if viper.GetString("gemini_api_key") != "" {
+		gemini = helper.NewGeminiClient(
+			viper.GetString("gemini_api_key"),
+			viper.GetString("gemini_embedding_api_key"),
+			viper.GetString("gemini_model"),
+			viper.GetString("gemini_embedding_model"),
+		)
+	}
+
+	for i := range uu27FaqSeeds {
+		var count int64
+		if err := db.Model(&entity.Faq{}).Where("question = ?", uu27FaqSeeds[i].Question).Count(&count).Error; err != nil {
+			log.Warnf("failed to query seed faq %q: %v", uu27FaqSeeds[i].Question, err)
+			continue
+		}
+		if count > 0 {
+			continue
+		}
+
+		faq := uu27FaqSeeds[i]
+		faq.CategoryID = categoryID
+		faq.CreatedBy = createdBy
+		faq.Status = entity.FaqNeedsReview
+		if gemini != nil {
+			// Same embedding shape as the admin FAQ flow (LLM-2,
+			// question + answer, 768 dims).
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			text := strings.TrimSpace(faq.Question + "\n" + faq.Answer)
+			vector, err := gemini.EmbedQuery(ctx, text)
+			cancel()
+			if err != nil || len(vector) == 0 {
+				log.Warnf("seed faq %q stored as PERLU_TINJAUAN (embedding failed: %v)", faq.Question, err)
+			} else {
+				now := time.Now()
+				faq.Embedding = pgvector.NewVector(vector)
+				faq.EmbeddedAt = &now
+				faq.Status = entity.FaqActive
+			}
+		} else {
+			log.Warnf("seed faq %q stored as PERLU_TINJAUAN (GEMINI_API_KEY not configured)", faq.Question)
+		}
+
+		if err := db.Create(&faq).Error; err != nil {
+			log.Warnf("failed to seed faq %q: %v", faq.Question, err)
+		}
+	}
+	log.Info("default faqs are available")
 }
 
 func quickChatCategoryID(db *gorm.DB, name string) *uuid.UUID {

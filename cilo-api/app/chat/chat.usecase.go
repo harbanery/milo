@@ -104,10 +104,58 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 	intro := "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊"
 
 	return helper.OK(c, "ok", WelcomeResponse{
-		Greeting:   greeting,
-		Intro:      intro,
-		QuickChats: quickChats,
+		Greeting:        greeting,
+		Intro:           intro,
+		QuickChats:      quickChats,
+		QuickChatGroups: u.groupQuickChats(quickChats),
 	})
+}
+
+// groupQuickChats builds the two-level quick-chat payload (item 9): one
+// QuickChatGroup per Master Chat Cepat category, ordered by the category's
+// canonical (sort_order, name) order, each carrying its active quick chats.
+// Chats without a category land in a trailing "Lainnya" group.
+func (u *chatUseCase) groupQuickChats(chats []entity.QuickChat) []QuickChatGroup {
+	if len(chats) == 0 {
+		return []QuickChatGroup{}
+	}
+
+	categories, err := u.Repo.ListQuickChatCategories()
+	if err != nil {
+		u.Log.Warnf("failed to list quick chat categories for grouping: %v", err)
+		categories = []entity.QuickChatCategory{}
+	}
+
+	groups := make([]QuickChatGroup, 0, len(categories)+1)
+	index := make(map[uuid.UUID]int, len(categories)+1)
+	for _, category := range categories {
+		index[category.ID] = len(groups)
+		groups = append(groups, QuickChatGroup{ID: category.ID, Name: category.Name, QuickChats: []entity.QuickChat{}})
+	}
+	// Synthetic bucket for uncategorized chats, always last.
+	const uncategorizedKey = "Lainnya"
+	uncategorized := uuid.Nil
+	index[uncategorized] = len(groups)
+	groups = append(groups, QuickChatGroup{ID: uncategorized, Name: uncategorizedKey, QuickChats: []entity.QuickChat{}})
+
+	for _, chat := range chats {
+		key := uncategorized
+		if chat.CategoryID != nil {
+			key = *chat.CategoryID
+		}
+		if at, ok := index[key]; ok {
+			groups[at].QuickChats = append(groups[at].QuickChats, chat)
+		}
+	}
+
+	// Drop empty groups (an empty "Lainnya" should not render a chip).
+	result := make([]QuickChatGroup, 0, len(groups))
+	for _, group := range groups {
+		if len(group.QuickChats) > 0 {
+			result = append(result, group)
+		}
+	}
+	return result
 }
 
 // greetName renders the ", Arif" suffix from a full name (empty when absent).
@@ -575,11 +623,11 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 	}
 
 	// Success layout (DROID.md): each answer paragraph becomes its own
-	// bubble, followed by an optional quick-chat block when the matched
-	// category has quick chats available.
+	// bubble, followed by an optional two-level quick-chat block (category
+	// chips first, item 9) when the matched category has quick chats.
 	bubbles := textBubbles(answer)
 	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
-		bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, QuickChats: quickChats})
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.groupQuickChats(quickChats)})
 	}
 
 	return cachedAnswer{
@@ -690,7 +738,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, message string, i
 
 	bubbles := textBubbles(answer)
 	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
-		bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, QuickChats: quickChats})
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.groupQuickChats(quickChats)})
 	}
 
 	return cachedAnswer{
@@ -806,8 +854,9 @@ func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) 
 		{Type: BubbleText, Text: apology},
 		{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats},
 	}
-	if len(quickChats) > 0 {
-		bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, QuickChats: quickChats})
+	// Two-level quick chat (item 9): categories first, chats on click.
+	if groups := u.groupQuickChats(quickChats); len(groups) > 0 {
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
 
 	var contactCard *ContactCardData
@@ -965,6 +1014,11 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 // GetConversation handles GET /v1/chat/conversations/:id and
 // GET /v1/mobile/conversations/:id (DROID.md: messages are paginated —
 // page & page_size query params, ascending order — for infinite scroll).
+// Passing the optional last_id_message cursor (item 10) switches the listing
+// to the page_size messages strictly OLDER than that message, immune to the
+// offset shifts caused by messages arriving mid-scroll. In cursor mode
+// meta.page is always 1; clients detect the top of the history by a short
+// page (fewer rows than page_size).
 func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	user, err := u.resolveRequester(c)
 	if err != nil {
@@ -989,10 +1043,29 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
 	}
 
-	messages, err := u.Repo.ListMessages(conversationID, int(pageSize), helper.PaginationOffset(page, pageSize))
-	if err != nil {
-		u.Log.Errorf("failed to list messages: %v", err)
-		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
+	var messages []entity.Message
+	if cursor := strings.TrimSpace(c.Query("last_id_message")); cursor != "" {
+		anchorID, err := uuid.Parse(cursor)
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "last_id_message tidak valid")
+		}
+		anchor, err := u.Repo.FindMessageByID(anchorID)
+		if err != nil || anchor.ConversationID != conversationID {
+			return fiber.NewError(fiber.StatusBadRequest, "Pesan acuan last_id_message tidak ditemukan pada percakapan ini")
+		}
+		messages, err = u.Repo.ListMessagesBefore(conversationID, anchor.CreatedAt, anchor.ID, int(pageSize))
+		if err != nil {
+			u.Log.Errorf("failed to list messages before %s: %v", anchorID, err)
+			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
+		}
+		// The cursor window is not a numbered page.
+		page = 1
+	} else {
+		messages, err = u.Repo.ListMessages(conversationID, int(pageSize), helper.PaginationOffset(page, pageSize))
+		if err != nil {
+			u.Log.Errorf("failed to list messages: %v", err)
+			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
+		}
 	}
 
 	messageIDs := make([]uuid.UUID, 0, len(messages))
@@ -1099,11 +1172,13 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		bubbles := textBubbles(message.Text)
 		quickChats, err := u.Repo.ListActiveQuickChats()
 		if err == nil && len(quickChats) > 0 {
-			// Insert the quick-chat block before the final contact bubble.
-			if len(bubbles) > 0 {
+			// Insert the two-level quick-chat block (item 9) before the final
+			// contact bubble.
+			groups := u.groupQuickChats(quickChats)
+			if len(bubbles) > 0 && len(groups) > 0 {
 				last := bubbles[len(bubbles)-1]
 				bubbles = bubbles[:len(bubbles)-1]
-				bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, QuickChats: quickChats})
+				bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 				bubbles = append(bubbles, last)
 			}
 		}
