@@ -117,7 +117,7 @@ func seedKnowledgeDocument(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, log
 		return
 	}
 
-	upload, err := cloudinary.UploadDocument(ctx, docs.UU27KnowledgeFileName, bytes.NewReader(docs.UU27KnowledgePDF))
+	upload, err := cloudinary.UploadDocument(ctx, docs.UU27KnowledgeFileName, bytes.NewReader(docs.UU27KnowledgePDF), int64(len(docs.UU27KnowledgePDF)))
 	if err != nil {
 		log.Warnf("knowledge seed skipped: cloudinary upload failed: %v", err)
 		return

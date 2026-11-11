@@ -100,7 +100,8 @@ export function WelcomeState({
             <QuickChatChips
               chips={chips}
               loading={loading}
-              onPick={(chat) => onPickPrompt(chat.message)}
+              // DROID.md item 3: a pick sends the quick chat TITLE.
+              onPick={(chat) => onPickPrompt(chat.title)}
             />
           )}
         </div>

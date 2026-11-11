@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -169,9 +170,20 @@ func (u *documentUseCase) Create(c *fiber.Ctx) error {
 		_ = file.Close()
 	}()
 
-	upload, err := u.Cloudinary.UploadDocument(c.Context(), fileHeader.Filename, file)
+	upload, err := u.Cloudinary.UploadDocument(c.Context(), fileHeader.Filename, file, fileHeader.Size)
 	if err != nil {
 		u.Log.Errorf("failed to upload document: %v", err)
+		// Surface the provider's own reason (e.g. "File size too large. The
+		// maximum is 10485760 bytes") instead of a generic failure, so the
+		// admin knows the storage plan rejected the file — not the app.
+		var rejected *helper.RejectedError
+		if errors.As(err, &rejected) {
+			return fiber.NewError(
+				fiber.StatusUnprocessableEntity,
+				"Cloudinary menolak unggahan: "+rejected.Message+
+					" (batas ukuran berkas bergantung paket Cloudinary; paket Free maksimal 10 MB)",
+			)
+		}
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal mengunggah file")
 	}
 

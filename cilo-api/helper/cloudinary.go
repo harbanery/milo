@@ -12,9 +12,30 @@ import (
 const documentFolder = "cilo/documents"
 const chatImageFolder = "cilo/chat-images"
 
+// uploadChunkSize (5 MB) keeps every request of a chunked upload small
+// enough for the Cloudinary upload endpoint while staying at Cloudinary's
+// documented 5 MB minimum chunk size.
+const uploadChunkSize int64 = 5 * 1024 * 1024
+
+// uploadTimeout seconds — chunks travel sequentially over one call, so the
+// whole transfer (not each chunk) must fit the budget.
+const uploadTimeout int64 = 300
+
 // CloudinaryClient wraps the Cloudinary SDK for document assets.
 type CloudinaryClient struct {
 	SDK *cloudinary.Cloudinary
+}
+
+// RejectedError marks a Cloudinary-side rejection: the SDK reports it in
+// result.Error.Message with err == nil, so it is rewrapped as a typed error
+// for callers that want to surface the provider's reason (e.g. "File size
+// too large") instead of a generic failure.
+type RejectedError struct {
+	Message string
+}
+
+func (e *RejectedError) Error() string {
+	return e.Message
 }
 
 // NewCloudinaryClient builds a client from a CLOUDINARY_URL style URL
@@ -28,18 +49,35 @@ func NewCloudinaryClient(cloudinaryURL string) (*CloudinaryClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse CLOUDINARY_URL: %w", err)
 	}
+	// Chunk uploads above 5 MB instead of one single request: a plain
+	// io.Reader is never chunked by the SDK (its size is unknown), which is
+	// what made larger uploads fail outright.
+	sdk.Config.API.ChunkSize = uploadChunkSize
+	sdk.Config.API.UploadTimeout = uploadTimeout
 
 	return &CloudinaryClient{SDK: sdk}, nil
 }
 
+// sizedSource adapts a reader of known size into an *io.SectionReader so the
+// SDK can chunk the transfer above Config.API.ChunkSize (multipart.File,
+// *bytes.Reader and *os.File all support random access). A plain io.Reader
+// falls through and is streamed in a single request.
+func sizedSource(reader io.Reader, size int64) any {
+	if ra, ok := reader.(io.ReaderAt); ok && size > 0 {
+		return io.NewSectionReader(ra, 0, size)
+	}
+	return reader
+}
+
 // UploadDocument uploads a file to the cilo/documents folder.
-// Cloudinary rejections are surfaced as errors via result.Error (SDK convention).
-func (c *CloudinaryClient) UploadDocument(ctx context.Context, fileName string, reader io.Reader) (*uploader.UploadResult, error) {
+// Cloudinary rejections are surfaced as errors via result.Error (SDK
+// convention); pass the exact byte size so the SDK can chunk large files.
+func (c *CloudinaryClient) UploadDocument(ctx context.Context, fileName string, reader io.Reader, size int64) (*uploader.UploadResult, error) {
 	if c == nil || c.SDK == nil {
 		return nil, fmt.Errorf("cloudinary is not configured")
 	}
 
-	result, err := c.SDK.Upload.Upload(ctx, reader, uploader.UploadParams{
+	result, err := c.SDK.Upload.Upload(ctx, sizedSource(reader, size), uploader.UploadParams{
 		Folder:       documentFolder,
 		ResourceType: "auto",
 		DisplayName:  fileName,
@@ -48,7 +86,7 @@ func (c *CloudinaryClient) UploadDocument(ctx context.Context, fileName string, 
 		return nil, fmt.Errorf("failed to upload to cloudinary: %w", err)
 	}
 	if result.Error.Message != "" {
-		return nil, fmt.Errorf("cloudinary upload rejected: %s", result.Error.Message)
+		return nil, &RejectedError{Message: result.Error.Message}
 	}
 
 	return result, nil
@@ -56,12 +94,12 @@ func (c *CloudinaryClient) UploadDocument(ctx context.Context, fileName string, 
 
 // UploadImage uploads a chat image (DROID.md chat upload image) to the
 // cilo/chat-images folder and returns its secure URL.
-func (c *CloudinaryClient) UploadImage(ctx context.Context, fileName string, reader io.Reader) (*uploader.UploadResult, error) {
+func (c *CloudinaryClient) UploadImage(ctx context.Context, fileName string, reader io.Reader, size int64) (*uploader.UploadResult, error) {
 	if c == nil || c.SDK == nil {
 		return nil, fmt.Errorf("cloudinary is not configured")
 	}
 
-	result, err := c.SDK.Upload.Upload(ctx, reader, uploader.UploadParams{
+	result, err := c.SDK.Upload.Upload(ctx, sizedSource(reader, size), uploader.UploadParams{
 		Folder:       chatImageFolder,
 		ResourceType: "image",
 		DisplayName:  fileName,
@@ -70,7 +108,7 @@ func (c *CloudinaryClient) UploadImage(ctx context.Context, fileName string, rea
 		return nil, fmt.Errorf("failed to upload to cloudinary: %w", err)
 	}
 	if result.Error.Message != "" {
-		return nil, fmt.Errorf("cloudinary upload rejected: %s", result.Error.Message)
+		return nil, &RejectedError{Message: result.Error.Message}
 	}
 
 	return result, nil

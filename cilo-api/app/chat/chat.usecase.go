@@ -31,6 +31,10 @@ const (
 	vectorSearchLimit = 6
 	faqSearchLimit    = 3
 	historyLimit      = 100
+	// detailWindow is the fixed message window of the cursor-paginated
+	// conversation detail (DROID.md item 2: 10 messages per load; the
+	// page/page_size params are taken out in favor of last_message_id).
+	detailWindow = 10
 )
 
 const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
@@ -296,7 +300,7 @@ func (u *chatUseCase) uploadChatImage(ctx context.Context, image *chatImage) (st
 	if u.Cloudinary == nil {
 		return "", fiber.NewError(fiber.StatusServiceUnavailable, "Penyimpanan gambar belum dikonfigurasi")
 	}
-	result, err := u.Cloudinary.UploadImage(ctx, image.FileName, bytes.NewReader(image.Data))
+	result, err := u.Cloudinary.UploadImage(ctx, image.FileName, bytes.NewReader(image.Data), int64(len(image.Data)))
 	if err != nil {
 		u.Log.Errorf("failed to upload chat image: %v", err)
 		return "", fiber.NewError(fiber.StatusBadGateway, "Gagal mengunggah gambar, silakan coba lagi")
@@ -336,8 +340,8 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	}
 
 	// Link the message to the quick chat it came from (DROID.md item 11):
-	// portal & mobile chips send the quick chat's question text (item 12) and
-	// manual commands send "/shortcut", so both shapes are matched. The
+	// portal & mobile chips send the quick chat's TITLE when picked (item 3)
+	// and manual commands send "/shortcut", so every shape is matched. The
 	// opening USER row is what titles the conversation in the history list.
 	var matchedQuickChat *entity.QuickChat
 	if image == nil {
@@ -1008,7 +1012,6 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
 	}
 
-	items := make([]ChatHistoryItem, 0, len(conversations))
 	conversationIDs := make([]uuid.UUID, 0, len(conversations))
 	for _, conversation := range conversations {
 		conversationIDs = append(conversationIDs, conversation.ID)
@@ -1031,6 +1034,7 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	}
 	categoryNames := map[uuid.UUID]string{}
 
+	items := make([]ChatHistoryItem, 0, len(conversations))
 	for _, conversation := range conversations {
 		opening := openings[conversation.ID]
 
@@ -1080,13 +1084,14 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 }
 
 // GetConversation handles GET /v1/chat/conversations/:id and
-// GET /v1/mobile/conversations/:id (DROID.md: messages are paginated —
-// page & page_size query params, ascending order — for infinite scroll).
-// Passing the optional last_id_message cursor (item 10) switches the listing
-// to the page_size messages strictly OLDER than that message, immune to the
-// offset shifts caused by messages arriving mid-scroll. In cursor mode
-// meta.page is always 1; clients detect the top of the history by a short
-// page (fewer rows than page_size).
+// GET /v1/mobile/conversations/:id (DROID.md item 2: cursor pagination —
+// the page/page_size params are taken out in favor of the optional
+// `last_message_id` param). Messages are returned in ascending order in a
+// fixed window of 10: an empty cursor loads the 10 NEWEST messages, and
+// passing the OLDEST loaded message's id loads the 10 messages strictly
+// older than it — a stable (created_at, id) window immune to the offset
+// shifts caused by messages arriving mid-scroll. Clients detect the top of
+// the history by a short window (fewer than 10 rows).
 func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	user, err := u.resolveRequester(c)
 	if err != nil {
@@ -1103,8 +1108,6 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
 
-	page, pageSize := helper.GetPagination(c)
-
 	total, err := u.Repo.CountMessages(conversationID)
 	if err != nil {
 		u.Log.Errorf("failed to count messages: %v", err)
@@ -1112,24 +1115,22 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	}
 
 	var messages []entity.Message
-	if cursor := strings.TrimSpace(c.Query("last_id_message")); cursor != "" {
+	if cursor := strings.TrimSpace(c.Query("last_message_id")); cursor != "" {
 		anchorID, err := uuid.Parse(cursor)
 		if err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "last_id_message tidak valid")
+			return fiber.NewError(fiber.StatusBadRequest, "last_message_id tidak valid")
 		}
 		anchor, err := u.Repo.FindMessageByID(anchorID)
 		if err != nil || anchor.ConversationID != conversationID {
-			return fiber.NewError(fiber.StatusBadRequest, "Pesan acuan last_id_message tidak ditemukan pada percakapan ini")
+			return fiber.NewError(fiber.StatusBadRequest, "Pesan acuan last_message_id tidak ditemukan pada percakapan ini")
 		}
-		messages, err = u.Repo.ListMessagesBefore(conversationID, anchor.CreatedAt, anchor.ID, int(pageSize))
+		messages, err = u.Repo.ListMessagesBefore(conversationID, anchor.CreatedAt, anchor.ID, detailWindow)
 		if err != nil {
 			u.Log.Errorf("failed to list messages before %s: %v", anchorID, err)
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
 		}
-		// The cursor window is not a numbered page.
-		page = 1
 	} else {
-		messages, err = u.Repo.ListMessages(conversationID, int(pageSize), helper.PaginationOffset(page, pageSize))
+		messages, err = u.Repo.LatestMessages(conversationID, detailWindow)
 		if err != nil {
 			u.Log.Errorf("failed to list messages: %v", err)
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
@@ -1146,9 +1147,32 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		u.Log.Errorf("failed to list citations: %v", err)
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat sitasi")
 	}
+
+	// Item 3 (download path): the citation URL is not frozen in
+	// message_citations, so resolve each document citation's chunk back to
+	// its document's live file_url — history replay keeps a working
+	// "Buka dokumen" link like the live chat.
+	chunkIDs := make([]uuid.UUID, 0, len(citations))
+	for _, citation := range citations {
+		if citation.ChunkID != nil {
+			chunkIDs = append(chunkIDs, *citation.ChunkID)
+		}
+	}
+	documentURLs, err := u.Repo.DocumentURLsByChunkIDs(chunkIDs)
+	if err != nil {
+		u.Log.Warnf("failed to resolve document urls for history citations: %v", err)
+		documentURLs = map[uuid.UUID]string{}
+	}
+
 	citationsByMessage := map[uuid.UUID][]CitationData{}
 	for _, citation := range citations {
-		citationsByMessage[citation.MessageID] = append(citationsByMessage[citation.MessageID], citationToData(citation))
+		data := citationToData(citation)
+		if citation.ChunkID != nil {
+			if url, known := documentURLs[*citation.ChunkID]; known && url != "" {
+				data.URL = url
+			}
+		}
+		citationsByMessage[citation.MessageID] = append(citationsByMessage[citation.MessageID], data)
 	}
 
 	items := make([]MessageItem, 0, len(messages))
@@ -1172,10 +1196,12 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		})
 	}
 
+	// The cursor window is not a numbered page: meta keeps the envelope
+	// shape (page always 1) while total still reports the transcript size.
 	return helper.OKWithMeta(c, "ok", ConversationDetailResponse{
 		Conversation: *conversation,
 		Messages:     items,
-	}, helper.BuildMeta(page, pageSize, total))
+	}, helper.BuildMeta(1, detailWindow, total))
 }
 
 // DeleteConversation handles DELETE /v1/chat/conversations/:id and

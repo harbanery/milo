@@ -5,10 +5,11 @@ import type { QuickChat, QuickChatGroup } from "@/types";
 import { QuickChatChips } from "./QuickChatChips";
 
 /**
- * Two-level quick chat (DROID.md item 9): the first chip row renders the
- * quick-chat CATEGORIES; clicking one reveals that category's quick chats
- * (with a back link to the category row). Used by the welcome state and the
- * quick_chat_groups bubble of assistant replies.
+ * Two-level quick chat (DROID.md item 9 + item 1): the first chip row ALWAYS
+ * renders the quick-chat CATEGORIES — even when only one category exists —
+ * and the category's quick chats (the questions to ask) only appear after
+ * the user picks it. Used by the welcome state and the quick_chat_groups
+ * bubble of assistant replies (welcome, fallback error, and success paths).
  */
 export function QuickChatGroupsBlock({
   groups,
@@ -26,30 +27,13 @@ export function QuickChatGroupsBlock({
 
   if (groups.length === 0) return null;
 
-  // Single category with chats: skip the extra hop, show the chats directly.
-  if (groups.length === 1) {
-    return (
-      <div className={className}>
-        {title ? (
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-            {title} · {groups[0].name}
-          </p>
-        ) : null}
-        {/* Item 12: send the quick chat QUESTION (chat.message), not the
-            shortcut — same RAG/fallback flow as mobile. */}
-        <QuickChatChips
-          chips={groups[0].quick_chats}
-          onPick={(chat) => onPickPrompt(chat.message)}
-        />
-      </div>
-    );
-  }
-
   const keyOf = (group: QuickChatGroup) => group.id ?? `name:${group.name}`;
   const active = groups.find((group) => keyOf(group) === activeId) ?? null;
 
-  // Item 12: send the quick chat QUESTION (chat.message), not the shortcut.
-  const pick = (chat: QuickChat) => onPickPrompt(chat.message);
+  // Picking a quick chat sends its TITLE (DROID.md item 3): the bubble
+  // shows what is asked. The message text and the "/shortcut" remain
+  // working triggers only when typed by the user.
+  const pick = (chat: QuickChat) => onPickPrompt(chat.title);
 
   return (
     <div className={className}>

@@ -4,21 +4,23 @@ import { chatService } from "@/services/chat";
 import type { ChatMessage } from "@/types";
 import { generateId } from "@/utils/helpers";
 
-/** Messages per page when replaying a conversation (DROID.md infinite scroll). */
-export const DETAIL_PAGE_SIZE = 20;
+/**
+ * Messages per window when replaying a conversation (DROID.md item 2: the
+ * detail listing is cursor paginated — 10 messages per load).
+ */
+export const DETAIL_PAGE_SIZE = 10;
 
 /**
  * Active conversation state for the portal chat screen.
  * - sendMessage: optimistic user bubble (text and/or image preview) ->
  *   POST /v1/chat (JSON or multipart) -> assistant bubbles.
- * - loadConversation: hydrate the LATEST page of messages from
- *   GET /v1/chat/conversations/:id (page 1 is fetched first to learn the
- *   page count, then the last page).
- * - loadOlderMessages: infinite scroll upward (item 10) — requests the
- *   page_size messages strictly older than the oldest loaded message via
- *   the last_id_message cursor, so messages arriving mid-scroll can never
- *   shift the window or create duplicates; prepends them and marks the
- *   anchor "preserve" so the view keeps its scroll position.
+ * - loadConversation: hydrate the newest window of messages from
+ *   GET /v1/chat/conversations/:id (no cursor = the 10 newest messages).
+ * - loadOlderMessages: infinite scroll upward (DROID.md item 2) — requests
+ *   the 10 messages strictly older than the oldest loaded message via the
+ *   last_message_id cursor, so messages arriving mid-scroll can never shift
+ *   the window or create duplicates; prepends them and marks the anchor
+ *   "preserve" so the view keeps its scroll position.
  * - deleteConversation: removes a conversation (DROID.md).
  *
  * The backend returns an ordered `bubbles` array (DROID.md): each element is
@@ -117,12 +119,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (get().loadingConversation) return;
     set({ loadingConversation: true, error: null });
     try {
-      const first = await chatService.conversationDetail(id, 1, DETAIL_PAGE_SIZE);
-      const totalPages = Math.max(1, first.meta?.total_pages ?? 1);
-      let result = first;
-      if (totalPages > 1) {
-        result = await chatService.conversationDetail(id, totalPages, DETAIL_PAGE_SIZE);
-      }
+      // No cursor (DROID.md item 2): the newest window loads directly —
+      // there is no page count to discover first.
+      const result = await chatService.conversationDetail(id);
       set({
         loadingConversation: false,
         conversationId: id,
@@ -131,9 +130,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           bubbles: message.bubbles ?? [],
           citations: message.citations ?? [],
         })),
-        // Older messages exist above the loaded window only when the
-        // conversation spans more than one page.
-        hasOlder: totalPages > 1,
+        // Older messages exist above the loaded window only when the first
+        // window came back full.
+        hasOlder: result.data.messages.length >= DETAIL_PAGE_SIZE,
         anchor: "bottom",
       });
     } catch (error) {
@@ -154,18 +153,13 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       sending,
     } = get();
     if (!conversationId || !hasOlder || loadingOlder || loadingConversation || sending) return;
-    // Cursor anchor (item 10): the oldest message currently loaded.
+    // Cursor anchor (DROID.md item 2): the oldest message currently loaded.
     const oldestId = messages.find((message) => message.id)?.id;
     if (!oldestId) return;
 
     set({ loadingOlder: true });
     try {
-      const result = await chatService.conversationDetail(
-        conversationId,
-        1,
-        DETAIL_PAGE_SIZE,
-        oldestId,
-      );
+      const result = await chatService.conversationDetail(conversationId, oldestId);
       const known = new Set(messages.map((message) => message.id));
       const fetched = result.data.messages.filter((message) => !known.has(message.id));
       set((state) => ({

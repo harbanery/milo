@@ -23,13 +23,16 @@ type ChatRepository interface {
 	CreateMessage(message *entity.Message) error
 	MarkUserMessageUnanswered(id uuid.UUID, unanswered bool) error
 	FindMessageByID(id uuid.UUID) (*entity.Message, error)
-	// ListMessages returns one ascending page of a conversation's messages
-	// (DROID.md infinite scroll). Pass limit<=0 to fetch everything.
-	ListMessages(conversationID uuid.UUID, limit int, offset int) ([]entity.Message, error)
+	// LatestMessages returns the newest `limit` messages of a conversation in
+	// ascending order — the first window of the cursor-paginated detail
+	// listing (DROID.md item 2: without a last_message_id cursor the 10
+	// newest messages load).
+	LatestMessages(conversationID uuid.UUID, limit int) ([]entity.Message, error)
 	// ListMessagesBefore returns up to `limit` messages strictly older than
 	// the (created_at, id) anchor pair, as one ascending window directly
-	// preceding it (DROID.md item 10: cursor pagination via last_id_message
-	// keeps the window stable while new messages arrive).
+	// preceding it (DROID.md item 2: cursor pagination via the optional
+	// last_message_id param keeps the window stable while new messages
+	// arrive).
 	ListMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int) ([]entity.Message, error)
 	CountMessages(conversationID uuid.UUID) (int64, error)
 
@@ -42,10 +45,12 @@ type ChatRepository interface {
 	FindContactCategory() (*entity.Category, error)
 
 	FindActiveQuickChatByShortcut(shortcut string) (*entity.QuickChat, error)
-	// FindActiveQuickChatByMatch finds an active quick chat whose message
-	// (question text) or shortcut equals the given text, case-insensitively.
-	// Used to link an opening message to the quick chat it came from
-	// (DROID.md item 11: the history is titled by the quick-chat category).
+	// FindActiveQuickChatByMatch finds an active quick chat whose title,
+	// message (question text) or shortcut equals the given text,
+	// case-insensitively. Used to link an opening message to the quick chat
+	// it came from (DROID.md: chips send the TITLE when picked, while typed
+	// text may be the message or the "/shortcut"; item 11 titles the history
+	// by the quick-chat category).
 	FindActiveQuickChatByMatch(text string) (*entity.QuickChat, error)
 	IncrementQuickChatUsage(id uuid.UUID) error
 	ListActiveQuickChats() ([]entity.QuickChat, error)
@@ -69,6 +74,11 @@ type ChatRepository interface {
 	// the quick-chat CATEGORY becomes the history title and the message text
 	// (or quick-chat name for shortcuts) becomes the new `message` key.
 	FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]FirstUserMessage, error)
+	// DocumentURLsByChunkIDs maps each chunk id to the current download URL
+	// (documents.file_url) of its document, so history citations keep a
+	// working "Buka dokumen" link (DROID.md item 3: the URL is not frozen in
+	// message_citations).
+	DocumentURLsByChunkIDs(chunkIDs []uuid.UUID) (map[uuid.UUID]string, error)
 
 	FindUserByID(id uuid.UUID) (*entity.User, error)
 	FindUserByNIK(nik string) (*entity.User, error)
@@ -148,13 +158,23 @@ func (r *chatRepository) FindMessageByID(id uuid.UUID) (*entity.Message, error) 
 	return message, nil
 }
 
-func (r *chatRepository) ListMessages(conversationID uuid.UUID, limit int, offset int) ([]entity.Message, error) {
+// LatestMessages returns the newest `limit` messages of a conversation,
+// newest-first from the database then reversed to ascending — the first
+// window of the cursor-paginated detail listing (DROID.md item 2: an empty
+// last_message_id cursor loads the 10 newest messages).
+func (r *chatRepository) LatestMessages(conversationID uuid.UUID, limit int) ([]entity.Message, error) {
 	messages := []entity.Message{}
-	query := r.DB.Where("conversation_id = ?", conversationID).Order("created_at ASC")
-	if limit > 0 {
-		query = query.Limit(limit).Offset(offset)
+	if limit <= 0 {
+		return messages, nil
 	}
-	err := query.Find(&messages).Error
+	err := r.DB.
+		Where("conversation_id = ?", conversationID).
+		Order("created_at DESC, id DESC").
+		Limit(limit).
+		Find(&messages).Error
+	for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
+		messages[i], messages[j] = messages[j], messages[i]
+	}
 	return messages, err
 }
 
@@ -164,8 +184,8 @@ func (r *chatRepository) CountMessages(conversationID uuid.UUID) (int64, error) 
 	return count, err
 }
 
-// ListMessagesBefore implements the last_id_message cursor (item 10): it
-// selects the page_size messages immediately preceding the anchor message,
+// ListMessagesBefore implements the last_message_id cursor (DROID.md item 2):
+// it selects the `limit` messages immediately preceding the anchor message,
 // ordered newest-first then reversed to ascending, so a concurrent insert
 // can never shift the window the way an OFFSET page would.
 func (r *chatRepository) ListMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int) ([]entity.Message, error) {
@@ -290,8 +310,9 @@ func (r *chatRepository) FindActiveQuickChatByShortcut(shortcut string) (*entity
 }
 
 // FindActiveQuickChatByMatch resolves the quick chat behind an opening
-// message: clients send the quick chat's question text (item 12) when a chip
-// is picked, or the "/shortcut" when typed manually, so both are accepted.
+// message: clients send the quick chat's TITLE when a chip is picked
+// (DROID.md item 3), while typed text may be the message question or the
+// "/shortcut" — all three shapes are matched, case-insensitively.
 func (r *chatRepository) FindActiveQuickChatByMatch(text string) (*entity.QuickChat, error) {
 	normalized := strings.ToLower(strings.TrimSpace(text))
 	if normalized == "" {
@@ -300,8 +321,8 @@ func (r *chatRepository) FindActiveQuickChatByMatch(text string) (*entity.QuickC
 	quickChat := new(entity.QuickChat)
 	err := r.DB.
 		Where(
-			"status = ? AND (LOWER(message) = ? OR LOWER(shortcut) = ?)",
-			entity.QuickChatActive, normalized, normalized,
+			"status = ? AND (LOWER(title) = ? OR LOWER(message) = ? OR LOWER(shortcut) = ?)",
+			entity.QuickChatActive, normalized, normalized, normalized,
 		).
 		First(quickChat).Error
 	if err != nil {
@@ -398,11 +419,13 @@ func (r *chatRepository) FindCategoryByID(id uuid.UUID) (*entity.Category, error
 	return category, nil
 }
 
+// ListUserConversations returns one newest-first page of the user's
+// conversation history (page & page_size query params, DROID.md).
 func (r *chatRepository) ListUserConversations(userID uuid.UUID, limit int, offset int) ([]entity.Conversation, error) {
 	conversations := []entity.Conversation{}
 	err := r.DB.
 		Where("user_id = ?", userID).
-		Order("COALESCE(started_at, created_at) DESC").
+		Order("COALESCE(started_at, created_at) DESC, id DESC").
 		Limit(limit).
 		Offset(offset).
 		Find(&conversations).Error
@@ -466,6 +489,33 @@ func (r *chatRepository) FirstUserMessages(conversationIDs []uuid.UUID) (map[uui
 			QuickChatTitle:        row.QuickChatTitle,
 			QuickChatCategoryName: row.QuickChatCategoryName,
 		}
+	}
+	return result, nil
+}
+
+// DocumentURLsByChunkIDs maps each chunk id to its document's current
+// download URL (documents.file_url) so replayed history citations still link
+// to the live document (DROID.md item 3 download path).
+func (r *chatRepository) DocumentURLsByChunkIDs(chunkIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	result := map[uuid.UUID]string{}
+	if len(chunkIDs) == 0 {
+		return result, nil
+	}
+
+	rows := []struct {
+		ChunkID uuid.UUID `gorm:"column:chunk_id"`
+		FileURL string    `gorm:"column:file_url"`
+	}{}
+	err := r.DB.Raw(`
+		SELECT c.id AS chunk_id, d.file_url
+		FROM cilo.document_chunks c
+		JOIN cilo.documents d ON d.id = c.document_id
+		WHERE c.id IN ? AND d.deleted_at IS NULL`, chunkIDs).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.ChunkID] = row.FileURL
 	}
 	return result, nil
 }

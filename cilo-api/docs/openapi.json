@@ -64,12 +64,12 @@
         "required": true,
         "schema": { "type": "string", "format": "uuid" }
       },
-      "last_id_message": {
-        "name": "last_id_message",
+      "last_message_id": {
+        "name": "last_message_id",
         "in": "query",
         "required": false,
         "schema": { "type": "string", "format": "uuid" },
-        "description": "Kursor paginasi (item 10): ID pesan acuan — respons memuat page_size pesan yang lebih tua dari pesan itu (window stabil, kebal pergeseran offset saat pesan baru masuk). Pesan acuan harus milik percakapan yang sama, selain itu 400."
+        "description": "Kursor paginasi detail percakapan (DROID.md item 2): param page/page_size dihapus — respons selalu 10 pesan urut naik. Tanpa kursor = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). Pesan acuan harus milik percakapan yang sama, selain itu 400."
       }
     },
     "schemas": {
@@ -1086,14 +1086,12 @@
     "/v1/chat/conversations/{id}": {
       "get": {
         "tags": ["Chat"],
-        "summary": "Detail percakapan (transkrip + sitasi, terpaginasi)",
-        "description": "Pesan diurut naik (created_at ASC); `page` 1 = pesan tertua. Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` — muat halaman terakhir dulu lalu gulir ke atas untuk pesan lebih lama (DROID.md infinite scroll). Param `last_id_message` (item 10) mengaktifkan mode kursor: respons menjadi page_size pesan yang lebih tua dari pesan acuan tersebut (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk); pada mode kursor meta.page selalu 1 dan klien mendeteksi awal riwayat dari halaman yang pendek (< page_size).",
+        "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
+        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional). Pesan diurut naik (created_at ASC) dalam window tetap 10 pesan — tanpa kursor respons = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). meta.page selalu 1; awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen dipetakan ulang ke documents.file_url yang masih hidup (item 3).",
         "security": [{ "userBearer": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/id" },
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" },
-          { "$ref": "#/components/parameters/last_id_message" }
+          { "$ref": "#/components/parameters/last_message_id" }
         ],
         "responses": {
           "200": {
@@ -1208,14 +1206,12 @@
     "/v1/mobile/conversations/{id}": {
       "get": {
         "tags": ["Mobile"],
-        "summary": "Detail percakapan (transkrip + sitasi, terpaginasi)",
-        "description": "Pesan diurut naik; `page` & `page_size` + `meta` (DROID.md infinite scroll). Param `last_id_message` (item 10) mengaktifkan mode kursor: page_size pesan yang lebih tua dari pesan acuan (window stabil, kebal pergeseran offset).",
+        "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
+        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional) — window tetap 10 pesan urut naik; tanpa kursor = 10 pesan terbaru, ID pesan acuan = 10 pesan lebih tua (window stabil, kebal pergeseran offset). Kursor sama dengan endpoint portal.",
         "security": [{ "userBearer": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/id" },
-          { "$ref": "#/components/parameters/page" },
-          { "$ref": "#/components/parameters/page_size" },
-          { "$ref": "#/components/parameters/last_id_message" }
+          { "$ref": "#/components/parameters/last_message_id" }
         ],
         "responses": {
           "200": { "description": "ok + meta pagination" },

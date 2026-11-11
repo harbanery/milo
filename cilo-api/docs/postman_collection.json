@@ -158,12 +158,12 @@
           }
         },
         {
-          "name": "Detail percakapan (paginasi)",
+          "name": "Detail percakapan (kursor last_message_id)",
           "request": {
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
             "method": "GET",
-            "url": "{{base_url}}/v1/chat/conversations/:id?page=1&page_size=20",
-            "description": "Ganti :id dengan conversation_id dari response 'Kirim pesan'. Pesan diurut naik (page 1 = tertua) + meta; muat halaman terakhir dulu lalu gulir ke atas untuk pesan lebih lama. Kursor (item 10): tambahkan &last_id_message=<pesan tertua yang sudah dimuat> untuk memuat page_size pesan yang lebih tua — window stabil (created_at, id), pesan baru yang masuk saat menggulir tidak menggeser urutan/menduplikasi; meta.page selalu 1 pada mode kursor, awal riwayat terdeteksi dari halaman pendek (< page_size)."
+            "url": "{{base_url}}/v1/chat/conversations/:id",
+            "description": "Ganti :id dengan conversation_id dari response 'Kirim pesan'. DROID.md item 2: param page/page_size dihapus — respons selalu 10 pesan urut naik; tanpa kursor = 10 pesan terbaru. Kursor: tambahkan ?last_message_id=<pesan tertua yang sudah dimuat> untuk memuat 10 pesan yang lebih tua — window stabil (created_at, id), pesan baru yang masuk saat menggulir tidak menggeser urutan/menduplikasi; meta.page selalu 1, awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen memakai documents.file_url yang masih hidup (item 3)."
           }
         },
         {
@@ -211,12 +211,12 @@
           }
         },
         {
-          "name": "Detail percakapan (paginasi)",
+          "name": "Detail percakapan (kursor last_message_id)",
           "request": {
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{mobile_token}}", "type": "string" }] },
             "method": "GET",
-            "url": "{{base_url}}/v1/mobile/conversations/:id?page=1&page_size=20",
-            "description": "Pesan diurut naik + meta (DROID.md infinite scroll). Kursor (item 10): &last_id_message=<pesan tertua yang sudah dimuat> memuat page_size pesan lebih tua (window stabil)."
+            "url": "{{base_url}}/v1/mobile/conversations/:id",
+            "description": "Pesan diurut naik, window tetap 10 pesan (DROID.md item 2: page/page_size dihapus). Kursor: ?last_message_id=<pesan tertua yang sudah dimuat> memuat 10 pesan lebih tua (window stabil); tanpa kursor = 10 pesan terbaru."
           }
         },
         {
