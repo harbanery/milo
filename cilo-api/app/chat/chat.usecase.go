@@ -518,6 +518,20 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		}
 	}
 
+	// DROID.md chat item 3: after a reply with citations has been shown, a
+	// follow-up that is out of context but NOT very random ("terima kasih",
+	// "ada lagi selain time management?") is still ANSWERED — briefly, by
+	// LLM-1, without retrieved context and without citations. Very random
+	// questions ("tau nama saya?", "bagaimana dengan cuti" tanpa bahasan
+	// cuti di knowledge base) keep the normal flow and fall back.
+	if image == nil && isConversationalFollowUp(message) {
+		if hadCitations, err := u.Repo.ConversationHasCitations(conversation.ID); err != nil {
+			u.Log.Warnf("failed to check conversation citations: %v", err)
+		} else if hadCitations {
+			return u.replyConversational(c, conversation, userMessage)
+		}
+	}
+
 	var answer cachedAnswer
 	var hit bool
 	if image != nil {
@@ -685,6 +699,43 @@ func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer c
 	}
 }
 
+// selectRetrieval picks the single citation/context source for an answer
+// (DROID.md chat items 1-2): exactly ONE FAQ OR ONE document chunk — the
+// candidate with the HIGHER match score. FAQ status drives eligibility
+// (item 1): AKTIF and PERLU_TINJAUAN FAQs are searched, so the winning FAQ
+// may be either status; NONAKTIF FAQs are never searched, which leaves the
+// citations coming fully from documents.
+func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold float64) ([]VectorResult, []FaqVectorResult) {
+	var bestFAQ *FaqVectorResult
+	for i := range faqs {
+		if faqs[i].Score*100 < threshold {
+			continue
+		}
+		if faqs[i].Status != entity.FaqActive && faqs[i].Status != entity.FaqNeedsReview {
+			continue
+		}
+		bestFAQ = &faqs[i]
+		break
+	}
+	var bestChunk *VectorResult
+	for i := range chunks {
+		if chunks[i].Score*100 >= threshold {
+			bestChunk = &chunks[i]
+			break
+		}
+	}
+
+	// One citation: the higher-scoring kind wins; ties prefer the FAQ.
+	selectedFaqs := []FaqVectorResult{}
+	selectedChunks := []VectorResult{}
+	if bestFAQ != nil && (bestChunk == nil || bestFAQ.Score >= bestChunk.Score) {
+		selectedFaqs = append(selectedFaqs, *bestFAQ)
+	} else if bestChunk != nil {
+		selectedChunks = append(selectedChunks, *bestChunk)
+	}
+	return selectedChunks, selectedFaqs
+}
+
 // generateAnswer runs the RAG pipeline (DROID.md): embed the question with
 // LLM-2, search documents + FAQs, apply the threshold, then let LLM-1 compose
 // the answer (or serve the structured fallback below the threshold).
@@ -706,32 +757,17 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 		} else {
 			chunks = results
 		}
-		if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit); err != nil {
+		if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
 			u.Log.Warnf("faq vector search failed: %v", err)
 		} else {
 			faqs = results
 		}
 	}
 
-	matchedChunks := make([]VectorResult, 0, len(chunks))
-	for _, chunk := range chunks {
-		if chunk.Score*100 >= threshold {
-			matchedChunks = append(matchedChunks, chunk)
-		}
-	}
-	matchedFaqs := make([]FaqVectorResult, 0, len(faqs))
-	for _, faq := range faqs {
-		if faq.Score*100 >= threshold {
-			matchedFaqs = append(matchedFaqs, faq)
-		}
-	}
-
-	// DROID.md: FAQ matches take priority — when present, the document
-	// chunks are not used yet; documents only fill in when the FAQ store
-	// has no match above the threshold.
-	if len(matchedFaqs) > 0 {
-		matchedChunks = nil
-	}
+	// DROID.md chat items 1-2: exactly ONE citation — the best-scoring FAQ
+	// (AKTIF/PERLU_TINJAUAN) or the best document chunk; see
+	// selectRetrieval.
+	matchedChunks, matchedFaqs := selectRetrieval(chunks, faqs, threshold)
 
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
 		return u.buildFallbackAnswer(message)
@@ -824,28 +860,21 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, message string, i
 			u.Log.Warnf("embedding failed for image message, answering from the image alone: %v", err)
 		} else if len(embedding) > 0 {
 			vector := pgvector.NewVector(embedding)
+			chunks := []VectorResult{}
 			if results, err := u.Repo.VectorSearch(vector, vectorSearchLimit); err != nil {
 				u.Log.Warnf("vector search failed: %v", err)
 			} else {
-				for _, chunk := range results {
-					if chunk.Score*100 >= threshold {
-						matchedChunks = append(matchedChunks, chunk)
-					}
-				}
+				chunks = results
 			}
-			if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit); err != nil {
+			faqs := []FaqVectorResult{}
+			if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
 				u.Log.Warnf("faq vector search failed: %v", err)
 			} else {
-				for _, faq := range results {
-					if faq.Score*100 >= threshold {
-						matchedFaqs = append(matchedFaqs, faq)
-					}
-				}
+				faqs = results
 			}
-			// DROID.md: FAQ matches take priority over document chunks.
-			if len(matchedFaqs) > 0 {
-				matchedChunks = nil
-			}
+			// Same selection rules as the text path (DROID.md chat items
+			// 1-2: exactly ONE citation — the best FAQ or the best chunk).
+			matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
 		}
 	}
 
@@ -998,6 +1027,137 @@ func renderQuickChatHint(template string, quickChats []entity.QuickChat) string 
 // A.5) as four ordered parts: apology, quick-chat hint, the quick-chat block,
 // and the Human Capital contact bubble. Answer carries the same parts joined
 // for plain-text clients.
+// Conversational follow-up detection (DROID.md chat item 3): short
+// courtesy/acknowledgment/continuation messages that are out of context but
+// NOT very random — e.g. "terima kasih", "oke", "ada lagi selain time
+// management?" — are answered by LLM-1 without retrieved context and without
+// citations (only once the conversation already showed a cited reply). Very
+// random questions match neither list and keep the fallback flow.
+var conversationalFollowUpTokens = map[string]struct{}{
+	"hai": {}, "hi": {}, "halo": {}, "hello": {}, "hey": {},
+	"makasih": {}, "mksh": {}, "thanks": {}, "thank": {}, "thx": {}, "trims": {},
+	"ok": {}, "oke": {}, "sip": {}, "siap": {}, "noted": {}, "baik": {},
+	"paham": {}, "mengerti": {}, "benar": {}, "mantap": {}, "good": {}, "bagus": {},
+	"cukup": {}, "selesai": {}, "sekian": {}, "done": {}, "sudah": {},
+}
+
+var conversationalFollowUpPhrases = []string{
+	"terima kasih", "thank you", "matursuwun", "matur suwun",
+	"tidak ada lagi", "nggak ada lagi", "ga ada lagi", "ngak ada lagi",
+	"itu saja", "cukup sekian", "ada lagi", "apa lagi", "topik lain",
+	"selain itu", "selain ini", "informasi lain", "info lain", "hal lain",
+	"lainnya", "bisa tanya apa", "boleh tanya", "masih ada",
+	"apa saja yang bisa", "bisa bantu apa",
+}
+
+// isConversationalFollowUp reports whether the message is a mild
+// conversational follow-up: normalized to lowercase letters/spaces, at most
+// 60 characters, and either a short (≤ 4 words) message containing a known
+// token or a ≤ 10-word message containing a known phrase. Longer or
+// question-like messages never match, so real knowledge questions ("bagaimana
+// dengan cuti", "tau nama saya") keep the retrieval flow.
+func isConversationalFollowUp(message string) bool {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(message) {
+		if (r >= 'a' && r <= 'z') || r == ' ' {
+			builder.WriteRune(r)
+		}
+	}
+	normalized := strings.Join(strings.Fields(builder.String()), " ")
+	if normalized == "" || len([]rune(normalized)) > 60 {
+		return false
+	}
+
+	words := strings.Split(normalized, " ")
+	if len(words) <= 4 {
+		for _, word := range words {
+			if _, ok := conversationalFollowUpTokens[word]; ok {
+				return true
+			}
+		}
+	}
+	if len(words) <= 10 {
+		for _, phrase := range conversationalFollowUpPhrases {
+			if strings.Contains(normalized, phrase) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// conversationalSystemInstruction guides LLM-1 for the mild follow-ups
+// (DROID.md chat item 3): no document context is attached, so the reply is a
+// short, warm, conversational answer — acknowledging thanks, or offering the
+// available quick-chat topics — without inventing policy details.
+const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian internal. " +
+	"Pengguna mengirim pesan basa-basi atau pertanyaan lanjutan di luar dokumen " +
+	"(misalnya berterima kasih, menyepakati, atau menanyakan topik apa lagi yang tersedia). " +
+	"Balas singkat, hangat, dan sopan dalam Bahasa Indonesia. " +
+	"Bila pengguna menanyakan topik lain, tawarkan topik yang tersedia dari daftar yang diberikan. " +
+	"Jangan mengarang kebijakan atau informasi kepegawaian."
+
+// replyConversational serves the mild follow-up answer (DROID.md chat item
+// 3): LLM-1 replies without retrieved context, the response carries NO
+// citations, and the exchange is persisted like any other turn.
+func (u *chatUseCase) replyConversational(c *fiber.Ctx, conversation *entity.Conversation, userMessage *entity.Message) error {
+	topics := ""
+	if categories, err := u.Repo.ListQuickChatCategories(); err == nil && len(categories) > 0 {
+		names := make([]string, 0, len(categories))
+		for _, category := range categories {
+			names = append(names, category.Name)
+		}
+		topics = strings.Join(names, ", ")
+	} else {
+		topics = "belum ada topik quick chat"
+	}
+	prompt := "Pesan pengguna: " + strings.TrimSpace(userMessage.Text) +
+		"\n\nTopik quick chat yang tersedia: " + topics + "."
+
+	timeout := time.Duration(u.SettingRepo.TimeoutSeconds()) * time.Second
+	genCtx, cancel := context.WithTimeout(c.Context(), timeout)
+	defer cancel()
+
+	answer, err := u.Gemini.GenerateAnswer(genCtx, conversationalSystemInstruction, prompt, 0.5, 256)
+	if err != nil {
+		u.Log.Errorf("failed to generate conversational answer: %v", err)
+		return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
+	}
+
+	assistantMessage := &entity.Message{
+		ConversationID: conversation.ID,
+		Sender:         entity.SenderBot,
+		Text:           answer,
+		Source:         entity.SourceRAG,
+		Confidence:     0,
+		Unanswered:     false,
+	}
+	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
+		u.Log.Errorf("failed to save conversational answer: %v", err)
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
+	}
+
+	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, false); err != nil {
+		u.Log.Warnf("failed to update unanswered flag: %v", err)
+	}
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, true); err != nil {
+		u.Log.Warnf("failed to update conversation stats: %v", err)
+	}
+
+	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
+		ConversationID: conversation.ID.String(),
+		MessageID:      assistantMessage.ID.String(),
+		Sender:         entity.SenderBot,
+		Answer:         answer,
+		Answered:       true,
+		Source:         entity.SourceRAG,
+		Confidence:     0,
+		Bubbles:        textBubbles(answer),
+		Citations:      []CitationData{},
+		CreatedAt:      assistantMessage.CreatedAt,
+	})
+}
+
 func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) {
 	apology := fmt.Sprintf(fallbackApologyFormat, strings.TrimSpace(message))
 

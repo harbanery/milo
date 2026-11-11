@@ -39,12 +39,21 @@ type ChatRepository interface {
 	// zero means the window reaches the transcript start (welcome prepend,
 	// DROID.md conversations item 2).
 	CountMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID) (int64, error)
+	// ConversationHasCitations reports whether any stored message of the
+	// conversation already carries citations (DROID.md chat item 3: after a
+	// cited reply, later out-of-context fallbacks stop attaching citations).
+	ConversationHasCitations(conversationID uuid.UUID) (bool, error)
 
 	CreateCitations(citations []entity.MessageCitation) error
 	ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.MessageCitation, error)
 
 	VectorSearch(embedding pgvector.Vector, limit int) ([]VectorResult, error)
-	FaqVectorSearch(embedding pgvector.Vector, limit int) ([]FaqVectorResult, error)
+	// FaqVectorSearch finds the closest embedded FAQs restricted to the
+	// given statuses (DROID.md chat item 1): AKTIF + PERLU_TINJAUAN are
+	// searched — a reviewed FAQ answers alone, a needs-review FAQ is backed
+	// by a document chunk — while NONAKTIF FAQs are never searched so the
+	// citations come fully from documents.
+	FaqVectorSearch(embedding pgvector.Vector, limit int, statuses ...string) ([]FaqVectorResult, error)
 	SearchFAQs(keyword string, limit int) ([]FaqVectorResult, error)
 	FindContactCategory() (*entity.Category, error)
 
@@ -211,6 +220,19 @@ func (r *chatRepository) CountMessagesBefore(conversationID uuid.UUID, before ti
 	return count, err
 }
 
+// ConversationHasCitations reports whether any message of the conversation
+// already produced citations (DROID.md chat item 3).
+func (r *chatRepository) ConversationHasCitations(conversationID uuid.UUID) (bool, error) {
+	var count int64
+	err := r.DB.Raw(`
+		SELECT COUNT(*)
+		FROM cilo.message_citations mc
+		JOIN cilo.messages m ON m.id = mc.message_id
+		WHERE m.conversation_id = ?`, conversationID).
+		Scan(&count).Error
+	return count > 0, err
+}
+
 // ListMessagesBefore implements the last_message_id cursor (DROID.md item 2):
 // it selects the `limit` messages immediately preceding the anchor message,
 // ordered newest-first then reversed to ascending, so a concurrent insert
@@ -273,26 +295,32 @@ type FaqVectorResult struct {
 	Score float64 `gorm:"column:score" json:"score"`
 }
 
-// FaqVectorSearch finds active FAQs whose embedding is close to the query.
-func (r *chatRepository) FaqVectorSearch(embedding pgvector.Vector, limit int) ([]FaqVectorResult, error) {
+// FaqVectorSearch finds the FAQs with statuses (default AKTIF) whose
+// embedding is closest to the query, best match first.
+func (r *chatRepository) FaqVectorSearch(embedding pgvector.Vector, limit int, statuses ...string) ([]FaqVectorResult, error) {
+	if len(statuses) == 0 {
+		statuses = []string{entity.FaqActive}
+	}
 	results := []FaqVectorResult{}
 	err := r.DB.Raw(`
 		SELECT f.*, 1 - (f.embedding <=> ?) AS score
 		FROM cilo.faqs f
-		WHERE f.status = 'AKTIF' AND f.embedding IS NOT NULL
+		WHERE f.status IN ? AND f.embedding IS NOT NULL
 		ORDER BY f.embedding <=> ?
-		LIMIT ?`, embedding, embedding, limit).Scan(&results).Error
+		LIMIT ?`, embedding, statuses, embedding, limit).Scan(&results).Error
 	return results, err
 }
 
-// SearchFAQs is the keyword fallback used when a vector is unavailable.
+// SearchFAQs is the keyword fallback used when a vector is unavailable. It
+// mirrors the vector search statuses (DROID.md chat item 1): AKTIF +
+// PERLU_TINJAUAN FAQs match; NONAKTIF never does.
 func (r *chatRepository) SearchFAQs(keyword string, limit int) ([]FaqVectorResult, error) {
 	faqs := []FaqVectorResult{}
 	pattern := "%" + helper.EscapeLike(keyword) + "%"
 	err := r.DB.
 		Table("cilo.faqs").
 		Select("cilo.faqs.*, 0.9 AS score").
-		Where("status = ? AND (question ILIKE ? OR answer ILIKE ?)", entity.FaqActive, pattern, pattern).
+		Where("status IN ? AND (question ILIKE ? OR answer ILIKE ?)", []string{entity.FaqActive, entity.FaqNeedsReview}, pattern, pattern).
 		Order("created_at DESC").
 		Limit(limit).
 		Scan(&faqs).Error
