@@ -198,7 +198,7 @@ Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
 Berjalan sebagai goroutine di dalam cilo-api (DROID.md: cilo-worker digabung, tidak dipisah); dimatikan lewat `INGEST_WORKER_ENABLED=false`. Statistiknya: `GET /v1/admin/worker` (AdminAuth) → `{processed, failed, last_job_at}`. Shutdown: `SIGTERM` → HTTP server berhenti menerima → loop berhenti setelah job yang sedang berjalan selesai.
 
 - Loop: `BRPOP queue:ingest 5s`; job `{"document_id","action"}` action `ingest`|`reindex`. Setiap job mencatat baris `cilo.ingest_jobs`: `ANTRE` (saat enqueue) → `BERJALAN` (saat diambil) → `SELESAI`/`GAGAL` (+`error_message`).
-- `ingest`: set document `DIPROSES` → unduh `file_url` via net/http (max 100MB) → parse per ekstensi/mime:
+- `ingest`: set document `DIPROSES` → unduh `file_url` via net/http (max 100MB); **bila ditolak 401/403** (akun Cloudinary yang mensyaratkan URL pengiriman bertanda tangan, atau aset `authenticated` — log "unexpected status 401 Unauthorized"), unduh diulang memakai **URL pengiriman bertanda tangan** yang dibangun dari kredensial SDK (`SignedDeliveryURL`: coba delivery type `upload` lalu `authenticated`, pdf = aset `image`, lainnya `raw`) → parse per ekstensi/mime:
   - `pdf`: github.com/ledongthuc/pdf (gabung teks per halaman, catat nomor halaman)
   - `docx`: archive/zip + `word/document.xml`, ambil teks node `<w:t>`, pemisah paragraf `</w:p>`
   - `xlsx`/`xls`: github.com/xuri/excelize/v2, semua sheet, sel per baris digabung " | ", baris per "\n"

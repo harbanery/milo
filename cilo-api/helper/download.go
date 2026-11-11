@@ -14,6 +14,19 @@ const MaxDownloadBytes int64 = 100 << 20
 // downloadClient follows redirects by default (net/http semantics).
 var downloadClient = &http.Client{Timeout: 5 * time.Minute}
 
+// StatusError marks a download refused by the server with a non-200 status,
+// so callers can branch on the code (e.g. retry a Cloudinary 401 with a
+// signed delivery URL).
+type StatusError struct {
+	URL    string
+	Code   int
+	Status string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("download %s: unexpected status %s", e.URL, e.Status)
+}
+
 // DownloadFile fetches rawURL with GET (following redirects, e.g. Cloudinary
 // signed redirects) and returns the raw body, refusing responses larger than
 // maxBytes.
@@ -31,7 +44,7 @@ func DownloadFile(ctx context.Context, rawURL string, maxBytes int64) ([]byte, e
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download %s: unexpected status %s", rawURL, resp.Status)
+		return nil, &StatusError{URL: rawURL, Code: resp.StatusCode, Status: resp.Status}
 	}
 	if resp.ContentLength > maxBytes {
 		return nil, fmt.Errorf("download %s: content length %d exceeds limit %d", rawURL, resp.ContentLength, maxBytes)

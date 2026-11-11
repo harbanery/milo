@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -33,9 +35,10 @@ type Job struct {
 // Service processes ingest jobs sequentially and tracks counters served by
 // the GET /v1/admin/worker endpoint.
 type Service struct {
-	db     *gorm.DB
-	log    *logrus.Logger
-	gemini *helper.GeminiClient
+	db         *gorm.DB
+	log        *logrus.Logger
+	gemini     *helper.GeminiClient
+	cloudinary *helper.CloudinaryClient
 
 	processed atomic.Int64
 	failed    atomic.Int64
@@ -43,8 +46,8 @@ type Service struct {
 }
 
 // NewService wires the ingest pipeline.
-func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient) *Service {
-	return &Service{db: db, log: log, gemini: gemini}
+func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, cloudinary *helper.CloudinaryClient) *Service {
+	return &Service{db: db, log: log, gemini: gemini, cloudinary: cloudinary}
 }
 
 // Process runs a single queue job. It never panics the consumer loop: every
@@ -178,8 +181,9 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 		return fmt.Errorf("clear old chunks: %w", res.Error)
 	}
 
-	// 1. Download the file (Cloudinary secure_url, redirects followed, max 100MB).
-	data, err := helper.DownloadFile(ctx, doc.FileURL, helper.MaxDownloadBytes)
+	// 1. Download the file (Cloudinary secure_url, redirects followed, max
+	// 100MB), falling back to signed delivery URLs on 401/403.
+	data, err := s.downloadDocument(ctx, doc)
 	if err != nil {
 		return fmt.Errorf("download: %w", err)
 	}
@@ -235,6 +239,53 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 
 	s.log.Infof("document=%s indexed successfully (%d chunks)", doc.ID, len(chunks))
 	return nil
+}
+
+// downloadDocument fetches the document bytes from Cloudinary. The stored
+// secure_url is tried first; when the delivery is refused with 401/403
+// (accounts requiring signed delivery URLs, or authenticated assets — the
+// "unexpected status 401 Unauthorized" ingest failure), the download is
+// retried with signed delivery URLs built from the SDK credentials, first
+// assuming a public (upload) asset, then an authenticated one.
+func (s *Service) downloadDocument(ctx context.Context, doc *entity.Document) ([]byte, error) {
+	data, err := helper.DownloadFile(ctx, doc.FileURL, helper.MaxDownloadBytes)
+	if err == nil {
+		return data, nil
+	}
+
+	var status *helper.StatusError
+	if s.cloudinary == nil || doc.S3Key == "" ||
+		!errors.As(err, &status) ||
+		(status.Code != http.StatusUnauthorized && status.Code != http.StatusForbidden) {
+		return nil, err
+	}
+
+	// Mirror the storage convention of resource_type "auto" uploads: pdf is
+	// stored as an image asset (public id without extension), everything
+	// else as a raw asset (public id already carries the extension).
+	resourceType := "raw"
+	publicID := doc.S3Key
+	if kind := fileKind(doc.FileName, doc.MimeType); kind == "pdf" {
+		resourceType = "image"
+		if ext := strings.ToLower(filepath.Ext(doc.FileName)); ext != "" {
+			publicID += ext
+		}
+	}
+
+	for _, deliveryType := range []string{"upload", "authenticated"} {
+		signed, signErr := s.cloudinary.SignedDeliveryURL(publicID, resourceType, deliveryType)
+		if signErr != nil {
+			s.log.Warnf("document=%s signed url (%s/%s) failed: %v", doc.ID, resourceType, deliveryType, signErr)
+			continue
+		}
+		data, err = helper.DownloadFile(ctx, signed, helper.MaxDownloadBytes)
+		if err == nil {
+			s.log.Infof("document=%s downloaded via signed %s/%s url", doc.ID, resourceType, deliveryType)
+			return data, nil
+		}
+		s.log.Warnf("document=%s signed %s/%s download failed: %v", doc.ID, resourceType, deliveryType, err)
+	}
+	return nil, err
 }
 
 // parseDocument picks a parser from the file extension with mime_type

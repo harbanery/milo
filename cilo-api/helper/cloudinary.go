@@ -6,7 +6,9 @@ import (
 	"io"
 
 	"github.com/cloudinary/cloudinary-go/v2"
+	"github.com/cloudinary/cloudinary-go/v2/api"
 	"github.com/cloudinary/cloudinary-go/v2/api/uploader"
+	"github.com/cloudinary/cloudinary-go/v2/asset"
 )
 
 const documentFolder = "cilo/documents"
@@ -112,6 +114,37 @@ func (c *CloudinaryClient) UploadImage(ctx context.Context, fileName string, rea
 	}
 
 	return result, nil
+}
+
+// SignedDeliveryURL builds a signed Cloudinary delivery URL for a stored
+// asset. Accounts configured to require signed delivery URLs (and
+// authenticated assets) reject the plain secure_url with 401 Unauthorized —
+// the signature (built from the API secret) makes the URL acceptable again.
+// resourceType follows the storage convention ("image" for pdf/images,
+// "raw" for other documents); publicID must carry the file extension for
+// image assets (Cloudinary keeps it out of their public id); deliveryType
+// is "upload" for public assets or "authenticated" for restricted ones.
+func (c *CloudinaryClient) SignedDeliveryURL(publicID string, resourceType string, deliveryType string) (string, error) {
+	if c == nil || c.SDK == nil {
+		return "", fmt.Errorf("cloudinary is not configured")
+	}
+
+	var stored *asset.Asset
+	var err error
+	if resourceType == "raw" {
+		stored, err = c.SDK.File(publicID)
+	} else {
+		stored, err = c.SDK.Image(publicID)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to build cloudinary asset %s: %w", publicID, err)
+	}
+
+	stored.DeliveryType = api.DeliveryType(deliveryType)
+	stored.Config.URL.SignURL = true
+	stored.Config.URL.Analytics = false
+
+	return stored.String()
 }
 
 // DestroyAsset removes a stored asset by its public id. resourceType must match

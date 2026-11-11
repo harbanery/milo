@@ -127,7 +127,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	// INGEST WORKER (merged cilo-worker, DROID.md: background process inside
 	// cilo-api). The loop consumes queue:ingest from Redis; counters are
 	// exposed at GET /v1/admin/worker.
-	ingestService := ingest.NewService(config.DB, config.Log, geminiClient)
+	ingestService := ingest.NewService(config.DB, config.Log, geminiClient, cloudinaryClient)
 	ingestHandler := ingest.NewIngestHandler(ingestService)
 
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
