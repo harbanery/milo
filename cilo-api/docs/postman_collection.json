@@ -154,7 +154,7 @@
             "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{user_token}}", "type": "string" }] },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations?page=1&page_size=10",
-            "description": "Terpaginasi untuk infinite scroll (DROID.md): param page & page_size (maks 100), respons membawa meta {page, page_size, total, total_pages}."
+            "description": "Terpaginasi untuk infinite scroll (DROID.md): param page & page_size (maks 100), respons membawa meta {page, page_size, total, total_pages}. Item 11: title = kategori quick chat percakapan, message = teks pembuka / nama quick chat (bukan '/xxx')."
           }
         },
         {

@@ -1074,7 +1074,7 @@
       "get": {
         "tags": ["Chat"],
         "summary": "Riwayat percakapan user login (terpaginasi untuk infinite scroll)",
-        "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` {page, page_size, total, total_pages} (DROID.md).",
+        "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` {page, page_size, total, total_pages} (DROID.md). Tiap baris: {id, code, title, message, status, last_message_at, message_count} — item 11: `title` = kategori quick chat percakapan (dari quick_chat_id pesan pembuka; fallback: kategori dokumen/FAQ yang cocok dengan tag chat cepat; fallback terakhir: teks pembuka terpotong), `message` = nilai title lama (teks pesan pembuka, atau NAMA quick chat bila percakapan dimulai dari pintasan — tidak pernah '/xxx').",
         "security": [{ "userBearer": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/page" },
@@ -1196,7 +1196,7 @@
       "get": {
         "tags": ["Mobile"],
         "summary": "Riwayat percakapan user (terpaginasi, identitas dari token mobile)",
-        "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` (DROID.md infinite scroll).",
+        "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` (DROID.md infinite scroll). Baris sama dengan portal — item 11: `title` = kategori quick chat, `message` = teks pembuka / nama quick chat (bukan '/xxx').",
         "security": [{ "userBearer": [] }],
         "parameters": [
           { "$ref": "#/components/parameters/page" },

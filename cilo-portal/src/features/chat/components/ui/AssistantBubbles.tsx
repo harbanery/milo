@@ -135,9 +135,12 @@ function QuickChatBlock({
       <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
         Fitur Quick Chat
       </p>
+      {/* Item 12: send the quick chat QUESTION (chat.message), not the
+          shortcut — the portal must get the same RAG/fallback answer flow
+          as mobile, never the instant template reply. */}
       <QuickChatChips
         chips={chips}
-        onPick={(chat) => onPickPrompt(chat.shortcut || chat.message)}
+        onPick={(chat) => onPickPrompt(chat.message)}
       />
     </div>
   );
@@ -168,7 +171,7 @@ function HintWithLinks({
         <span key={chat.id}>
           <button
             type="button"
-            onClick={() => onPickPrompt(chat.shortcut || chat.message)}
+            onClick={() => onPickPrompt(chat.message)}
             className="font-semibold text-indigo-600 underline decoration-indigo-300 underline-offset-2 transition-colors hover:text-indigo-700"
           >
             {chat.title}

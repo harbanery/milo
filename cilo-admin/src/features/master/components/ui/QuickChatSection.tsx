@@ -77,7 +77,6 @@ export function QuickChatSection() {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
     Promise.all([listQuickChats(), listQuickChatCategories()])
       .then(([quickChatResult, categoryResult]) => {
         if (!active) return;
@@ -104,6 +103,7 @@ export function QuickChatSection() {
 
   function refresh() {
     setError(null);
+    setLoading(true);
     setReloadKey((key) => key + 1);
   }
 
@@ -442,6 +442,7 @@ export function QuickChatSection() {
       </Modal>
 
       <QuickChatCategoryModal
+        key={tagsOpen ? "open" : "closed"}
         open={tagsOpen}
         categories={categories}
         onClose={() => setTagsOpen(false)}
@@ -473,23 +474,14 @@ function QuickChatCategoryModal({
   onChanged: () => void;
 }) {
   const [name, setName] = useState("");
-  const [sortOrder, setSortOrder] = useState("0");
+  const [sortOrder, setSortOrder] = useState(String(categories.length));
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuickChatCategory | null>(null);
 
-  useEffect(() => {
-    if (open) {
-      setName("");
-      setSortOrder(String(categories.length));
-      setEditingId(null);
-      setError(null);
-    }
-    // Reset only when the modal opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
+  // The modal is remounted (via `key`) each time it opens, so the initial
+  // state below is already the "fresh form" state; no reset effect needed.
   function startEdit(category: QuickChatCategory) {
     setEditingId(category.id);
     setName(category.name);

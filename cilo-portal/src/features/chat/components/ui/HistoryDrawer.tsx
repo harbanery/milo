@@ -206,6 +206,11 @@ function HistoryDrawerContent({ onClose }: { onClose: () => void }) {
                         >
                           {item.title || item.code || "Percakapan baru"}
                         </p>
+                        {item.message ? (
+                          <p className="mt-0.5 truncate text-xs text-slate-500">
+                            {item.message}
+                          </p>
+                        ) : null}
                         <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
                           <span>{formatRelativeTime(item.last_message_at)}</span>
                           <span aria-hidden>·</span>

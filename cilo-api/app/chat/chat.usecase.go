@@ -335,12 +335,28 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		return err
 	}
 
+	// Link the message to the quick chat it came from (DROID.md item 11):
+	// portal & mobile chips send the quick chat's question text (item 12) and
+	// manual commands send "/shortcut", so both shapes are matched. The
+	// opening USER row is what titles the conversation in the history list.
+	var matchedQuickChat *entity.QuickChat
+	if image == nil {
+		if quickChat, err := u.Repo.FindActiveQuickChatByMatch(message); err == nil {
+			matchedQuickChat = quickChat
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			u.Log.Warnf("failed to resolve quick chat for %q: %v", message, err)
+		}
+	}
+
 	userMessage := &entity.Message{
 		ConversationID: conversation.ID,
 		Sender:         entity.SenderUser,
 		Text:           message,
 		ImageURL:       imageURL,
 		Unanswered:     false,
+	}
+	if matchedQuickChat != nil {
+		userMessage.QuickChatID = &matchedQuickChat.ID
 	}
 	if err := u.Repo.CreateMessage(userMessage); err != nil {
 		u.Log.Errorf("failed to save user message: %v", err)
@@ -942,6 +958,11 @@ func (u *chatUseCase) toCitations(messageID uuid.UUID, answer cachedAnswer) []en
 			Position:        int16(index + 1),
 		}
 		if item.SourceType == "faq" {
+			// DROID.md item 3: a FAQ citation has no document title, so the
+			// FAQ question is frozen in the title column — without it the
+			// replayed citation renders blank ("tidak muncul title"). The
+			// column is varchar(255), so long questions are cut.
+			row.DocumentTitle = helper.Truncate(item.Title, 255)
 			if id, err := uuid.Parse(item.SourceID); err == nil {
 				row.FaqID = &id
 			}
@@ -992,16 +1013,63 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	for _, conversation := range conversations {
 		conversationIDs = append(conversationIDs, conversation.ID)
 	}
-	titles, err := u.Repo.FirstUserMessages(conversationIDs)
+	openings, err := u.Repo.FirstUserMessages(conversationIDs)
 	if err != nil {
-		u.Log.Warnf("failed to load conversation titles: %v", err)
-		titles = map[uuid.UUID]string{}
+		u.Log.Warnf("failed to load conversation openings: %v", err)
+		openings = map[uuid.UUID]FirstUserMessage{}
 	}
+
+	// Item 11: the history title is the quick-chat CATEGORY. Fallbacks:
+	// the matched document/FAQ category name (linked to a quick-chat tag by
+	// name, like the success-path quick-chat block), then the old truncated
+	// opening message when neither is known.
+	tags := []entity.QuickChatCategory{}
+	if list, err := u.Repo.ListQuickChatCategories(); err == nil {
+		tags = list
+	} else {
+		u.Log.Warnf("failed to list quick chat categories for history titles: %v", err)
+	}
+	categoryNames := map[uuid.UUID]string{}
+
 	for _, conversation := range conversations {
+		opening := openings[conversation.ID]
+
+		// `message` carries the old title value; a shortcut opening shows
+		// the quick-chat NAME, not "/uu-27-ringkas" (item 11).
+		message := opening.Text
+		if opening.QuickChatTitle != nil && *opening.QuickChatTitle != "" {
+			message = *opening.QuickChatTitle
+		}
+
+		title := ""
+		if opening.QuickChatCategoryName != nil && *opening.QuickChatCategoryName != "" {
+			title = *opening.QuickChatCategoryName
+		} else if conversation.CategoryID != nil {
+			name, known := categoryNames[*conversation.CategoryID]
+			if !known {
+				if category, err := u.Repo.FindCategoryByID(*conversation.CategoryID); err == nil {
+					name = category.Name
+				}
+				categoryNames[*conversation.CategoryID] = name
+			}
+			if name != "" {
+				for _, tag := range tags {
+					if tagNameMatchesCategory(tag.Name, name) {
+						title = tag.Name
+						break
+					}
+				}
+			}
+		}
+		if title == "" {
+			title = helper.Truncate(message, 60)
+		}
+
 		items = append(items, ChatHistoryItem{
 			ID:            conversation.ID,
 			Code:          conversation.Code,
-			Title:         helper.Truncate(titles[conversation.ID], 60),
+			Title:         title,
+			Message:       helper.Truncate(message, 60),
 			Status:        conversation.Status,
 			LastMessageAt: conversation.StartedAt,
 			MessageCount:  conversation.TotalMessages,
@@ -1162,26 +1230,62 @@ func citationToData(citation entity.MessageCitation) CitationData {
 }
 
 // buildHistoryBubbles reconstructs the ordered bubbles of a stored message so
-// history replay matches the live chat layout.
+// history replay matches the live chat layout. For a fallback reply the full
+// four-part layout is rebuilt (DROID.md item 1): apology, quick-chat hint
+// (labels as inline links), the quick-chat block, then the contact bubble
+// carrying the contact card (item 10 — history detail shows the same contact
+// card as live chat).
 func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []CitationData, conversationID uuid.UUID) []Bubble {
 	if message.Sender == entity.SenderUser {
 		return []Bubble{{Type: BubbleText, Text: message.Text}}
 	}
 
 	if message.Unanswered {
-		bubbles := textBubbles(message.Text)
-		quickChats, err := u.Repo.ListActiveQuickChats()
-		if err == nil && len(quickChats) > 0 {
-			// Insert the two-level quick-chat block (item 9) before the final
-			// contact bubble.
-			groups := u.groupQuickChats(quickChats)
-			if len(bubbles) > 0 && len(groups) > 0 {
-				last := bubbles[len(bubbles)-1]
-				bubbles = bubbles[:len(bubbles)-1]
-				bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
-				bubbles = append(bubbles, last)
+		quickChats := []entity.QuickChat{}
+		if list, err := u.Repo.ListActiveQuickChats(); err == nil {
+			quickChats = list
+		} else {
+			u.Log.Warnf("failed to list quick chats for history fallback: %v", err)
+		}
+
+		// The fallback answer was stored as three "\n\n"-joined parts:
+		// apology, quick-chat hint, contact hint. Rebuild the four-part
+		// layout; keep the {quick_chats} template so the labels render as
+		// inline links again, exactly like the live fallback bubble.
+		parts := splitParagraphs(message.Text)
+		bubbles := make([]Bubble, 0, 4)
+		if len(parts) == 0 {
+			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: message.Text})
+		} else {
+			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: parts[0]})
+			if len(parts) >= 3 {
+				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats})
+			} else if len(parts) == 2 {
+				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: parts[1]})
 			}
 		}
+
+		if groups := u.groupQuickChats(quickChats); len(groups) > 0 {
+			bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
+		}
+
+		// Item 10: the history detail carries the same contact card as live
+		// chat (the stored contact hint is the last part).
+		contactHint := fallbackContactHint
+		if len(parts) >= 3 {
+			contactHint = parts[2]
+		}
+		var contactCard *ContactCardData
+		if contact, err := u.Repo.FindContactCategory(); err == nil {
+			contactCard = &ContactCardData{
+				CategoryName: contact.Name,
+				ContactName:  contact.ContactName,
+				Phone:        contact.Phone,
+				ServiceHours: contact.ServiceHours,
+				Description:  contact.Description,
+			}
+		}
+		bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: contactHint, Contact: contactCard})
 		return bubbles
 	}
 

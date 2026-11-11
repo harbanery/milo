@@ -35,9 +35,11 @@ export function QuickChatGroupsBlock({
             {title} · {groups[0].name}
           </p>
         ) : null}
+        {/* Item 12: send the quick chat QUESTION (chat.message), not the
+            shortcut — same RAG/fallback flow as mobile. */}
         <QuickChatChips
           chips={groups[0].quick_chats}
-          onPick={(chat) => onPickPrompt(chat.shortcut || chat.message)}
+          onPick={(chat) => onPickPrompt(chat.message)}
         />
       </div>
     );
@@ -46,7 +48,8 @@ export function QuickChatGroupsBlock({
   const keyOf = (group: QuickChatGroup) => group.id ?? `name:${group.name}`;
   const active = groups.find((group) => keyOf(group) === activeId) ?? null;
 
-  const pick = (chat: QuickChat) => onPickPrompt(chat.shortcut || chat.message);
+  // Item 12: send the quick chat QUESTION (chat.message), not the shortcut.
+  const pick = (chat: QuickChat) => onPickPrompt(chat.message);
 
   return (
     <div className={className}>

@@ -123,10 +123,15 @@ type WelcomeResponse struct {
 	QuickChatGroups []QuickChatGroup   `json:"quick_chat_groups"`
 }
 
+// ChatHistoryItem is one row of the history list (DROID.md item 11): Title is
+// the quick-chat CATEGORY of the conversation; Message carries the previous
+// title value — the opening message text, or the quick-chat NAME when the
+// conversation started from a shortcut pick.
 type ChatHistoryItem struct {
 	ID            uuid.UUID  `json:"id"`
 	Code          string     `json:"code"`
 	Title         string     `json:"title"`
+	Message       string     `json:"message"`
 	Status        string     `json:"status"`
 	LastMessageAt *time.Time `json:"last_message_at"`
 	MessageCount  int        `json:"message_count"`

@@ -58,7 +58,6 @@ export function NotificationBell() {
   useEffect(() => {
     if (!open) return;
     let active = true;
-    setLoading(true);
     listNotifications({ page: 1, page_size: 10 })
       .then((result) => {
         if (active) setItems(result.notifications);
@@ -98,11 +97,19 @@ export function NotificationBell() {
     }
   }
 
+  /** Toggle the panel; opening it shows the loading state until the fetch
+   *  inside the effect resolves (setState lives here, not in the effect). */
+  function togglePanel() {
+    const next = !open;
+    setOpen(next);
+    if (next) setLoading(true);
+  }
+
   return (
     <div ref={panelRef} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={togglePanel}
         className="relative rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
         aria-label="Notifikasi"
         aria-haspopup="menu"

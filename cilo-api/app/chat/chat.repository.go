@@ -42,6 +42,11 @@ type ChatRepository interface {
 	FindContactCategory() (*entity.Category, error)
 
 	FindActiveQuickChatByShortcut(shortcut string) (*entity.QuickChat, error)
+	// FindActiveQuickChatByMatch finds an active quick chat whose message
+	// (question text) or shortcut equals the given text, case-insensitively.
+	// Used to link an opening message to the quick chat it came from
+	// (DROID.md item 11: the history is titled by the quick-chat category).
+	FindActiveQuickChatByMatch(text string) (*entity.QuickChat, error)
 	IncrementQuickChatUsage(id uuid.UUID) error
 	ListActiveQuickChats() ([]entity.QuickChat, error)
 	// ListQuickChatCategories returns the Master Chat Cepat categories in
@@ -59,9 +64,11 @@ type ChatRepository interface {
 	// DeleteConversation removes a conversation and its messages (cascade)
 	// so the user can clear their history (DROID.md).
 	DeleteConversation(id uuid.UUID) error
-	// FirstUserMessages returns the first USER message text per conversation,
-	// used as the history title (DROID.md conversations table has no title).
-	FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]string, error)
+	// FirstUserMessages returns the opening USER message context of each
+	// conversation (text + quick-chat title/category, DROID.md item 11) —
+	// the quick-chat CATEGORY becomes the history title and the message text
+	// (or quick-chat name for shortcuts) becomes the new `message` key.
+	FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]FirstUserMessage, error)
 
 	FindUserByID(id uuid.UUID) (*entity.User, error)
 	FindUserByNIK(nik string) (*entity.User, error)
@@ -282,6 +289,27 @@ func (r *chatRepository) FindActiveQuickChatByShortcut(shortcut string) (*entity
 	return quickChat, nil
 }
 
+// FindActiveQuickChatByMatch resolves the quick chat behind an opening
+// message: clients send the quick chat's question text (item 12) when a chip
+// is picked, or the "/shortcut" when typed manually, so both are accepted.
+func (r *chatRepository) FindActiveQuickChatByMatch(text string) (*entity.QuickChat, error) {
+	normalized := strings.ToLower(strings.TrimSpace(text))
+	if normalized == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	quickChat := new(entity.QuickChat)
+	err := r.DB.
+		Where(
+			"status = ? AND (LOWER(message) = ? OR LOWER(shortcut) = ?)",
+			entity.QuickChatActive, normalized, normalized,
+		).
+		First(quickChat).Error
+	if err != nil {
+		return nil, err
+	}
+	return quickChat, nil
+}
+
 func (r *chatRepository) IncrementQuickChatUsage(id uuid.UUID) error {
 	return r.DB.Model(&entity.QuickChat{}).
 		Where("id = ?", id).
@@ -393,28 +421,51 @@ func (r *chatRepository) DeleteConversation(id uuid.UUID) error {
 	return r.DB.Where("id = ?", id).Delete(&entity.Conversation{}).Error
 }
 
-// FirstUserMessages returns the first USER message text of each conversation
-// (used as the history title, since conversations has no title column).
-func (r *chatRepository) FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]string, error) {
-	result := map[uuid.UUID]string{}
+// FirstUserMessage is the opening USER message of a conversation plus its
+// quick-chat linkage (DROID.md item 11): when the message was a quick-chat
+// pick (quick_chat_id set), the history shows the quick-chat NAME instead of
+// the "/shortcut" text and the conversation is titled with the quick-chat
+// CATEGORY.
+type FirstUserMessage struct {
+	Text                  string  `gorm:"column:text"`
+	QuickChatTitle        *string `gorm:"column:quick_chat_title"`
+	QuickChatCategoryName *string `gorm:"column:quick_chat_category_name"`
+}
+
+// FirstUserMessages returns the opening USER message context of each
+// conversation (text + quick-chat title/category via LEFT JOIN), used to
+// build the history rows (conversations has no title column).
+func (r *chatRepository) FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]FirstUserMessage, error) {
+	result := map[uuid.UUID]FirstUserMessage{}
 	if len(conversationIDs) == 0 {
 		return result, nil
 	}
 
 	rows := []struct {
-		ConversationID uuid.UUID `gorm:"column:conversation_id"`
-		Text           string    `gorm:"column:text"`
+		ConversationID        uuid.UUID `gorm:"column:conversation_id"`
+		Text                  string    `gorm:"column:text"`
+		QuickChatTitle        *string   `gorm:"column:quick_chat_title"`
+		QuickChatCategoryName *string   `gorm:"column:quick_chat_category_name"`
 	}{}
 	err := r.DB.Raw(`
-		SELECT DISTINCT ON (conversation_id) conversation_id, text
-		FROM cilo.messages
-		WHERE sender = 'USER' AND conversation_id IN ?
-		ORDER BY conversation_id, created_at ASC`, conversationIDs).Scan(&rows).Error
+		SELECT DISTINCT ON (m.conversation_id)
+		       m.conversation_id, m.text,
+		       qc.title AS quick_chat_title,
+		       qcc.name AS quick_chat_category_name
+		FROM cilo.messages m
+		LEFT JOIN cilo.quick_chats qc ON qc.id = m.quick_chat_id
+		LEFT JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id
+		WHERE m.sender = 'USER' AND m.conversation_id IN ?
+		ORDER BY m.conversation_id, m.created_at ASC, m.id ASC`, conversationIDs).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		result[row.ConversationID] = row.Text
+		result[row.ConversationID] = FirstUserMessage{
+			Text:                  row.Text,
+			QuickChatTitle:        row.QuickChatTitle,
+			QuickChatCategoryName: row.QuickChatCategoryName,
+		}
 	}
 	return result, nil
 }

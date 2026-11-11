@@ -114,7 +114,11 @@ export interface Conversation {
 export interface ConversationSummary {
   id: string;
   code: string;
+  /** Quick-chat CATEGORY of the conversation (DROID.md item 11). */
   title: string;
+  /** The old title value: opening message text, or the quick-chat name for
+   *  shortcut-picked conversations (never "/xxx"). */
+  message?: string;
   status: string;
   last_message_at: string;
   message_count: number;

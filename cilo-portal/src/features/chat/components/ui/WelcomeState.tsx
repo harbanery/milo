@@ -100,7 +100,7 @@ export function WelcomeState({
             <QuickChatChips
               chips={chips}
               loading={loading}
-              onPick={(chat) => onPickPrompt(chat.shortcut || chat.message)}
+              onPick={(chat) => onPickPrompt(chat.message)}
             />
           )}
         </div>

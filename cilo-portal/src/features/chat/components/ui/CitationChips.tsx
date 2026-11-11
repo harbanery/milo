@@ -21,7 +21,10 @@ function citationLabel(citation: Citation): string {
 
 /**
  * Citation chips below an assistant message:
- * - document/faq: "📄 {title}" -> collapsible panel (snippet, score, link).
+ * - document: "📄 {title}" -> collapsible panel (snippet, score, link).
+ * - faq: rendered as its OWN bubble (DROID.md item 3) instead of a chip
+ *   sitting side-by-side with document chips, carrying the FAQ question as
+ *   its title plus the answer snippet.
  * - contact: "Kartu Kontak" chip -> opens the contact modal.
  */
 export function CitationChips({
@@ -34,46 +37,57 @@ export function CitationChips({
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   if (citations.length === 0) return null;
 
-  const openCitation = openIndex !== null ? citations[openIndex] : null;
+  // Item 3: FAQ sources get their own bubble; documents/contacts stay chips.
+  const chipItems = citations
+    .map((citation, index) => ({ citation, index }))
+    .filter(({ citation }) => citation.source_type !== "faq");
+  const faqItems = citations.filter((citation) => citation.source_type === "faq");
+
+  const openCitation =
+    openIndex !== null
+      ? chipItems.find(({ index }) => index === openIndex)?.citation ?? null
+      : null;
 
   return (
     <div className="space-y-2.5">
-      <div className="flex flex-wrap gap-2">
-        {citations.map((citation, index) => {
-          if (citation.source_type === "contact") {
+      {chipItems.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {chipItems.map(({ citation, index }) => {
+            if (citation.source_type === "contact") {
+              return (
+                <button
+                  key={`${citation.source_type}-${index}`}
+                  type="button"
+                  onClick={onOpenContacts}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100"
+                >
+                  <Phone className="size-3.5" aria-hidden />
+                  Kartu Kontak
+                </button>
+              );
+            }
+            const active = openIndex === index;
             return (
               <button
                 key={`${citation.source_type}-${index}`}
                 type="button"
-                onClick={onOpenContacts}
-                className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100"
+                onClick={() => setOpenIndex(active ? null : index)}
+                aria-expanded={active}
+                title={citationLabel(citation)}
+                className={cn(
+                  "inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                  active
+                    ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                    : "border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:text-indigo-700",
+                )}
               >
-                <Phone className="size-3.5" aria-hidden />
-                Kartu Kontak
+                <span aria-hidden>📄</span>
+                <span className="truncate">{citation.title}</span>
               </button>
             );
-          }
-          const active = openIndex === index;
-          return (
-            <button
-              key={`${citation.source_type}-${index}`}
-              type="button"
-              onClick={() => setOpenIndex(active ? null : index)}
-              aria-expanded={active}
-              title={citationLabel(citation)}
-              className={cn(
-                "inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
-                active
-                  ? "border-indigo-300 bg-indigo-50 text-indigo-700"
-                  : "border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:text-indigo-700",
-              )}
-            >
-              <span aria-hidden>📄</span>
-              <span className="truncate">{citation.title}</span>
-            </button>
-          );
-        })}
-      </div>
+          })}
+        </div>
+      )}
 
       {openCitation && (
         <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
@@ -108,6 +122,34 @@ export function CitationChips({
           )}
         </div>
       )}
+
+      {/* Item 3: each FAQ source is its own separate bubble. */}
+      {faqItems.map((citation, index) => (
+        <div
+          key={`faq-${index}`}
+          className="rounded-2xl rounded-tl-sm border border-amber-200 bg-amber-50/60 px-4 py-3 shadow-sm"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <p className="min-w-0 text-sm font-semibold text-slate-800">
+              <span aria-hidden className="mr-1.5">
+                ❓
+              </span>
+              {citation.title}
+            </p>
+            <Badge tone="indigo" className="shrink-0">
+              Kecocokan {formatScore(citation.score)}
+            </Badge>
+          </div>
+          <p className="mt-1 text-xs font-medium uppercase tracking-wider text-amber-600">
+            FAQ
+          </p>
+          {citation.snippet && (
+            <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+              {citation.snippet}
+            </p>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
