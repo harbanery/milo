@@ -58,6 +58,7 @@ type ChatUseCase interface {
 	ListConversations(c *fiber.Ctx) error
 	GetConversation(c *fiber.Ctx) error
 	DeleteConversation(c *fiber.Ctx) error
+	Feedback(c *fiber.Ctx) error
 }
 
 type chatUseCase struct {
@@ -1576,10 +1577,21 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	}
 
 	items := make([]MessageItem, 0, len(messages))
+	// DROID.md fix-list: rated BOT answers replay with their stored
+	// feedback so the prompt never re-appears for them.
+	feedbacks, err := u.Repo.ListFeedbacksByMessageIDs(messageIDs)
+	if err != nil {
+		u.Log.Warnf("failed to load message feedbacks: %v", err)
+		feedbacks = map[uuid.UUID]entity.Feedback{}
+	}
 	for _, message := range messages {
 		messageCitations := citationsByMessage[message.ID]
 		if messageCitations == nil {
 			messageCitations = []CitationData{}
+		}
+		messageFeedback := ""
+		if feedback, rated := feedbacks[message.ID]; rated {
+			messageFeedback = feedback.Rating
 		}
 		items = append(items, MessageItem{
 			ID:         message.ID,
@@ -1593,6 +1605,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 			CreatedAt:  message.CreatedAt,
 			Bubbles:    u.buildHistoryBubbles(message, messageCitations, conversationID),
 			Citations:  messageCitations,
+			Feedback:   messageFeedback,
 		})
 	}
 
@@ -1686,6 +1699,84 @@ func (u *chatUseCase) DeleteConversation(c *fiber.Ctx) error {
 		"conversation_id": conversationID,
 	})).Info("")
 	return helper.OK(c, "Percakapan berhasil dihapus", nil)
+}
+
+// Feedback handles POST /v1/chat/feedback and POST /v1/mobile/feedback
+// (DROID.md fix-list: fitur feedback bermanfaat/tidak bermanfaat). The
+// requester may only rate a BOT message of their own conversation; a second
+// vote updates the stored rating (upsert on message_id).
+func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "CHAT FEEDBACK"
+
+	user, err := u.resolveRequester(c)
+	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
+		return err
+	}
+
+	request := new(FeedbackRequest)
+	if err := c.BodyParser(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
+	}
+	if err := u.Validate.Struct(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
+	}
+	rating := strings.ToUpper(strings.TrimSpace(request.Rating))
+	if !entity.IsValidFeedbackRating(rating) {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Rating harus BERGUNA atau TIDAK_BERGUNA"))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "Rating harus BERGUNA atau TIDAK_BERGUNA")
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"user_id":    user.ID,
+		"message_id": request.MessageID,
+		"rating":     rating,
+	})).Info("")
+
+	messageID, err := uuid.Parse(strings.TrimSpace(request.MessageID))
+	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "message_id tidak valid"))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "message_id tidak valid")
+	}
+
+	message, err := u.Repo.FindMessageByID(messageID)
+	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
+		return fiber.NewError(fiber.StatusNotFound, "Pesan tidak ditemukan")
+	}
+	if message.Sender != entity.SenderBot {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Hanya jawaban asisten yang boleh dinilai"))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "Hanya jawaban asisten yang boleh dinilai")
+	}
+	conversation, err := u.Repo.FindConversationByID(message.ConversationID)
+	if err != nil || conversation.UserID != user.ID {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
+		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
+	}
+
+	feedback := &entity.Feedback{
+		MessageID: messageID,
+		UserID:    user.ID,
+		Rating:    rating,
+		Note:      strings.TrimSpace(request.Note),
+	}
+	if err := u.Repo.SaveFeedback(feedback); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan feedback")
+	}
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", FeedbackData{
+		MessageID: messageID,
+		Rating:    rating,
+		Note:      feedback.Note,
+	})).Info("")
+	return helper.OK(c, "Feedback berhasil disimpan", FeedbackData{
+		MessageID: messageID,
+		Rating:    rating,
+		Note:      feedback.Note,
+	})
 }
 
 // citationToData maps a stored citation row back to the client payload.

@@ -161,9 +161,29 @@ type MessageItem struct {
 	IsWelcome bool           `json:"is_welcome"`
 	Bubbles   []Bubble       `json:"bubbles"`
 	Citations []CitationData `json:"citations"`
+	// Feedback carries the stored helpful/not-helpful rating of a BOT
+	// message, when the user already voted (DROID.md fix-list: the feedback
+	// prompt must not re-appear for a rated answer).
+	Feedback string `json:"feedback,omitempty"`
 }
 
 type ConversationDetailResponse struct {
 	Conversation entity.Conversation `json:"conversation"`
 	Messages     []MessageItem       `json:"messages"`
+}
+
+// FeedbackRequest is the POST /v1/chat/feedback payload (DROID.md fix-list:
+// fitur feedback bermanfaat/tidak bermanfaat). message_id references the
+// rated BOT answer; rating is BERGUNA or TIDAK_BERGUNA.
+type FeedbackRequest struct {
+	MessageID string `json:"message_id" validate:"required"`
+	Rating    string `json:"rating" validate:"required"`
+	Note      string `json:"note"`
+}
+
+// FeedbackData is the stored feedback echoed back after a vote.
+type FeedbackData struct {
+	MessageID uuid.UUID `json:"message_id"`
+	Rating    string    `json:"rating"`
+	Note      string    `json:"note"`
 }

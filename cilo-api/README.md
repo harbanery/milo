@@ -74,6 +74,7 @@ Envelope: `{success, message, data, meta}`.
 
 - `GET /v1/auth/me`
 - `POST /v1/chat/` (alias `POST /v1/chat/messages`) — RAG flow (answer cache 600s, pgvector search, FAQ match, fallback contact card). Responds with an ordered `bubbles[]` array (`text` | `quick_chats` | `contact`).
+- `POST /v1/chat/feedback` — nilai jawaban BOT bermanfaat/tidak (DROID.md fix-list; agregat kepuasan tampil di dashboard admin)
 - `GET /v1/chat/conversations`, `GET /v1/chat/conversations/:id`
 
 **Mobile (Bearer external C-Office token or internal user token)**

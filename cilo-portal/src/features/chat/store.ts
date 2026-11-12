@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { getApiErrorMessage } from "@/lib/http";
 import { chatService } from "@/services/chat";
-import type { ChatMessage } from "@/types";
+import type { ChatMessage, FeedbackRating } from "@/types";
 import { generateId } from "@/utils/helpers";
 
 /**
@@ -9,6 +9,24 @@ import { generateId } from "@/utils/helpers";
  * detail listing is cursor paginated — 10 messages per load).
  */
 export const DETAIL_PAGE_SIZE = 10;
+
+/**
+ * DROID.md fix-list: the feedback prompt (bermanfaat/tidak bermanfaat)
+ * appears only when an ANSWERED reply sits without any further user
+ * response for more than 2 minutes. Sending a new message cancels the
+ * pending prompt; a fresh answered reply restarts the timer.
+ */
+export const FEEDBACK_DELAY_MS = 120_000;
+
+/** Pending 2-minute feedback timer (module scope: survives re-renders). */
+let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearFeedbackTimer() {
+  if (feedbackTimer) {
+    clearTimeout(feedbackTimer);
+    feedbackTimer = null;
+  }
+}
 
 /**
  * Active conversation state for the portal chat screen.
@@ -37,10 +55,21 @@ interface ChatState {
   hasOlder: boolean;
   /** "bottom": scroll to the newest message; "preserve": keep position. */
   anchor: "bottom" | "preserve";
+  /**
+   * DROID.md fix-list: id of the answered BOT message whose feedback prompt
+   * is showing (null = hidden). The prompt appears only after the user
+   * stays silent for FEEDBACK_DELAY_MS.
+   */
+  feedbackPromptMessageId: string | null;
+  /** Already-submitted ratings (messageId -> rating), incl. from history. */
+  feedbackGiven: Record<string, FeedbackRating>;
+  feedbackSubmitting: boolean;
   sendMessage: (question: string, image?: File | null) => Promise<void>;
   loadConversation: (id: string) => Promise<void>;
   loadOlderMessages: () => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
+  submitFeedback: (messageId: string, rating: FeedbackRating) => Promise<void>;
+  dismissFeedback: () => void;
   resetConversation: () => void;
   clearError: () => void;
 }
@@ -54,10 +83,17 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   error: null,
   hasOlder: false,
   anchor: "bottom",
+  feedbackPromptMessageId: null,
+  feedbackGiven: {},
+  feedbackSubmitting: false,
 
   sendMessage: async (question, image) => {
     const text = question.trim();
     if ((!text && !image) || get().sending) return;
+
+    // The user responded (DROID.md fix-list): a pending feedback prompt is
+    // canceled and its timer cleared.
+    clearFeedbackTimer();
 
     const tempId = generateId();
     const previewUrl = image ? URL.createObjectURL(image) : null;
@@ -65,6 +101,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       sending: true,
       error: null,
       anchor: "bottom",
+      feedbackPromptMessageId: null,
       messages: [
         ...state.messages,
         {
@@ -88,6 +125,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             conversation_id: get().conversationId ?? undefined,
             message: text,
           });
+      const alreadyRated = get().feedbackGiven[reply.message_id];
       set((state) => ({
         sending: false,
         conversationId: reply.conversation_id,
@@ -106,6 +144,25 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           },
         ],
       }));
+      // DROID.md fix-list: only ANSWERED replies arm the feedback timer —
+      // the prompt shows after 2 minutes of user silence, unless the user
+      // sends another message first.
+      if (reply.answered && !alreadyRated) {
+        const messageId = reply.message_id;
+        clearFeedbackTimer();
+        feedbackTimer = setTimeout(() => {
+          feedbackTimer = null;
+          // Skip when the state moved on (new conversation, deleted, rated).
+          const current = get();
+          if (
+            current.feedbackGiven[messageId] ||
+            current.messages.every((message) => message.id !== messageId)
+          ) {
+            return;
+          }
+          set({ feedbackPromptMessageId: messageId });
+        }, FEEDBACK_DELAY_MS);
+      }
     } catch (error) {
       set((state) => ({
         sending: false,
@@ -122,6 +179,15 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // No cursor (DROID.md item 2): the newest window loads directly —
       // there is no page count to discover first.
       const result = await chatService.conversationDetail(id);
+      clearFeedbackTimer();
+      // DROID.md fix-list: replayed answers may already carry a stored
+      // feedback rating — those must never prompt again.
+      const rated: Record<string, FeedbackRating> = {};
+      for (const message of result.data.messages) {
+        if (message.feedback) {
+          rated[message.id] = message.feedback;
+        }
+      }
       set({
         loadingConversation: false,
         conversationId: id,
@@ -138,6 +204,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           !hasWelcome(result.data.messages) &&
           result.data.messages.length >= DETAIL_PAGE_SIZE,
         anchor: "bottom",
+        feedbackPromptMessageId: null,
+        feedbackGiven: rated,
       });
     } catch (error) {
       set({
@@ -195,23 +263,56 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   deleteConversation: async (id) => {
     await chatService.deleteConversation(id);
     if (get().conversationId === id) {
+      clearFeedbackTimer();
       set({
         conversationId: null,
         messages: [],
         error: null,
         hasOlder: false,
         anchor: "bottom",
+        feedbackPromptMessageId: null,
+        feedbackGiven: {},
       });
     }
   },
 
+  submitFeedback: async (messageId, rating) => {
+    if (get().feedbackSubmitting) return;
+    set({ feedbackSubmitting: true });
+    try {
+      const result = await chatService.sendFeedback({
+        message_id: messageId,
+        rating,
+      });
+      clearFeedbackTimer();
+      set((state) => ({
+        feedbackSubmitting: false,
+        feedbackPromptMessageId: null,
+        feedbackGiven: { ...state.feedbackGiven, [messageId]: result.rating ?? rating },
+      }));
+    } catch (error) {
+      set({
+        feedbackSubmitting: false,
+        error: getApiErrorMessage(error, "Gagal mengirim feedback. Silakan coba lagi."),
+      });
+    }
+  },
+
+  dismissFeedback: () => {
+    clearFeedbackTimer();
+    set({ feedbackPromptMessageId: null });
+  },
+
   resetConversation: () => {
+    clearFeedbackTimer();
     set({
       conversationId: null,
       messages: [],
       error: null,
       hasOlder: false,
       anchor: "bottom",
+      feedbackPromptMessageId: null,
+      feedbackGiven: {},
     });
   },
 

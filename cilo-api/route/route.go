@@ -105,6 +105,7 @@ func (c *RouteConfig) Mobile(base fiber.Router) {
 
 	mobileRoute.Get("/welcome", c.ChatHandler.Welcome)
 	mobileRoute.Post("/chat", c.ChatHandler.SendMessage)
+	mobileRoute.Post("/feedback", c.ChatHandler.Feedback)
 	mobileRoute.Get("/conversations", c.ChatHandler.ListConversations)
 	mobileRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
 	mobileRoute.Delete("/conversations/:id", c.ChatHandler.DeleteConversation)
@@ -186,6 +187,8 @@ func (c *RouteConfig) Chat(base fiber.Router) {
 
 	chatRoute.Post("/", c.ChatHandler.SendMessage)
 	chatRoute.Post("/messages", c.ChatHandler.SendMessage)
+	// DROID.md fix-list: fitur feedback bermanfaat/tidak bermanfaat.
+	chatRoute.Post("/feedback", c.ChatHandler.Feedback)
 	chatRoute.Get("/conversations", c.ChatHandler.ListConversations)
 	chatRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
 	chatRoute.Delete("/conversations/:id", c.ChatHandler.DeleteConversation)

@@ -269,6 +269,11 @@ export interface DashboardData {
   total_faqs: number;
   active_faqs: number;
   total_users: number;
+  /** DROID.md fix-list: kepuasan/ketidakpuasan dari feedback chat. */
+  feedback_helpful: number;
+  feedback_not_helpful: number;
+  feedback_total: number;
+  feedback_rate: number;
   recent_questions: DashboardRecentQuestion[];
   daily_stats: DashboardDailyStat[];
 }

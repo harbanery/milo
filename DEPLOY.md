@@ -198,6 +198,11 @@ NEXT_PUBLIC_APP_NAME=Cilo
 5. Tanya isi dokumen di portal → jawaban muncul sebagai beberapa bubble (satu per
    paragraf) + chip **Sitasi** bila ada sumber.
 6. Cek Percakapan & Audit Log di admin terisi.
+6b. (Feedback, DROID.md fix-list) Diam di portal tanpa mengirim pesan >2 menit
+   setelah jawaban terjawab → muncul prompt "Apakah jawaban ini bermanfaat?".
+   Pilih Bermanfaat/Tidak → `POST /v1/chat/feedback`; kartu **Kepuasan
+   Pengguna** (persentase + jumlah bermanfaat) dan **Ketidakpuasan** di
+   dashboard admin ikut terisi (cache dashboard 60 detik).
 7. (Path mobile Flutter, DROID.md) Endpoint `/v1/mobile/*` menerima token
    eksternal C-Office (body `{fullname, email, nik, userRole}`, decode tanpa
    verifikasi) maupun token portal. Uji cepat dengan Postman: folder **Mobile**

@@ -9,6 +9,8 @@ import {
   Cpu,
   MessagesSquare,
   PhoneForwarded,
+  ThumbsDown,
+  ThumbsUp,
   Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -201,6 +203,22 @@ export function DashboardSection() {
               }
               icon={<Cpu className="h-5 w-5 text-slate-600" />}
               tone="bg-slate-100"
+            />
+            {/* DROID.md fix-list: kepuasan/ketidakpuasan dari feedback chat
+                (bermanfaat/tidak bermanfaat atas jawaban). */}
+            <MetricCard
+              label="Kepuasan Pengguna"
+              value={`${Math.round(data?.feedback_rate ?? 0)}%`}
+              sub={`${data?.feedback_helpful ?? 0} jawaban dinilai bermanfaat`}
+              icon={<ThumbsUp className="h-5 w-5 text-emerald-600" />}
+              tone="bg-emerald-50"
+            />
+            <MetricCard
+              label="Ketidakpuasan"
+              value={data?.feedback_not_helpful ?? 0}
+              sub={`Dari total ${data?.feedback_total ?? 0} feedback jawaban`}
+              icon={<ThumbsDown className="h-5 w-5 text-rose-600" />}
+              tone="bg-rose-50"
             />
           </div>
 

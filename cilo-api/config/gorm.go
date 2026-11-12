@@ -99,12 +99,12 @@ func ensureVectorExtension(db *gorm.DB, log *logrus.Logger) {
 }
 
 // obsoleteTables are tables created by earlier schema revisions that are no
-// longer part of the DROID.md 14-table design. They are dropped on migration
-// so the schema stays exact.
+// longer part of the design. They are dropped on migration so the schema
+// stays exact. (cilo.feedbacks was resurrected by the DROID.md fix-list —
+// the chat feedback feature — so it is no longer dropped.)
 var obsoleteTables = []string{
 	"cilo.chunk_embeddings",
 	"cilo.citations",
-	"cilo.feedbacks",
 	"cilo.settings",
 	"cilo.admins",
 }
@@ -169,7 +169,8 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 	fmt.Printf("database migration completed (%d tables)\n", len(targets))
 }
 
-// knownTables returns the 14 DROID.md tables as GORM models.
+// knownTables returns the 14 DROID.md tables plus the Feedback table
+// (DROID.md fix-list: chat feedback bermanfaat/tidak bermanfaat).
 func knownTables() []any {
 	return []any{
 		&entity.User{},
@@ -186,6 +187,7 @@ func knownTables() []any {
 		&entity.Faq{},
 		&entity.AuditLog{},
 		&entity.Notification{},
+		&entity.Feedback{},
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
 	"github.com/cilo-chatbot/cilo-api/helper"
@@ -45,6 +46,14 @@ type ChatRepository interface {
 
 	CreateCitations(citations []entity.MessageCitation) error
 	ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.MessageCitation, error)
+
+	// SaveFeedback upserts the helpful/not-helpful rating of a BOT message
+	// (DROID.md fix-list: fitur feedback; one row per message — a second
+	// vote updates the rating instead of failing).
+	SaveFeedback(feedback *entity.Feedback) error
+	// ListFeedbacksByMessageIDs maps each rated BOT message id to its stored
+	// feedback, so history replay knows an answer was already rated.
+	ListFeedbacksByMessageIDs(messageIDs []uuid.UUID) (map[uuid.UUID]entity.Feedback, error)
 
 	VectorSearch(embedding pgvector.Vector, limit int) ([]VectorResult, error)
 	// FaqVectorSearch finds the closest embedded FAQs restricted to the
@@ -267,6 +276,31 @@ func (r *chatRepository) ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]en
 	}
 	err := r.DB.Where("message_id IN ?", messageIDs).Order("position ASC").Find(&citations).Error
 	return citations, err
+}
+
+// SaveFeedback upserts the rating of a BOT message: the unique index on
+// message_id turns a second vote into an update of (user_id, rating, note,
+// updated_at).
+func (r *chatRepository) SaveFeedback(feedback *entity.Feedback) error {
+	return r.DB.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "message_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"user_id", "rating", "note", "updated_at"}),
+	}).Create(feedback).Error
+}
+
+func (r *chatRepository) ListFeedbacksByMessageIDs(messageIDs []uuid.UUID) (map[uuid.UUID]entity.Feedback, error) {
+	feedbacks := map[uuid.UUID]entity.Feedback{}
+	if len(messageIDs) == 0 {
+		return feedbacks, nil
+	}
+	rows := []entity.Feedback{}
+	if err := r.DB.Where("message_id IN ?", messageIDs).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		feedbacks[row.MessageID] = row
+	}
+	return feedbacks, nil
 }
 
 // VectorSearch runs the cosine similarity search over document_chunks.embedding

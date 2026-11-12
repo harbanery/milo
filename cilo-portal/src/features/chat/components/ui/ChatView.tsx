@@ -8,6 +8,7 @@ import { usePortalConfig } from "@/features/web/hooks/usePortalConfig";
 import { useChatStore } from "@/features/chat/store";
 import { ChatHeader } from "./ChatHeader";
 import { ChatInput } from "./ChatInput";
+import { FeedbackPrompt } from "./FeedbackPrompt";
 import { HistoryDrawer } from "./HistoryDrawer";
 import { MessageList } from "./MessageList";
 import { WelcomeState } from "./WelcomeState";
@@ -98,6 +99,10 @@ export function ChatView() {
           )}
         </div>
       </div>
+
+      {/* DROID.md fix-list: feedback prompt — armed by the store after an
+          answered reply sits 2 minutes without a user response. */}
+      <FeedbackPrompt />
 
       {error && (
         <div className="mx-auto w-full max-w-3xl px-4 pb-2">

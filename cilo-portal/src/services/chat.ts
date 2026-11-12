@@ -4,6 +4,8 @@ import type {
   ChatResponse,
   ConversationDetail,
   ConversationSummary,
+  FeedbackPayload,
+  FeedbackResult,
 } from "@/types";
 
 export interface SendMessagePayload {
@@ -78,6 +80,20 @@ export const chatService = {
   deleteConversation(id: string) {
     return unwrap(
       http.delete<null, ApiEnvelope<null>>(`/chat/conversations/${id}`),
+    );
+  },
+
+  /**
+   * POST /v1/chat/feedback — rate a bot answer bermanfaat/tidak bermanfaat
+   * (DROID.md fix-list: the aggregated kepuasan shows on the admin
+   * dashboard).
+   */
+  sendFeedback(payload: FeedbackPayload) {
+    return unwrap(
+      http.post<FeedbackResult, ApiEnvelope<FeedbackResult>>(
+        "/chat/feedback",
+        payload,
+      ),
     );
   },
 };

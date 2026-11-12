@@ -35,6 +35,11 @@ type sourceCount struct {
 	Total  int64  `gorm:"column:total"`
 }
 
+type feedbackCount struct {
+	Rating string `gorm:"column:rating"`
+	Total  int64  `gorm:"column:total"`
+}
+
 type dayCount struct {
 	Day   string `gorm:"column:day"`
 	Total int64  `gorm:"column:total"`
@@ -126,6 +131,28 @@ func (r *dashboardRepository) GetMetrics() (*DashboardData, error) {
 		Table("cilo.users").
 		Count(&metrics.TotalUsers).Error; err != nil {
 		return nil, err
+	}
+
+	// Kepuasan pengguna (DROID.md fix-list): helpful vs not-helpful feedback
+	// over chat answers, plus the satisfaction percentage.
+	feedbackRows := []feedbackCount{}
+	if err := r.DB.
+		Table("cilo.feedbacks").
+		Select("rating, COUNT(*) AS total").
+		Group("rating").
+		Scan(&feedbackRows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range feedbackRows {
+		metrics.FeedbackTotal += row.Total
+		if row.Rating == "BERGUNA" {
+			metrics.FeedbackHelpful += row.Total
+		} else {
+			metrics.FeedbackNotHelpful += row.Total
+		}
+	}
+	if metrics.FeedbackTotal > 0 {
+		metrics.FeedbackRate = float64(metrics.FeedbackHelpful) / float64(metrics.FeedbackTotal) * 100
 	}
 
 	if err := r.DB.Raw(`

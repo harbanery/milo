@@ -45,6 +45,24 @@ export interface SsoDevPayload {
 
 export type MessageSender = "USER" | "BOT";
 
+/**
+ * DROID.md fix-list: feedback rating of a bot answer — bermanfaat
+ * (BERGUNA) atau tidak bermanfaat (TIDAK_BERGUNA).
+ */
+export type FeedbackRating = "BERGUNA" | "TIDAK_BERGUNA";
+
+export interface FeedbackPayload {
+  message_id: string;
+  rating: FeedbackRating;
+  note?: string;
+}
+
+export interface FeedbackResult {
+  message_id: string;
+  rating: FeedbackRating;
+  note?: string;
+}
+
 export type CitationSourceType = "document" | "faq" | "contact";
 
 export interface Citation {
@@ -100,6 +118,9 @@ export interface ChatMessage {
    *  transcript window reaches the first stored message (DROID.md
    *  conversations item 2); its id is the nil UUID. */
   is_welcome?: boolean;
+  /** Stored feedback rating of this BOT answer (DROID.md fix-list) — set
+   *  means already voted, so the prompt must not re-appear. */
+  feedback?: FeedbackRating | null;
   bubbles?: Bubble[];
   citations?: Citation[];
   created_at?: string;
