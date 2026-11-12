@@ -44,6 +44,9 @@ type BootstrapConfig struct {
 func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	config.App.Use(middleware.NewRecoverMiddleware())
 	config.App.Use(middleware.NewCORSMiddleware(config.Config))
+	// DROID.md fix-list: settings di-cache ke Redis dan disuntikkan ke
+	// Locals tiap request (pagination page_size, chat threshold/timeout).
+	config.App.Use(middleware.NewSettingMiddleware(config.DB, config.Redis, config.Log))
 
 	// Cloudinary client (optional: document upload reports 503 when missing).
 	cloudinaryClient, err := helper.NewCloudinaryClient(config.Config.GetString("cloudinary_url"))
@@ -71,6 +74,12 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	// Shared repositories.
 	auditRepository := audit.NewAuditRepository(config.DB)
 	settingRepository := setting.NewSettingRepository(config.DB)
+
+	// Refresh the Redis settings snapshot at boot so the cache always
+	// mirrors the DB (a stale cache could survive a DB reset otherwise).
+	if err := helper.StoreSystemSettingsCache(context.Background(), config.Redis, middleware.LoadAppSettingsFromDB(config.DB, config.Log)); err != nil {
+		fmt.Printf("failed to refresh settings cache: %v\n", err)
+	}
 
 	// AUTH MODULE
 	authRepository := auth.NewAuthRepository(config.DB)
@@ -107,7 +116,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	quickChatHandler := quickchat.NewQuickChatHandler(quickChatUseCase)
 
 	// SETTING MODULE
-	settingUseCase := setting.NewSettingUseCase(config.DB, config.Log, config.Config, settingRepository, auditUseCase)
+	settingUseCase := setting.NewSettingUseCase(config.DB, config.Log, config.Config, settingRepository, config.Redis, auditUseCase)
 	settingHandler := setting.NewSettingHandler(settingUseCase)
 
 	// DASHBOARD MODULE
@@ -120,9 +129,10 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	notificationUseCase := notification.NewNotificationUseCase(config.Log, config.Validate, notificationRepository)
 	notificationHandler := notification.NewNotificationHandler(notificationUseCase)
 
-	// CHAT MODULE
+	// CHAT MODULE (threshold/timeout dari settings ter-cache Redis via
+	// middleware, bukan lagi pembacaan system_settings per request).
 	chatRepository := chat.NewChatRepository(config.DB)
-	chatUseCase := chat.NewChatUseCase(config.DB, config.Log, config.Validate, config.Config, chatRepository, config.Redis, geminiClient, cloudinaryClient, settingRepository)
+	chatUseCase := chat.NewChatUseCase(config.DB, config.Log, config.Validate, config.Config, chatRepository, config.Redis, geminiClient, cloudinaryClient)
 	chatHandler := chat.NewChatHandler(chatUseCase)
 
 	// INGEST WORKER (merged cilo-worker, DROID.md: background process inside

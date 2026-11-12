@@ -20,7 +20,6 @@ import (
 	"github.com/spf13/viper"
 	"gorm.io/gorm"
 
-	"github.com/cilo-chatbot/cilo-api/app/setting"
 	"github.com/cilo-chatbot/cilo-api/entity"
 	"github.com/cilo-chatbot/cilo-api/helper"
 	"github.com/cilo-chatbot/cilo-api/middleware"
@@ -62,17 +61,19 @@ type ChatUseCase interface {
 }
 
 type chatUseCase struct {
-	DB          *gorm.DB
-	Log         *logrus.Logger
-	Validate    *validator.Validate
-	Config      *viper.Viper
-	Repo        ChatRepository
-	Redis       *redis.Client
-	Gemini      *helper.GeminiClient
-	Cloudinary  *helper.CloudinaryClient
-	SettingRepo setting.SettingRepository
+	DB         *gorm.DB
+	Log        *logrus.Logger
+	Validate   *validator.Validate
+	Config     *viper.Viper
+	Repo       ChatRepository
+	Redis      *redis.Client
+	Gemini     *helper.GeminiClient
+	Cloudinary *helper.CloudinaryClient
 }
 
+// NewChatUseCase wires the chat flow. Threshold/timeout/page_size come from
+// the Redis-backed settings copy injected per request by the setting
+// middleware (DROID.md fix-list) — no direct system_settings reads here.
 func NewChatUseCase(
 	db *gorm.DB,
 	log *logrus.Logger,
@@ -82,18 +83,16 @@ func NewChatUseCase(
 	redis *redis.Client,
 	gemini *helper.GeminiClient,
 	cloudinary *helper.CloudinaryClient,
-	settingRepo setting.SettingRepository,
 ) ChatUseCase {
 	return &chatUseCase{
-		DB:          db,
-		Log:         log,
-		Validate:    validate,
-		Config:      config,
-		Repo:        repo,
-		Redis:       redis,
-		Gemini:      gemini,
-		Cloudinary:  cloudinary,
-		SettingRepo: settingRepo,
+		DB:         db,
+		Log:        log,
+		Validate:   validate,
+		Config:     config,
+		Repo:       repo,
+		Redis:      redis,
+		Gemini:     gemini,
+		Cloudinary: cloudinary,
 	}
 }
 
@@ -508,6 +507,10 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		return err
 	}
 
+	// DROID.md fix-list: threshold/timeout dibaca dari salinan settings
+	// Redis yang diinjeksi middleware per request — tanpa query DB.
+	settings := helper.GetAppSettings(c)
+
 	// Link the message to the quick chat it came from (DROID.md item 11):
 	// portal & mobile chips send the quick chat's TITLE when picked (item 3)
 	// and manual commands send "/shortcut", so every shape is matched. The
@@ -576,7 +579,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		if hadCitations, err := u.Repo.ConversationHasCitations(conversation.ID); err != nil {
 			u.Log.Warnf("failed to check conversation citations: %v", err)
 		} else if hadCitations {
-			return u.replyConversational(c, sessionID, module, conversation, userMessage)
+			return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
 		}
 	}
 
@@ -585,7 +588,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	if image != nil {
 		// Image answers are request-specific: the Redis answer cache is
 		// bypassed (DROID.md chat upload image).
-		answer, err = u.generateImageAnswer(c.Context(), message, image)
+		answer, err = u.generateImageAnswer(c.Context(), settings, message, image)
 		if err != nil {
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 			return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
@@ -597,7 +600,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(message))
 		answer, hit = u.readAnswerCache(c.Context(), cacheKey)
 		if !hit {
-			answer, err = u.generateAnswer(c.Context(), message)
+			answer, err = u.generateAnswer(c.Context(), settings, message)
 			if err != nil {
 				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 				return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
@@ -809,8 +812,8 @@ func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold fl
 // generateAnswer runs the RAG pipeline (DROID.md): embed the question with
 // LLM-2, search documents + FAQs, apply the threshold, then let LLM-1 compose
 // the answer (or serve the structured fallback below the threshold).
-func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cachedAnswer, error) {
-	threshold := float64(u.SettingRepo.Threshold())
+func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSettings, message string) (cachedAnswer, error) {
+	threshold := float64(settings.Threshold)
 
 	chunks := []VectorResult{}
 	faqs := []FaqVectorResult{}
@@ -846,7 +849,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, message string) (cache
 	confidence := bestConfidence(matchedChunks, matchedFaqs)
 	prompt := buildPrompt(message, matchedChunks, matchedFaqs)
 
-	timeout := time.Duration(u.SettingRepo.TimeoutSeconds()) * time.Second
+	timeout := time.Duration(settings.TimeoutSeconds) * time.Second
 	genCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -920,8 +923,8 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 // LLM-1 together; without text (or without matches) the model answers from
 // the image alone. Fallback bubbles do not apply here — the image itself
 // gives the model something to answer.
-func (u *chatUseCase) generateImageAnswer(ctx context.Context, message string, image *chatImage) (cachedAnswer, error) {
-	threshold := float64(u.SettingRepo.Threshold())
+func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.AppSettings, message string, image *chatImage) (cachedAnswer, error) {
+	threshold := float64(settings.Threshold)
 	matchedChunks := []VectorResult{}
 	matchedFaqs := []FaqVectorResult{}
 
@@ -953,7 +956,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, message string, i
 		prompt = "Pengguna mengirimkan gambar ini tanpa pesan teks. Mohon dibantu."
 	}
 
-	timeout := time.Duration(u.SettingRepo.TimeoutSeconds()) * time.Second
+	timeout := time.Duration(settings.TimeoutSeconds) * time.Second
 	genCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -1170,7 +1173,7 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 // replyConversational serves the mild follow-up answer (DROID.md chat item
 // 3): LLM-1 replies without retrieved context, the response carries NO
 // citations, and the exchange is persisted like any other turn.
-func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message) error {
+func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module string, settings helper.AppSettings, conversation *entity.Conversation, userMessage *entity.Message) error {
 	topics := ""
 	if categories, err := u.Repo.ListQuickChatCategories(); err == nil && len(categories) > 0 {
 		names := make([]string, 0, len(categories))
@@ -1184,7 +1187,7 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	prompt := "Pesan pengguna: " + strings.TrimSpace(userMessage.Text) +
 		"\n\nTopik quick chat yang tersedia: " + topics + "."
 
-	timeout := time.Duration(u.SettingRepo.TimeoutSeconds()) * time.Second
+	timeout := time.Duration(settings.TimeoutSeconds) * time.Second
 	genCtx, cancel := context.WithTimeout(c.Context(), timeout)
 	defer cancel()
 
@@ -1366,7 +1369,8 @@ func withCitations(data []CitationData) []CitationData {
 
 // ListConversations handles GET /v1/chat/conversations and
 // GET /v1/mobile/conversations (DROID.md: paginated for infinite scroll —
-// page & page_size query params, standard meta envelope).
+// `page` query param; page_size comes from system_settings via the setting
+// middleware, standard meta envelope).
 func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "LIST CONVERSATIONS"

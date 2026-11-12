@@ -58,7 +58,7 @@ export function NotificationBell() {
   useEffect(() => {
     if (!open) return;
     let active = true;
-    listNotifications({ page: 1, page_size: 10 })
+    listNotifications({ page: 1 })
       .then((result) => {
         if (active) setItems(result.notifications);
       })

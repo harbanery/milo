@@ -3,7 +3,6 @@ import type { QuickChat, QuickChatCategory } from "@/types";
 
 export interface QuickChatListParams {
   page?: number;
-  page_size?: number;
 }
 
 /** Mirrors quickchat.CreateQuickChatRequest / UpdateQuickChatRequest. */

@@ -45,13 +45,14 @@ export const chatService = {
 
   /**
    * GET /v1/chat/conversations — one page of the user's history
-   * (DROID.md infinite scroll).
+   * (DROID.md infinite scroll; page_size comes from system_settings, so
+   * only `page` is sent).
    */
-  conversations(page = 1, pageSize = 10) {
+  conversations(page = 1) {
     return unwrapWithMeta(
       http.get<ConversationSummary[], ApiEnvelope<ConversationSummary[]>>(
         "/chat/conversations",
-        { params: { page, page_size: pageSize } },
+        { params: { page } },
       ),
     );
   },

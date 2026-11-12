@@ -20,7 +20,6 @@ import {
 import { getErrorMessage } from "@/lib/http";
 import { listConversations } from "@/services/conversations";
 import type { Conversation, PaginationMeta } from "@/types";
-import { PAGE_SIZE } from "@/utils/config/variables";
 import { formatTanggal } from "@/utils/helpers";
 
 function conversationUserName(conversation: Conversation): string {
@@ -44,7 +43,6 @@ export function ConversationListSection() {
     listConversations({
       search: query.search || undefined,
       page: query.page,
-      page_size: PAGE_SIZE,
     })
       .then((result) => {
         if (!active) return;

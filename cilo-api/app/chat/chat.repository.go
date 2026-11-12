@@ -530,7 +530,8 @@ func (r *chatRepository) FindCategoryByID(id uuid.UUID) (*entity.Category, error
 }
 
 // ListUserConversations returns one newest-first page of the user's
-// conversation history (page & page_size query params, DROID.md).
+// conversation history (page query param; page_size from system_settings,
+// DROID.md).
 func (r *chatRepository) ListUserConversations(userID uuid.UUID, limit int, offset int) ([]entity.Conversation, error) {
 	conversations := []entity.Conversation{}
 	err := r.DB.

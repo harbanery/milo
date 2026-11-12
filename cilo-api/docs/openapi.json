@@ -88,17 +88,7 @@
           "type": "integer",
           "default": 1
         },
-        "description": "Halaman (1-based)"
-      },
-      "page_size": {
-        "name": "page_size",
-        "in": "query",
-        "schema": {
-          "type": "integer",
-          "default": 10,
-          "maximum": 100
-        },
-        "description": "Baris per halaman"
+        "description": "Halaman (1-based). page_size TIDAK lagi param: baris per halaman diambil dari system_settings (dikenakan cache Redis) — lihat PUT /v1/admin/settings."
       },
       "id": {
         "name": "id",
@@ -166,7 +156,10 @@
       },
       "AdminLoginRequest": {
         "type": "object",
-        "required": ["email", "password"],
+        "required": [
+          "email",
+          "password"
+        ],
         "properties": {
           "email": {
             "type": "string",
@@ -236,7 +229,10 @@
           },
           "role": {
             "type": "string",
-            "enum": ["EMPLOYEE", "ADMIN"]
+            "enum": [
+              "EMPLOYEE",
+              "ADMIN"
+            ]
           },
           "is_active": {
             "type": "boolean"
@@ -294,7 +290,10 @@
           },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "NONAKTIF"]
+            "enum": [
+              "AKTIF",
+              "NONAKTIF"
+            ]
           },
           "created_at": {
             "type": "string",
@@ -330,7 +329,10 @@
       },
       "QuickChatPayload": {
         "type": "object",
-        "required": ["title", "message"],
+        "required": [
+          "title",
+          "message"
+        ],
         "properties": {
           "category_id": {
             "type": "string",
@@ -349,7 +351,10 @@
           },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "NONAKTIF"],
+            "enum": [
+              "AKTIF",
+              "NONAKTIF"
+            ],
             "default": "AKTIF"
           }
         }
@@ -376,7 +381,9 @@
       },
       "QuickChatCategoryPayload": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "properties": {
           "name": {
             "type": "string"
@@ -471,7 +478,9 @@
       },
       "ChatRequest": {
         "type": "object",
-        "required": ["message"],
+        "required": [
+          "message"
+        ],
         "properties": {
           "conversation_id": {
             "type": "string",
@@ -490,7 +499,10 @@
         "properties": {
           "source_type": {
             "type": "string",
-            "enum": ["document", "faq"]
+            "enum": [
+              "document",
+              "faq"
+            ]
           },
           "source_id": {
             "type": "string"
@@ -524,11 +536,18 @@
       "Bubble": {
         "type": "object",
         "description": "Satu gelembung jawaban. Klien merender tiap elemen `bubbles[]` secara berurutan sebagai gelembung terpisah: text = teks biasa, quick_chats = blok \"Fitur Quick Chat\" flat, quick_chat_groups = blok dua tingkat (kategori dulu → klik → quick chat anak, item 9), contact = kartu kontak.",
-        "required": ["type"],
+        "required": [
+          "type"
+        ],
         "properties": {
           "type": {
             "type": "string",
-            "enum": ["text", "quick_chats", "quick_chat_groups", "contact"]
+            "enum": [
+              "text",
+              "quick_chats",
+              "quick_chat_groups",
+              "contact"
+            ]
           },
           "text": {
             "type": "string",
@@ -572,7 +591,10 @@
           },
           "sender": {
             "type": "string",
-            "enum": ["USER", "BOT"]
+            "enum": [
+              "USER",
+              "BOT"
+            ]
           },
           "answer": {
             "type": "string",
@@ -583,7 +605,13 @@
           },
           "source": {
             "type": "string",
-            "enum": ["SHORTCUT", "CACHE", "FAQ", "RAG", "FALLBACK"]
+            "enum": [
+              "SHORTCUT",
+              "CACHE",
+              "FAQ",
+              "RAG",
+              "FALLBACK"
+            ]
           },
           "confidence": {
             "type": "number",
@@ -667,7 +695,11 @@
           },
           "status": {
             "type": "string",
-            "enum": ["TERJAWAB", "SEBAGIAN", "TIDAK_TERJAWAB"]
+            "enum": [
+              "TERJAWAB",
+              "SEBAGIAN",
+              "TIDAK_TERJAWAB"
+            ]
           },
           "total_messages": {
             "type": "integer"
@@ -709,7 +741,10 @@
           },
           "sender": {
             "type": "string",
-            "enum": ["USER", "BOT"]
+            "enum": [
+              "USER",
+              "BOT"
+            ]
           },
           "text": {
             "type": "string"
@@ -720,7 +755,14 @@
           },
           "source": {
             "type": "string",
-            "enum": ["SHORTCUT", "CACHE", "FAQ", "RAG", "FALLBACK", ""],
+            "enum": [
+              "SHORTCUT",
+              "CACHE",
+              "FAQ",
+              "RAG",
+              "FALLBACK",
+              ""
+            ],
             "description": "Hanya pesan BOT; kosong untuk pesan USER"
           },
           "quick_chat_id": {
@@ -838,7 +880,13 @@
           },
           "status": {
             "type": "string",
-            "enum": ["PERLU_DIPROSES", "DIPROSES", "AKTIF", "NONAKTIF", "GAGAL"]
+            "enum": [
+              "PERLU_DIPROSES",
+              "DIPROSES",
+              "AKTIF",
+              "NONAKTIF",
+              "GAGAL"
+            ]
           },
           "uploaded_by": {
             "type": "string",
@@ -884,7 +932,11 @@
           },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "PERLU_TINJAUAN", "NONAKTIF"]
+            "enum": [
+              "AKTIF",
+              "PERLU_TINJAUAN",
+              "NONAKTIF"
+            ]
           },
           "embedded_at": {
             "type": "string",
@@ -922,7 +974,10 @@
       },
       "FaqPayload": {
         "type": "object",
-        "required": ["question", "answer"],
+        "required": [
+          "question",
+          "answer"
+        ],
         "properties": {
           "question": {
             "type": "string"
@@ -937,7 +992,11 @@
           },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "PERLU_TINJAUAN", "NONAKTIF"],
+            "enum": [
+              "AKTIF",
+              "PERLU_TINJAUAN",
+              "NONAKTIF"
+            ],
             "default": "AKTIF"
           }
         }
@@ -974,7 +1033,10 @@
           },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "NONAKTIF"]
+            "enum": [
+              "AKTIF",
+              "NONAKTIF"
+            ]
           },
           "color": {
             "type": "string"
@@ -997,7 +1059,9 @@
       },
       "CategoryPayload": {
         "type": "object",
-        "required": ["name"],
+        "required": [
+          "name"
+        ],
         "properties": {
           "code": {
             "type": "string",
@@ -1020,7 +1084,10 @@
           },
           "status": {
             "type": "string",
-            "enum": ["AKTIF", "NONAKTIF"],
+            "enum": [
+              "AKTIF",
+              "NONAKTIF"
+            ],
             "default": "AKTIF"
           },
           "color": {
@@ -1052,7 +1119,12 @@
           },
           "module": {
             "type": "string",
-            "enum": ["PERCAKAPAN", "KNOWLEDGE_BASE", "PENGATURAN", "SISTEM"]
+            "enum": [
+              "PERCAKAPAN",
+              "KNOWLEDGE_BASE",
+              "PENGATURAN",
+              "SISTEM"
+            ]
           },
           "entity_type": {
             "type": "string"
@@ -1066,7 +1138,10 @@
           },
           "result": {
             "type": "string",
-            "enum": ["BERHASIL", "GAGAL"]
+            "enum": [
+              "BERHASIL",
+              "GAGAL"
+            ]
           },
           "ip": {
             "type": "string",
@@ -1284,7 +1359,9 @@
   "paths": {
     "/health": {
       "get": {
-        "tags": ["Health"],
+        "tags": [
+          "Health"
+        ],
         "summary": "Health check",
         "responses": {
           "200": {
@@ -1307,7 +1384,9 @@
     },
     "/version": {
       "get": {
-        "tags": ["Health"],
+        "tags": [
+          "Health"
+        ],
         "summary": "Versi service",
         "responses": {
           "200": {
@@ -1318,7 +1397,9 @@
     },
     "/v1/auth/admin/login": {
       "post": {
-        "tags": ["Auth"],
+        "tags": [
+          "Auth"
+        ],
         "summary": "Login admin (validasi terhadap ADMIN_EMAIL + ADMIN_PASSWORD/_HASH, rate-limit per IP)",
         "requestBody": {
           "required": true,
@@ -1363,7 +1444,9 @@
     },
     "/v1/auth/sso": {
       "post": {
-        "tags": ["Auth"],
+        "tags": [
+          "Auth"
+        ],
         "summary": "Login/SSO user portal (dev: name+email)",
         "requestBody": {
           "required": true,
@@ -1402,7 +1485,9 @@
     },
     "/v1/auth/admin/me": {
       "get": {
-        "tags": ["Auth"],
+        "tags": [
+          "Auth"
+        ],
         "summary": "Profil admin saat ini",
         "security": [
           {
@@ -1435,7 +1520,9 @@
     },
     "/v1/auth/me": {
       "get": {
-        "tags": ["Auth"],
+        "tags": [
+          "Auth"
+        ],
         "summary": "Profil user saat ini",
         "security": [
           {
@@ -1468,7 +1555,9 @@
     },
     "/v1/portal/quick-chats": {
       "get": {
-        "tags": ["Portal"],
+        "tags": [
+          "Portal"
+        ],
         "summary": "Daftar quick chat aktif (publik)",
         "responses": {
           "200": {
@@ -1494,7 +1583,9 @@
     },
     "/v1/portal/contacts": {
       "get": {
-        "tags": ["Portal"],
+        "tags": [
+          "Portal"
+        ],
         "summary": "Kartu kontak kategori aktif (publik)",
         "responses": {
           "200": {
@@ -1520,7 +1611,9 @@
     },
     "/v1/portal/config": {
       "get": {
-        "tags": ["Portal"],
+        "tags": [
+          "Portal"
+        ],
         "summary": "Konfigurasi publik (nama & deskripsi app)",
         "responses": {
           "200": {
@@ -1543,7 +1636,9 @@
     },
     "/v1/portal/welcome": {
       "get": {
-        "tags": ["Portal"],
+        "tags": [
+          "Portal"
+        ],
         "summary": "Pesan pembuka percakapan baru + quick chat (DROID.md)",
         "description": "Sapaan memakai nama depan dari user login (\"ARIF RACHMAN\" → \"Halo, Arif! 👋\"). Urutan tampil klien: greeting → loading → intro → loading → quick chats.",
         "security": [
@@ -1572,7 +1667,9 @@
     },
     "/v1/chat": {
       "post": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Kirim pesan (alur: pintasan → cache → RAG pgvector+FAQ → fallback)",
         "description": "Alias: `POST /v1/chat/messages` (kontrak DROID.md). Respons `bubbles[]` dirender klien sebagai gelembung terpisah. Body JSON untuk pesan teks; `multipart/form-data` untuk pesan dengan gambar (field `image`, jpg/png/webp maks 5MB, plus `message` opsional — DROID.md chat upload image). Jawaban multimodal: teks tetap mencari konteks (FAQ dulu, baru dokumen), gambar dilampirkan ke LLM-1. Pesan yang sama persis dengan NAMA kategori quick chat (case-insensitive; \"Lainnya\" = bucket tanpa kategori) dijawab dengan bubble topik dan disimpan ke DB (item 1 conversations): bubble user nama kategori, lalu bubble sapaan \"Halo, <Nama Depan>! Siap, seputar <Kategori> ya\", lalu bubble quick_chats \"Kamu dapat menanyakan <A>, <B>, hingga <C>:\" disertai chip (kategori tanpa quick chat: dua bubble teks saja). Deteksi kategori berjalan setelah pintasan /xxx dan sebelum cache Redis/vektor.",
         "security": [
@@ -1606,7 +1703,9 @@
                     "description": "jpg/png/webp, maksimal 5MB"
                   }
                 },
-                "required": ["image"]
+                "required": [
+                  "image"
+                ]
               }
             }
           }
@@ -1639,7 +1738,9 @@
     },
     "/v1/chat/messages": {
       "post": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Alias kontrak DROID.md untuk POST /v1/chat",
         "security": [
           {
@@ -1680,9 +1781,11 @@
     },
     "/v1/chat/conversations": {
       "get": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Riwayat percakapan user login (terpaginasi untuk infinite scroll)",
-        "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` {page, page_size, total, total_pages} (DROID.md). Tiap baris: {id, code, title, message, status, last_message_at, message_count} — item 11: `title` = kategori quick chat percakapan (dari quick_chat_id pesan pembuka; fallback: kategori dokumen/FAQ yang cocok dengan tag chat cepat; fallback terakhir: teks pembuka terpotong), `message` = nilai title lama (teks pesan pembuka, atau NAMA quick chat bila percakapan dimulai dari pintasan — tidak pernah '/xxx').",
+        "description": "Query `page` (1-based); page_size bukan param — dari system_settings via cache Redis (fix-list DROID.md). respons membawa `meta` {page, page_size, total, total_pages} (DROID.md). Tiap baris: {id, code, title, message, status, last_message_at, message_count} — item 11: `title` = kategori quick chat percakapan (dari quick_chat_id pesan pembuka; fallback: kategori dokumen/FAQ yang cocok dengan tag chat cepat; fallback terakhir: teks pembuka terpotong), `message` = nilai title lama (teks pesan pembuka, atau NAMA quick chat bila percakapan dimulai dari pintasan — tidak pernah '/xxx').",
         "security": [
           {
             "userBearer": []
@@ -1691,9 +1794,6 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/page"
-          },
-          {
-            "$ref": "#/components/parameters/page_size"
           }
         ],
         "responses": {
@@ -1705,7 +1805,9 @@
     },
     "/v1/chat/conversations/{id}": {
       "get": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
         "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional). Pesan diurut naik (created_at ASC) dalam window tetap 10 pesan — tanpa kursor respons = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). meta.page selalu 1; awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen dipetakan ulang ke documents.file_url yang masih hidup (item 3). Bila window menjangkau pesan tersimpan pertama, baris welcome sintetis (is_welcome=true, id UUID nil, bubbles [greeting, intro]) disisipkan paling awal — welcome tidak disimpan di DB (DROID.md conversations item 2).",
         "security": [
@@ -1743,7 +1845,9 @@
         }
       },
       "delete": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Hapus percakapan milik user login",
         "description": "Menghapus percakapan beserta pesan dan sitasinya (cascade). Hanya pemilik yang bisa menghapus (DROID.md).",
         "security": [
@@ -1768,7 +1872,9 @@
     },
     "/v1/mobile/welcome": {
       "get": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Endpoint pertama percakapan baru (DROID.md path mobile Flutter)",
         "description": "Token eksternal C-Office (body {fullname, email, nik, userRole}, decode tanpa verifikasi ala coffice-chatbot) atau token internal user. Nama depan title-case dari fullname: \"ARIF RACHMAN\" → \"Halo, Arif! 👋\". Urutan tampil klien: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9); quick chat anak muncul setelah kategori diklik.",
         "security": [
@@ -1797,7 +1903,9 @@
     },
     "/v1/mobile/chat": {
       "post": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Kirim pesan dari aplikasi mobile (alur sama dengan /v1/chat)",
         "description": "Menerima JSON teks atau `multipart/form-data` dengan field `image` (jpg/png/webp maks 5MB) + `message` opsional (DROID.md chat upload image). Pesan = nama kategori quick chat menghasilkan bubble topik (item 1 conversations), sama dengan POST /v1/chat.",
         "security": [
@@ -1828,7 +1936,9 @@
                     "format": "binary"
                   }
                 },
-                "required": ["image"]
+                "required": [
+                  "image"
+                ]
               }
             }
           }
@@ -1857,9 +1967,11 @@
     },
     "/v1/mobile/conversations": {
       "get": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Riwayat percakapan user (terpaginasi, identitas dari token mobile)",
-        "description": "Param `page` & `page_size` (default 10, maks 100); respons membawa `meta` (DROID.md infinite scroll). Baris sama dengan portal — item 11: `title` = kategori quick chat, `message` = teks pembuka / nama quick chat (bukan '/xxx').",
+        "description": "Query `page` (1-based); page_size bukan param — dari system_settings via cache Redis (fix-list DROID.md). respons membawa `meta` (DROID.md infinite scroll). Baris sama dengan portal — item 11: `title` = kategori quick chat, `message` = teks pembuka / nama quick chat (bukan '/xxx').",
         "security": [
           {
             "userBearer": []
@@ -1868,9 +1980,6 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/page"
-          },
-          {
-            "$ref": "#/components/parameters/page_size"
           }
         ],
         "responses": {
@@ -1882,7 +1991,9 @@
     },
     "/v1/mobile/conversations/{id}": {
       "get": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
         "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional) — window tetap 10 pesan urut naik; tanpa kursor = 10 pesan terbaru, ID pesan acuan = 10 pesan lebih tua (window stabil, kebal pergeseran offset). Kursor sama dengan endpoint portal. Bila window menjangkau pesan tersimpan pertama, baris welcome sintetis (is_welcome=true, id UUID nil, bubbles [greeting, intro]) disisipkan paling awal — welcome tidak disimpan di DB (DROID.md conversations item 2).",
         "security": [
@@ -1908,7 +2019,9 @@
         }
       },
       "delete": {
-        "tags": ["Mobile"],
+        "tags": [
+          "Mobile"
+        ],
         "summary": "Hapus percakapan milik user (identitas dari token mobile)",
         "description": "Cascade menghapus pesan + sitasi (DROID.md).",
         "security": [
@@ -1933,7 +2046,9 @@
     },
     "/v1/admin/documents": {
       "get": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Daftar dokumen (filter search/category_id/status)",
         "security": [
           {
@@ -1943,9 +2058,6 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/page"
-          },
-          {
-            "$ref": "#/components/parameters/page_size"
           },
           {
             "name": "search",
@@ -2002,7 +2114,9 @@
         }
       },
       "post": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Upload dokumen (multipart, maks 25MB: pdf/doc/docx/xls/xlsx/txt)",
         "description": "Upload ke Cloudinary → status PERLU_DIPROSES + baris ingest_jobs(ANTRE) → job ke antrean Redis → worker ingest (di dalam cilo-api) memproses hingga AKTIF/GAGAL. Respons langsung berisi objek dokumen (tanpa pembungkus).",
         "security": [
@@ -2016,7 +2130,10 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": ["file", "title"],
+                "required": [
+                  "file",
+                  "title"
+                ],
                 "properties": {
                   "file": {
                     "type": "string",
@@ -2065,7 +2182,9 @@
     },
     "/v1/admin/documents/{id}": {
       "get": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Detail dokumen",
         "security": [
           {
@@ -2087,7 +2206,9 @@
         }
       },
       "put": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Ubah metadata dokumen (tanpa file)",
         "security": [
           {
@@ -2130,7 +2251,9 @@
         }
       },
       "delete": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Hapus dokumen (soft delete + hapus aset Cloudinary)",
         "security": [
           {
@@ -2151,7 +2274,9 @@
     },
     "/v1/admin/documents/{id}/reindex": {
       "post": {
-        "tags": ["Admin • Documents"],
+        "tags": [
+          "Admin • Documents"
+        ],
         "summary": "Indeks ulang dokumen (hapus chunks lama → job baru)",
         "security": [
           {
@@ -2194,7 +2319,9 @@
     },
     "/v1/admin/faqs": {
       "get": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Daftar FAQ (+search/status)",
         "security": [
           {
@@ -2204,9 +2331,6 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/page"
-          },
-          {
-            "$ref": "#/components/parameters/page_size"
           },
           {
             "name": "search",
@@ -2220,7 +2344,11 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["AKTIF", "PERLU_TINJAUAN", "NONAKTIF"]
+              "enum": [
+                "AKTIF",
+                "PERLU_TINJAUAN",
+                "NONAKTIF"
+              ]
             }
           }
         ],
@@ -2231,7 +2359,9 @@
         }
       },
       "post": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Buat FAQ (embedding dibuat via LLM-2)",
         "security": [
           {
@@ -2257,7 +2387,9 @@
     },
     "/v1/admin/faqs/{id}": {
       "get": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Detail FAQ",
         "security": [
           {
@@ -2276,7 +2408,9 @@
         }
       },
       "put": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Ubah FAQ (embedding diperbarui bila question/answer berubah)",
         "security": [
           {
@@ -2305,7 +2439,9 @@
         }
       },
       "delete": {
-        "tags": ["Admin • FAQs"],
+        "tags": [
+          "Admin • FAQs"
+        ],
         "summary": "Hapus FAQ",
         "security": [
           {
@@ -2326,7 +2462,9 @@
     },
     "/v1/admin/conversations": {
       "get": {
-        "tags": ["Admin • Conversations"],
+        "tags": [
+          "Admin • Conversations"
+        ],
         "summary": "Daftar percakapan (+search pada kode/nama/NIK)",
         "security": [
           {
@@ -2336,9 +2474,6 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/page"
-          },
-          {
-            "$ref": "#/components/parameters/page_size"
           },
           {
             "name": "search",
@@ -2375,7 +2510,9 @@
     },
     "/v1/admin/conversations/{id}": {
       "get": {
-        "tags": ["Admin • Conversations"],
+        "tags": [
+          "Admin • Conversations"
+        ],
         "summary": "Transkrip percakapan",
         "security": [
           {
@@ -2408,7 +2545,9 @@
     },
     "/v1/admin/audit-logs": {
       "get": {
-        "tags": ["Admin • Audit Logs"],
+        "tags": [
+          "Admin • Audit Logs"
+        ],
         "summary": "Jejak aksi admin",
         "security": [
           {
@@ -2420,14 +2559,16 @@
             "$ref": "#/components/parameters/page"
           },
           {
-            "$ref": "#/components/parameters/page_size"
-          },
-          {
             "name": "module",
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["PERCAKAPAN", "KNOWLEDGE_BASE", "PENGATURAN", "SISTEM"]
+              "enum": [
+                "PERCAKAPAN",
+                "KNOWLEDGE_BASE",
+                "PENGATURAN",
+                "SISTEM"
+              ]
             }
           },
           {
@@ -2442,7 +2583,10 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["BERHASIL", "GAGAL"]
+              "enum": [
+                "BERHASIL",
+                "GAGAL"
+              ]
             }
           },
           {
@@ -2489,7 +2633,9 @@
     },
     "/v1/admin/categories": {
       "get": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Daftar kategori",
         "security": [
           {
@@ -2499,9 +2645,6 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/page"
-          },
-          {
-            "$ref": "#/components/parameters/page_size"
           }
         ],
         "responses": {
@@ -2529,7 +2672,9 @@
         }
       },
       "post": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Buat kategori (kode otomatis KAT-00x bila kosong)",
         "security": [
           {
@@ -2558,7 +2703,9 @@
     },
     "/v1/admin/categories/{id}": {
       "get": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Detail kategori",
         "security": [
           {
@@ -2577,7 +2724,9 @@
         }
       },
       "put": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Ubah kategori",
         "security": [
           {
@@ -2606,7 +2755,9 @@
         }
       },
       "delete": {
-        "tags": ["Admin • Categories"],
+        "tags": [
+          "Admin • Categories"
+        ],
         "summary": "Hapus kategori (409 bila masih dipakai dokumen/FAQ)",
         "security": [
           {
@@ -2630,7 +2781,9 @@
     },
     "/v1/admin/quick-chats": {
       "get": {
-        "tags": ["Admin • Quick Chats"],
+        "tags": [
+          "Admin • Quick Chats"
+        ],
         "summary": "Daftar chat cepat",
         "security": [
           {
@@ -2659,7 +2812,9 @@
         }
       },
       "post": {
-        "tags": ["Admin • Quick Chats"],
+        "tags": [
+          "Admin • Quick Chats"
+        ],
         "summary": "Buat chat cepat (shortcut opsional, unik, diawali /)",
         "security": [
           {
@@ -2688,7 +2843,9 @@
     },
     "/v1/admin/quick-chats/{id}": {
       "put": {
-        "tags": ["Admin • Quick Chats"],
+        "tags": [
+          "Admin • Quick Chats"
+        ],
         "summary": "Ubah chat cepat",
         "security": [
           {
@@ -2717,7 +2874,9 @@
         }
       },
       "delete": {
-        "tags": ["Admin • Quick Chats"],
+        "tags": [
+          "Admin • Quick Chats"
+        ],
         "summary": "Hapus chat cepat",
         "security": [
           {
@@ -2738,7 +2897,9 @@
     },
     "/v1/admin/quick-chat-categories": {
       "get": {
-        "tags": ["Admin • Quick Chat Categories"],
+        "tags": [
+          "Admin • Quick Chat Categories"
+        ],
         "summary": "Daftar kategori chat cepat (tag filter Master Chat Cepat)",
         "security": [
           {
@@ -2767,7 +2928,9 @@
         }
       },
       "post": {
-        "tags": ["Admin • Quick Chat Categories"],
+        "tags": [
+          "Admin • Quick Chat Categories"
+        ],
         "summary": "Buat kategori chat cepat",
         "security": [
           {
@@ -2796,7 +2959,9 @@
     },
     "/v1/admin/quick-chat-categories/{id}": {
       "put": {
-        "tags": ["Admin • Quick Chat Categories"],
+        "tags": [
+          "Admin • Quick Chat Categories"
+        ],
         "summary": "Ubah kategori chat cepat",
         "security": [
           {
@@ -2824,7 +2989,9 @@
         }
       },
       "delete": {
-        "tags": ["Admin • Quick Chat Categories"],
+        "tags": [
+          "Admin • Quick Chat Categories"
+        ],
         "summary": "Hapus kategori chat cepat (409 bila masih dipakai)",
         "security": [
           {
@@ -2848,7 +3015,9 @@
     },
     "/v1/admin/settings": {
       "get": {
-        "tags": ["Admin • Settings"],
+        "tags": [
+          "Admin • Settings"
+        ],
         "summary": "Pengaturan sistem (baris tunggal system_settings)",
         "security": [
           {
@@ -2874,7 +3043,9 @@
         }
       },
       "put": {
-        "tags": ["Admin • Settings"],
+        "tags": [
+          "Admin • Settings"
+        ],
         "summary": "Perbarui pengaturan sistem",
         "security": [
           {
@@ -2912,7 +3083,9 @@
     },
     "/v1/admin/dashboard": {
       "get": {
-        "tags": ["Admin • Dashboard"],
+        "tags": [
+          "Admin • Dashboard"
+        ],
         "summary": "Metrik dashboard",
         "security": [
           {
@@ -2940,7 +3113,9 @@
     },
     "/v1/admin/notifications": {
       "get": {
-        "tags": ["Admin • Notifications"],
+        "tags": [
+          "Admin • Notifications"
+        ],
         "summary": "Daftar notifikasi",
         "security": [
           {
@@ -2952,14 +3127,14 @@
             "$ref": "#/components/parameters/page"
           },
           {
-            "$ref": "#/components/parameters/page_size"
-          },
-          {
             "name": "unread",
             "in": "query",
             "schema": {
               "type": "string",
-              "enum": ["1", "true"]
+              "enum": [
+                "1",
+                "true"
+              ]
             },
             "description": "Hanya yang belum dibaca"
           }
@@ -2985,7 +3160,9 @@
     },
     "/v1/admin/notifications/unread-count": {
       "get": {
-        "tags": ["Admin • Notifications"],
+        "tags": [
+          "Admin • Notifications"
+        ],
         "summary": "Jumlah belum dibaca",
         "security": [
           {
@@ -3018,7 +3195,9 @@
     },
     "/v1/admin/notifications/read-all": {
       "put": {
-        "tags": ["Admin • Notifications"],
+        "tags": [
+          "Admin • Notifications"
+        ],
         "summary": "Tandai semua dibaca",
         "security": [
           {
@@ -3034,7 +3213,9 @@
     },
     "/v1/admin/notifications/{id}/read": {
       "put": {
-        "tags": ["Admin • Notifications"],
+        "tags": [
+          "Admin • Notifications"
+        ],
         "summary": "Tandai satu dibaca",
         "security": [
           {
@@ -3058,7 +3239,9 @@
     },
     "/v1/admin/worker": {
       "get": {
-        "tags": ["Admin • Worker"],
+        "tags": [
+          "Admin • Worker"
+        ],
         "summary": "Statistik worker ingest (menyatu di cilo-api)",
         "security": [
           {

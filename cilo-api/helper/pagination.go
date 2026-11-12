@@ -14,15 +14,18 @@ type Meta struct {
 	TotalPages int64 `json:"total_pages"`
 }
 
-// GetPagination reads page (1-based) and page_size (default 10) query params.
+// GetPagination reads the 1-based `page` query param; the page size comes
+// from system_settings (DROID.md fix-list: page_size tidak lagi diambil dari
+// params karena sudah tersedia di settings), injected per request by the
+// setting middleware and clamped to 1..100.
 func GetPagination(c *fiber.Ctx) (page int64, pageSize int64) {
 	page, err := strconv.ParseInt(c.Query("page", "1"), 10, 64)
 	if err != nil || page < 1 {
 		page = 1
 	}
 
-	pageSize, err = strconv.ParseInt(c.Query("page_size", "10"), 10, 64)
-	if err != nil || pageSize < 1 {
+	pageSize = int64(GetAppSettings(c).PageSize)
+	if pageSize < 1 {
 		pageSize = 10
 	}
 	if pageSize > 100 {

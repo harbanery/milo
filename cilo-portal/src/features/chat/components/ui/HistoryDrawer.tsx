@@ -11,8 +11,6 @@ import { chatService } from "@/services/chat";
 import type { ConversationSummary } from "@/types";
 import { cn, formatRelativeTime } from "@/utils/helpers";
 
-const HISTORY_PAGE_SIZE = 10;
-
 /**
  * Left drawer listing the user's conversation history
  * (GET /v1/chat/conversations, paginated for infinite scroll — DROID.md);
@@ -48,10 +46,7 @@ function HistoryDrawerContent({ onClose }: { onClose: () => void }) {
 
   const loadPage = useCallback(async (targetPage: number) => {
     try {
-      const { data, meta } = await chatService.conversations(
-        targetPage,
-        HISTORY_PAGE_SIZE,
-      );
+      const { data, meta } = await chatService.conversations(targetPage);
       setItems((current) =>
         targetPage === 1
           ? (data ?? [])
@@ -73,7 +68,7 @@ function HistoryDrawerContent({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     let active = true;
     chatService
-      .conversations(1, HISTORY_PAGE_SIZE)
+      .conversations(1)
       .then((result) => {
         if (!active) return;
         setItems(result.data ?? []);

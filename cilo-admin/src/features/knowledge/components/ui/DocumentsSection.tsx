@@ -27,9 +27,8 @@ import {
   listDocuments,
   reindexDocument,
 } from "@/services/documents";
-import { listCategories } from "@/services/categories";
+import { listAllCategories } from "@/services/categories";
 import type { Category, DocumentItem, PaginationMeta } from "@/types";
-import { PAGE_SIZE } from "@/utils/config/variables";
 import { formatBytes, formatTanggal } from "@/utils/helpers";
 
 const DOCUMENT_STATUS_OPTIONS: SelectOption[] = [
@@ -86,7 +85,6 @@ export function DocumentsSection() {
       category_id: query.category_id || undefined,
       status: query.status || undefined,
       page: query.page,
-      page_size: PAGE_SIZE,
     })
       .then((result) => {
         if (!active) return;
@@ -114,9 +112,9 @@ export function DocumentsSection() {
 
   useEffect(() => {
     let active = true;
-    listCategories({ page: 1, page_size: 100 })
-      .then((result) => {
-        if (active) setCategories(result.items);
+    listAllCategories()
+      .then((categories) => {
+        if (active) setCategories(categories);
       })
       .catch(() => {
         // Category filter stays empty; list still works.

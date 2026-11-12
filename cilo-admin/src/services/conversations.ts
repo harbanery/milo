@@ -4,7 +4,6 @@ import type { Conversation, ConversationDetail } from "@/types";
 export interface ConversationListParams {
   search?: string;
   page?: number;
-  page_size?: number;
 }
 
 export function listConversations(

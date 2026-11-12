@@ -1,10 +1,12 @@
 package setting
 
 import (
+	"context"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 	"gorm.io/gorm"
@@ -26,6 +28,7 @@ type settingUseCase struct {
 	Log    *logrus.Logger
 	Config *viper.Viper
 	Repo   SettingRepository
+	Redis  *redis.Client
 	Audit  audit.Recorder
 }
 
@@ -34,6 +37,7 @@ func NewSettingUseCase(
 	log *logrus.Logger,
 	config *viper.Viper,
 	repo SettingRepository,
+	redis *redis.Client,
 	auditRecorder audit.Recorder,
 ) SettingUseCase {
 	return &settingUseCase{
@@ -41,6 +45,7 @@ func NewSettingUseCase(
 		Log:    log,
 		Config: config,
 		Repo:   repo,
+		Redis:  redis,
 		Audit:  auditRecorder,
 	}
 }
@@ -119,17 +124,32 @@ func (u *settingUseCase) Update(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan pengaturan")
 	}
 
+	data := SystemSettingsData{
+		Threshold:      setting.Threshold,
+		TimeoutSeconds: setting.TimeoutSeconds,
+		PageSize:       setting.PageSize,
+	}
+
+	// DROID.md fix-list: settings disimpan ke Redis — cache hanya berubah
+	// ketika settings diubah lagi (middleware membaca cache ini).
+	if u.Redis != nil {
+		cacheCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := helper.StoreSystemSettingsCache(cacheCtx, u.Redis, helper.AppSettings{
+			Threshold:      data.Threshold,
+			TimeoutSeconds: data.TimeoutSeconds,
+			PageSize:       data.PageSize,
+		}); err != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
+		}
+	}
+
 	u.Audit.Record(c, entity.AuditModuleSettings, "update_settings", "", entity.AuditResultSuccess, map[string]any{
 		"threshold":       setting.Threshold,
 		"timeout_seconds": setting.TimeoutSeconds,
 		"page_size":       setting.PageSize,
 	})
 
-	data := SystemSettingsData{
-		Threshold:      setting.Threshold,
-		TimeoutSeconds: setting.TimeoutSeconds,
-		PageSize:       setting.PageSize,
-	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", data)).Info("")
 	return helper.OK(c, "Pengaturan berhasil diperbarui", data)
 }

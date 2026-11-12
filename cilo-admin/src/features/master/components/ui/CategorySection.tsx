@@ -29,7 +29,6 @@ import {
   updateCategory,
 } from "@/services/categories";
 import type { Category, PaginationMeta } from "@/types";
-import { PAGE_SIZE } from "@/utils/config/variables";
 
 const STATUS_OPTIONS: SelectOption[] = [
   { value: "AKTIF", label: "Aktif" },
@@ -84,7 +83,7 @@ export function CategorySection() {
 
   useEffect(() => {
     let active = true;
-    listCategories({ page, page_size: PAGE_SIZE })
+    listCategories({ page })
       .then((result) => {
         if (!active) return;
         setCategories(result.items);

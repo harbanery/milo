@@ -19,7 +19,6 @@ import {
 import { getErrorMessage } from "@/lib/http";
 import { listAuditLogs } from "@/services/auditLogs";
 import type { AuditLog, PaginationMeta } from "@/types";
-import { PAGE_SIZE } from "@/utils/config/variables";
 import { formatTanggal } from "@/utils/helpers";
 
 // cilo.audit_logs.module enum.
@@ -69,7 +68,6 @@ export function AuditLogSection() {
       start: query.start || undefined,
       end: query.end || undefined,
       page: query.page,
-      page_size: PAGE_SIZE,
     })
       .then((result) => {
         if (!active) return;

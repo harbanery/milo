@@ -4,7 +4,6 @@ import type { Notification, PaginationMeta } from "@/types";
 export interface NotificationListParams {
   unread?: "1" | "0";
   page?: number;
-  page_size?: number;
 }
 
 export interface NotificationListResult {

@@ -390,8 +390,8 @@
               ]
             },
             "method": "GET",
-            "url": "{{base_url}}/v1/chat/conversations?page=1&page_size=10",
-            "description": "Terpaginasi untuk infinite scroll (DROID.md): param page & page_size (maks 100), respons membawa meta {page, page_size, total, total_pages}. Item 11: title = kategori quick chat percakapan, message = teks pembuka / nama quick chat (bukan '/xxx')."
+            "url": "{{base_url}}/v1/chat/conversations?page=1",
+            "description": "Terpaginasi untuk infinite scroll (DROID.md): param page (page_size kini dari system_settings, cache Redis), respons membawa meta {page, page_size, total, total_pages}. Item 11: title = kategori quick chat percakapan, message = teks pembuka / nama quick chat (bukan '/xxx')."
           }
         },
         {
@@ -524,7 +524,7 @@
               ]
             },
             "method": "GET",
-            "url": "{{base_url}}/v1/mobile/conversations?page=1&page_size=10",
+            "url": "{{base_url}}/v1/mobile/conversations?page=1",
             "description": "Terpaginasi untuk infinite scroll (DROID.md) + meta {page, page_size, total, total_pages}."
           }
         },
@@ -576,7 +576,7 @@
               "name": "Daftar dokumen",
               "request": {
                 "method": "GET",
-                "url": "{{base_url}}/v1/admin/documents?page=1&page_size=10"
+                "url": "{{base_url}}/v1/admin/documents?page=1"
               }
             },
             {
@@ -664,7 +664,7 @@
               "name": "Daftar FAQ",
               "request": {
                 "method": "GET",
-                "url": "{{base_url}}/v1/admin/faqs?page=1&page_size=10"
+                "url": "{{base_url}}/v1/admin/faqs?page=1"
               }
             },
             {
@@ -724,7 +724,7 @@
               "name": "Daftar percakapan",
               "request": {
                 "method": "GET",
-                "url": "{{base_url}}/v1/admin/conversations?page=1&page_size=10"
+                "url": "{{base_url}}/v1/admin/conversations?page=1"
               }
             },
             {
@@ -743,7 +743,7 @@
               "name": "Daftar audit log",
               "request": {
                 "method": "GET",
-                "url": "{{base_url}}/v1/admin/audit-logs?page=1&page_size=10"
+                "url": "{{base_url}}/v1/admin/audit-logs?page=1"
               }
             },
             {
@@ -974,7 +974,7 @@
               "name": "Daftar notifikasi",
               "request": {
                 "method": "GET",
-                "url": "{{base_url}}/v1/admin/notifications?page=1&page_size=10"
+                "url": "{{base_url}}/v1/admin/notifications?page=1"
               }
             },
             {

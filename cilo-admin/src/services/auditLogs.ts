@@ -9,7 +9,6 @@ export interface AuditLogListParams {
   start?: string;
   end?: string;
   page?: number;
-  page_size?: number;
 }
 
 export function listAuditLogs(

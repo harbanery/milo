@@ -22,9 +22,8 @@ import {
 import { Textarea } from "@/components/ui/Textarea";
 import { getErrorMessage } from "@/lib/http";
 import { createFaq, deleteFaq, listFaqs, updateFaq } from "@/services/faqs";
-import { listCategories } from "@/services/categories";
+import { listAllCategories } from "@/services/categories";
 import type { Category, Faq, PaginationMeta } from "@/types";
-import { PAGE_SIZE } from "@/utils/config/variables";
 import { formatTanggal } from "@/utils/helpers";
 
 const STATUS_OPTIONS: SelectOption[] = [
@@ -71,7 +70,6 @@ export function FaqsSection() {
       search: query.search || undefined,
       status: query.status || undefined,
       page: query.page,
-      page_size: PAGE_SIZE,
     })
       .then((result) => {
         if (!active) return;
@@ -99,9 +97,9 @@ export function FaqsSection() {
 
   useEffect(() => {
     let active = true;
-    listCategories({ page: 1, page_size: 100 })
-      .then((result) => {
-        if (active) setCategories(result.items);
+    listAllCategories()
+      .then((categories) => {
+        if (active) setCategories(categories);
       })
       .catch(() => {
         // Category select stays empty; FAQ still works without category.

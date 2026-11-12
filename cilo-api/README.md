@@ -65,7 +65,7 @@ Envelope: `{success, message, data, meta}`.
 - `GET|POST /v1/admin/categories`, `GET|PUT|DELETE /v1/admin/categories/:id`
 - `GET|POST /v1/admin/quick-chats`, `PUT|DELETE /v1/admin/quick-chats/:id`
 - `GET|POST /v1/admin/quick-chat-categories`, `PUT|DELETE /v1/admin/quick-chat-categories/:id`
-- `GET|PUT /v1/admin/settings` — single `system_settings` row: `{threshold, timeout_seconds, page_size}`
+- `GET|PUT /v1/admin/settings` — single `system_settings` row: `{threshold, timeout_seconds, page_size}`. The row is cached to Redis (`cache:system_settings`, no TTL; refreshed at boot and on every PUT) and injected into every request by the setting middleware: `page_size` is the sole rows-per-page source of all list endpoints (the `page_size` query param is gone), while chat reads `threshold`/`timeout_seconds` without hitting the DB per request.
 - `GET /v1/admin/notifications`, `GET /v1/admin/notifications/unread-count`, `PUT /v1/admin/notifications/:id/read`, `PUT /v1/admin/notifications/read-all`
 - `GET /v1/admin/worker` — embedded ingest worker counters
 - `GET /v1/admin/dashboard`

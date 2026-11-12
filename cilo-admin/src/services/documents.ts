@@ -6,7 +6,6 @@ export interface DocumentListParams {
   category_id?: string;
   status?: string;
   page?: number;
-  page_size?: number;
 }
 
 export interface DocumentPayload {

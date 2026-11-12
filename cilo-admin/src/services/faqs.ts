@@ -5,7 +5,6 @@ export interface FaqListParams {
   search?: string;
   status?: string;
   page?: number;
-  page_size?: number;
 }
 
 /** Mirrors faq.CreateFaqRequest / UpdateFaqRequest. */
