@@ -2,7 +2,6 @@ package faq
 
 import (
 	"github.com/google/uuid"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -18,14 +17,12 @@ type FaqRepository interface {
 }
 
 type faqRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewFaqRepository(log *logrus.Logger, db *gorm.DB) FaqRepository {
+func NewFaqRepository(db *gorm.DB) FaqRepository {
 	return &faqRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

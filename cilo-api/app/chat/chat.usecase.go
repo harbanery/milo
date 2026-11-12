@@ -101,8 +101,14 @@ func NewChatUseCase(
 // chips, both served by the backend (not a "/salam" command). The greeting
 // addresses the requester by first name: "ARIF RACHMAN" -> "Halo, Arif! 👋".
 func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "WELCOME CHAT"
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
+
 	user, err := u.resolveRequester(c)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
 	}
 
@@ -115,12 +121,17 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 	greeting := "Halo" + greetName(user.Name) + welcomeGreetingSuffix
 	intro := welcomeIntro
 
-	return helper.OK(c, "ok", WelcomeResponse{
+	response := WelcomeResponse{
 		Greeting:        greeting,
 		Intro:           intro,
 		QuickChats:      quickChats,
 		QuickChatGroups: u.groupQuickChats(quickChats),
-	})
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"greeting":    greeting,
+		"quick_chats": len(quickChats),
+	})).Info("")
+	return helper.OK(c, "ok", response)
 }
 
 // groupQuickChats builds the two-level quick-chat payload (item 9): one
@@ -260,7 +271,7 @@ func (u *chatUseCase) buildTopicBubbles(user *entity.User, category *entity.Quic
 // the user bubble (category name) is already saved by SendMessage; here the
 // bot reply is stored (source SHORTCUT — an instant template answer) and the
 // conversation stats advance, exactly like a shortcut reply.
-func (u *chatUseCase) replyTopic(c *fiber.Ctx, conversation *entity.Conversation, userMessage *entity.Message, user *entity.User, category *entity.QuickChatCategory) error {
+func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, user *entity.User, category *entity.QuickChatCategory) error {
 	bubbles, answer := u.buildTopicBubbles(user, category)
 
 	assistantMessage := &entity.Message{
@@ -271,7 +282,7 @@ func (u *chatUseCase) replyTopic(c *fiber.Ctx, conversation *entity.Conversation
 		Confidence:     1,
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
-		u.Log.Errorf("failed to save topic answer: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
 	}
 
@@ -282,18 +293,34 @@ func (u *chatUseCase) replyTopic(c *fiber.Ctx, conversation *entity.Conversation
 		u.Log.Warnf("failed to update conversation stats: %v", err)
 	}
 
-	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
+	response := ChatResponse{
 		ConversationID: conversation.ID.String(),
 		MessageID:      assistantMessage.ID.String(),
 		Sender:         entity.SenderBot,
 		Answer:         answer,
+		Text:           answer,
 		Answered:       true,
+		Unanswered:     false,
 		Source:         entity.SourceShortcut,
 		Confidence:     1,
 		Bubbles:        bubbles,
 		Citations:      []CitationData{},
 		CreatedAt:      assistantMessage.CreatedAt,
-	})
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": response.ConversationID,
+		"source":          response.Source,
+		"topic":           topicName(category),
+	})).Info("")
+	return helper.OK(c, "Jawaban berhasil dibuat", response)
+}
+
+// topicName renders the topic of a category pick for logs.
+func topicName(category *entity.QuickChatCategory) string {
+	if category == nil {
+		return topicUncategorized
+	}
+	return category.Name
 }
 
 // resolveRequester maps the request identity to a users row for both token
@@ -438,29 +465,45 @@ func (u *chatUseCase) uploadChatImage(ctx context.Context, image *chatImage) (st
 // image (plus optional text). The response carries an ordered bubbles[]
 // array so the client can render each part as its own bubble.
 func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "SEND MESSAGE CHAT"
+
 	user, err := u.resolveRequester(c)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
 	}
 
 	message, conversationID, image, err := u.parseChatRequest(c)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return err
 	}
 	if message == "" && image == nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan tidak boleh kosong"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
 	}
+	// Konten pesan pengguna masuk log agar alur RAG bisa diaudit; gambar
+	// hanya dicatat metadatanya (nama + ukuran), bukan isinya.
+	requestLog := fiber.Map{"conversation_id": conversationID, "message": message}
+	if image != nil {
+		requestLog["image_name"] = image.FileName
+		requestLog["image_size"] = len(image.Data)
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", requestLog)).Info("")
 
 	var imageURL string
 	if image != nil {
 		imageURL, err = u.uploadChatImage(c.Context(), image)
 		if err != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 			return err
 		}
 	}
 
 	conversation, err := u.resolveConversation(user.ID, conversationID, message)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
 		return err
 	}
 
@@ -498,7 +541,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	if image == nil && strings.HasPrefix(message, "/") {
 		quickChat, err := u.Repo.FindActiveQuickChatByShortcut(message)
 		if err == nil {
-			return u.replyShortcut(c, conversation, userMessage, quickChat)
+			return u.replyShortcut(c, sessionID, module, conversation, userMessage, quickChat)
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			u.Log.Warnf("failed to resolve shortcut %q: %v", message, err)
@@ -513,12 +556,12 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	if image == nil {
 		category, err := u.Repo.FindQuickChatCategoryByName(message)
 		if err == nil {
-			return u.replyTopic(c, conversation, userMessage, user, category)
+			return u.replyTopic(c, sessionID, module, conversation, userMessage, user, category)
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			u.Log.Warnf("failed to resolve quick chat category for %q: %v", message, err)
 		} else if strings.EqualFold(strings.TrimSpace(message), topicUncategorized) {
-			return u.replyTopic(c, conversation, userMessage, user, nil)
+			return u.replyTopic(c, sessionID, module, conversation, userMessage, user, nil)
 		}
 	}
 
@@ -532,7 +575,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		if hadCitations, err := u.Repo.ConversationHasCitations(conversation.ID); err != nil {
 			u.Log.Warnf("failed to check conversation citations: %v", err)
 		} else if hadCitations {
-			return u.replyConversational(c, conversation, userMessage)
+			return u.replyConversational(c, sessionID, module, conversation, userMessage)
 		}
 	}
 
@@ -543,16 +586,19 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		// bypassed (DROID.md chat upload image).
 		answer, err = u.generateImageAnswer(c.Context(), message, image)
 		if err != nil {
-			u.Log.Errorf("failed to generate image answer: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 			return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
 		}
 	} else {
-		cacheKey := "chat:ans:" + helper.Sha256Hex(strings.ToLower(message))
+		// DROID.md §2A: kunci cache = hash pertanyaan + versi pengetahuan
+		// (kb_version). Versi naik setiap dokumen AKTIF (worker ingest) atau
+		// mutasi FAQ, sehingga cache lama otomatis tidak terbaca lagi.
+		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(message))
 		answer, hit = u.readAnswerCache(c.Context(), cacheKey)
 		if !hit {
 			answer, err = u.generateAnswer(c.Context(), message)
 			if err != nil {
-				u.Log.Errorf("failed to generate answer: %v", err)
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 				return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
 			}
 			u.writeAnswerCache(context.Background(), cacheKey, answer)
@@ -572,7 +618,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		CacheHit:       hit,
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
-		u.Log.Errorf("failed to save assistant message: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
 	}
 
@@ -588,24 +634,35 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		u.Log.Warnf("failed to update conversation stats: %v", err)
 	}
 
-	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
+	response := ChatResponse{
 		ConversationID: conversation.ID.String(),
 		MessageID:      assistantMessage.ID.String(),
 		Sender:         entity.SenderBot,
 		Answer:         answer.Answer,
+		Text:           answer.Answer,
 		Answered:       answer.Answered,
+		Unanswered:     !answer.Answered,
 		Source:         answer.Source,
 		Confidence:     answer.Confidence,
 		Bubbles:        answer.Bubbles,
 		Citations:      withCitations(answer.Citations),
 		ContactCard:    answer.ContactCard,
 		CreatedAt:      assistantMessage.CreatedAt,
-	})
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": response.ConversationID,
+		"source":          response.Source,
+		"answered":        response.Answered,
+		"cache_hit":       hit,
+		"confidence":      response.Confidence,
+		"citations":       len(response.Citations),
+	})).Info("")
+	return helper.OK(c, "Jawaban berhasil dibuat", response)
 }
 
 // replyShortcut serves the instant template reply of a quick-chat shortcut
 // (DROID.md flowchart step A.2) and increments usage_count.
-func (u *chatUseCase) replyShortcut(c *fiber.Ctx, conversation *entity.Conversation, userMessage *entity.Message, quickChat *entity.QuickChat) error {
+func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, quickChat *entity.QuickChat) error {
 	if err := u.Repo.IncrementQuickChatUsage(quickChat.ID); err != nil {
 		u.Log.Warnf("failed to increment quick chat usage: %v", err)
 	}
@@ -619,7 +676,7 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, conversation *entity.Conversat
 		QuickChatID:    &quickChat.ID,
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
-		u.Log.Errorf("failed to save shortcut answer: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
 	}
 
@@ -632,18 +689,26 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, conversation *entity.Conversat
 
 	bubbles := []Bubble{{Type: BubbleText, Text: quickChat.Message}}
 
-	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
+	response := ChatResponse{
 		ConversationID: conversation.ID.String(),
 		MessageID:      assistantMessage.ID.String(),
 		Sender:         entity.SenderBot,
 		Answer:         quickChat.Message,
+		Text:           quickChat.Message,
 		Answered:       true,
+		Unanswered:     false,
 		Source:         entity.SourceShortcut,
 		Confidence:     1,
 		Bubbles:        bubbles,
 		Citations:      []CitationData{},
 		CreatedAt:      assistantMessage.CreatedAt,
-	})
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": response.ConversationID,
+		"source":          response.Source,
+		"shortcut":        quickChat.Shortcut,
+	})).Info("")
+	return helper.OK(c, "Jawaban berhasil dibuat", response)
 }
 
 func (u *chatUseCase) resolveConversation(userID uuid.UUID, conversationID *string, message string) (*entity.Conversation, error) {
@@ -1104,7 +1169,7 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 // replyConversational serves the mild follow-up answer (DROID.md chat item
 // 3): LLM-1 replies without retrieved context, the response carries NO
 // citations, and the exchange is persisted like any other turn.
-func (u *chatUseCase) replyConversational(c *fiber.Ctx, conversation *entity.Conversation, userMessage *entity.Message) error {
+func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message) error {
 	topics := ""
 	if categories, err := u.Repo.ListQuickChatCategories(); err == nil && len(categories) > 0 {
 		names := make([]string, 0, len(categories))
@@ -1124,7 +1189,7 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, conversation *entity.Con
 
 	answer, err := u.Gemini.GenerateAnswer(genCtx, conversationalSystemInstruction, prompt, 0.5, 256)
 	if err != nil {
-		u.Log.Errorf("failed to generate conversational answer: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 		return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
 	}
 
@@ -1137,7 +1202,7 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, conversation *entity.Con
 		Unanswered:     false,
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
-		u.Log.Errorf("failed to save conversational answer: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
 	}
 
@@ -1148,12 +1213,19 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, conversation *entity.Con
 		u.Log.Warnf("failed to update conversation stats: %v", err)
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": conversation.ID.String(),
+		"source":          entity.SourceRAG,
+		"follow_up":       true,
+	})).Info("")
 	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
 		ConversationID: conversation.ID.String(),
 		MessageID:      assistantMessage.ID.String(),
 		Sender:         entity.SenderBot,
 		Answer:         answer,
+		Text:           answer,
 		Answered:       true,
+		Unanswered:     false,
 		Source:         entity.SourceRAG,
 		Confidence:     0,
 		Bubbles:        textBubbles(answer),
@@ -1295,22 +1367,31 @@ func withCitations(data []CitationData) []CitationData {
 // GET /v1/mobile/conversations (DROID.md: paginated for infinite scroll —
 // page & page_size query params, standard meta envelope).
 func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "LIST CONVERSATIONS"
+
 	user, err := u.resolveRequester(c)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
 	}
 
 	page, pageSize := helper.GetPagination(c)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"user_id":   user.ID,
+		"page":      page,
+		"page_size": pageSize,
+	})).Info("")
 
 	total, err := u.Repo.CountUserConversations(user.ID)
 	if err != nil {
-		u.Log.Errorf("failed to count conversations: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
 	}
 
 	conversations, err := u.Repo.ListUserConversations(user.ID, int(pageSize), helper.PaginationOffset(page, pageSize))
 	if err != nil {
-		u.Log.Errorf("failed to list conversations: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
 	}
 
@@ -1382,6 +1463,10 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		})
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"total": total,
+		"items": len(items),
+	})).Info("")
 	return helper.OKWithMeta(c, "ok", items, helper.BuildMeta(page, pageSize, total))
 }
 
@@ -1395,24 +1480,35 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 // shifts caused by messages arriving mid-scroll. Clients detect the top of
 // the history by a short window (fewer than 10 rows).
 func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "GET CONVERSATION"
+
 	user, err := u.resolveRequester(c)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
 	}
 
 	conversationID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID percakapan tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID percakapan tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"user_id":         user.ID,
+		"conversation_id": conversationID,
+		"last_message_id": c.Query("last_message_id"),
+	})).Info("")
 
 	conversation, err := u.Repo.FindConversationByID(conversationID)
 	if err != nil || conversation.UserID != user.ID {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
 
 	total, err := u.Repo.CountMessages(conversationID)
 	if err != nil {
-		u.Log.Errorf("failed to count messages: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
 	}
 
@@ -1420,21 +1516,23 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	if cursor := strings.TrimSpace(c.Query("last_message_id")); cursor != "" {
 		anchorID, err := uuid.Parse(cursor)
 		if err != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "last_message_id tidak valid"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "last_message_id tidak valid")
 		}
 		anchor, err := u.Repo.FindMessageByID(anchorID)
 		if err != nil || anchor.ConversationID != conversationID {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan acuan last_message_id tidak ditemukan"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Pesan acuan last_message_id tidak ditemukan pada percakapan ini")
 		}
 		messages, err = u.Repo.ListMessagesBefore(conversationID, anchor.CreatedAt, anchor.ID, detailWindow)
 		if err != nil {
-			u.Log.Errorf("failed to list messages before %s: %v", anchorID, err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
 		}
 	} else {
 		messages, err = u.Repo.LatestMessages(conversationID, detailWindow)
 		if err != nil {
-			u.Log.Errorf("failed to list messages: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat pesan")
 		}
 	}
@@ -1514,6 +1612,11 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 
 	// The cursor window is not a numbered page: meta keeps the envelope
 	// shape (page always 1) while total still reports the transcript size.
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": conversationID,
+		"messages":        len(items),
+		"total":           total,
+	})).Info("")
 	return helper.OKWithMeta(c, "ok", ConversationDetailResponse{
 		Conversation: *conversation,
 		Messages:     items,
@@ -1535,13 +1638,13 @@ func (u *chatUseCase) welcomeItem(conversation *entity.Conversation) MessageItem
 	greeting := "Halo" + greetName(name) + welcomeGreetingSuffix
 
 	return MessageItem{
-		ID:         uuid.Nil,
-		Sender:     entity.SenderBot,
-		Text:       greeting + "\n\n" + welcomeIntro,
-		CreatedAt:  conversation.CreatedAt,
-		IsWelcome:  true,
-		Bubbles:    []Bubble{{Type: BubbleText, Text: greeting}, {Type: BubbleText, Text: welcomeIntro}},
-		Citations:  []CitationData{},
+		ID:        uuid.Nil,
+		Sender:    entity.SenderBot,
+		Text:      greeting + "\n\n" + welcomeIntro,
+		CreatedAt: conversation.CreatedAt,
+		IsWelcome: true,
+		Bubbles:   []Bubble{{Type: BubbleText, Text: greeting}, {Type: BubbleText, Text: welcomeIntro}},
+		Citations: []CitationData{},
 	}
 }
 
@@ -1549,26 +1652,39 @@ func (u *chatUseCase) welcomeItem(conversation *entity.Conversation) MessageItem
 // DELETE /v1/mobile/conversations/:id (DROID.md: users can remove their own
 // conversations; the cascade also removes the messages and citations).
 func (u *chatUseCase) DeleteConversation(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "DELETE CONVERSATION"
+
 	user, err := u.resolveRequester(c)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
 	}
 
 	conversationID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID percakapan tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID percakapan tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"user_id":         user.ID,
+		"conversation_id": conversationID,
+	})).Info("")
 
 	conversation, err := u.Repo.FindConversationByID(conversationID)
 	if err != nil || conversation.UserID != user.ID {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
 
 	if err := u.Repo.DeleteConversation(conversationID); err != nil {
-		u.Log.Errorf("failed to delete conversation %s: %v", conversationID, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus percakapan")
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": conversationID,
+	})).Info("")
 	return helper.OK(c, "Percakapan berhasil dihapus", nil)
 }
 

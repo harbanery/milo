@@ -8,6 +8,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
+
+	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
 const (
@@ -68,9 +70,20 @@ func RunLoop(ctx context.Context, rdb *redis.Client, svc *Service, log *logrus.L
 		// The job runs with its own timeout so a shutdown signal never aborts
 		// an in-flight job (graceful shutdown waits for it to finish).
 		jobCtx, cancel := context.WithTimeout(context.Background(), jobHardTimeout)
-		svc.Process(jobCtx, job)
+		jobErr := svc.Process(jobCtx, job)
 		cancel()
 		log.Infof("ingest job end: document=%s action=%s", job.DocumentID, job.Action)
+
+		// Knowledge changed: bump kb_version and drop the cached answers so
+		// the next question is answered from the fresh knowledge base
+		// (DROID.md §2B "versi pengetahuan naik, cache lama digugurkan").
+		if jobErr == nil {
+			if version, err := helper.BumpKBVersion(ctx, rdb); err != nil {
+				log.Warnf("kb_version bump failed (answers stay cached until TTL): %v", err)
+			} else {
+				log.Infof("kb_version bumped to %d, cached answers dropped", version)
+			}
+		}
 	}
 }
 

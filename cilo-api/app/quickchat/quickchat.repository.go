@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -36,14 +35,12 @@ type QuickChatRepository interface {
 }
 
 type quickChatRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewQuickChatRepository(log *logrus.Logger, db *gorm.DB) QuickChatRepository {
+func NewQuickChatRepository(db *gorm.DB) QuickChatRepository {
 	return &quickChatRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

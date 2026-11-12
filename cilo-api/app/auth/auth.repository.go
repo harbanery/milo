@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -22,14 +21,12 @@ type AuthRepository interface {
 }
 
 type authRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewAuthRepository(log *logrus.Logger, db *gorm.DB) AuthRepository {
+func NewAuthRepository(db *gorm.DB) AuthRepository {
 	return &authRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

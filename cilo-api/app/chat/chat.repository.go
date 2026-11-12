@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -107,14 +106,12 @@ type ChatRepository interface {
 }
 
 type chatRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewChatRepository(log *logrus.Logger, db *gorm.DB) ChatRepository {
+func NewChatRepository(db *gorm.DB) ChatRepository {
 	return &chatRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

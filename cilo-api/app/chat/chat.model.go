@@ -71,12 +71,16 @@ type CitationData struct {
 // ChatResponse is the POST /v1/chat and POST /v1/mobile/chat payload. The
 // ordered `bubbles` array drives the UI (each element rendered as its own
 // bubble); `answer` carries the same texts joined for plain-text clients.
+// `text` and `unanswered` mirror `answer`/`answered` so the payload also
+// matches the DROID.md §4 field names for the Flutter client.
 type ChatResponse struct {
 	ConversationID string           `json:"conversation_id"`
 	MessageID      string           `json:"message_id"`
 	Sender         string           `json:"sender"`
 	Answer         string           `json:"answer"`
+	Text           string           `json:"text"`
 	Answered       bool             `json:"answered"`
+	Unanswered     bool             `json:"unanswered"`
 	Source         string           `json:"source"`
 	Confidence     float64          `json:"confidence"`
 	Bubbles        []Bubble         `json:"bubbles"`
@@ -139,24 +143,24 @@ type ChatHistoryItem struct {
 
 // MessageItem is a stored message plus its citations for history replay.
 type MessageItem struct {
-	ID         uuid.UUID      `json:"id"`
-	Sender     string         `json:"sender"`
-	Text       string         `json:"text"`
+	ID     uuid.UUID `json:"id"`
+	Sender string    `json:"sender"`
+	Text   string    `json:"text"`
 	// ImageURL is the Cloudinary URL of the user's image attachment, when any
 	// (DROID.md chat upload image).
-	ImageURL   string         `json:"image_url,omitempty"`
-	Source     string         `json:"source"`
-	Confidence float64        `json:"confidence"`
-	Unanswered bool           `json:"unanswered"`
-	CacheHit   bool           `json:"cache_hit"`
-	CreatedAt  time.Time      `json:"created_at"`
+	ImageURL   string    `json:"image_url,omitempty"`
+	Source     string    `json:"source"`
+	Confidence float64   `json:"confidence"`
+	Unanswered bool      `json:"unanswered"`
+	CacheHit   bool      `json:"cache_hit"`
+	CreatedAt  time.Time `json:"created_at"`
 	// IsWelcome marks the synthesized welcome turn prepended when the window
 	// reaches the first stored message (DROID.md conversations item 2); its
 	// id is the nil UUID and it must be skipped when picking the
 	// last_message_id cursor.
-	IsWelcome  bool           `json:"is_welcome"`
-	Bubbles    []Bubble       `json:"bubbles"`
-	Citations  []CitationData `json:"citations"`
+	IsWelcome bool           `json:"is_welcome"`
+	Bubbles   []Bubble       `json:"bubbles"`
+	Citations []CitationData `json:"citations"`
 }
 
 type ConversationDetailResponse struct {

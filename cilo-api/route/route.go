@@ -38,11 +38,18 @@ type RouteConfig struct {
 
 func (c *RouteConfig) Setup() {
 	c.Public()
-	c.Auth()
-	c.Portal()
-	c.Mobile()
-	c.Admin()
-	c.Chat()
+	// Every versioned endpoint is registered under both /v1 (used by the web
+	// frontends and DEPLOY.md) and /api/v1 (the URL prefix written in the
+	// DROID.md API spec, e.g. POST /api/v1/chat/messages for the Flutter
+	// client). Both prefixes serve the exact same handlers.
+	for _, prefix := range []string{"/v1", "/api/v1"} {
+		base := c.App.Group(prefix)
+		c.Auth(base)
+		c.Portal(base)
+		c.Mobile(base)
+		c.Admin(base)
+		c.Chat(base)
+	}
 }
 
 // Public registers health, version, and API documentation endpoints.
@@ -67,8 +74,8 @@ func (c *RouteConfig) Public() {
 }
 
 // Auth registers login/SSO endpoints (public) and /me endpoints (protected).
-func (c *RouteConfig) Auth() {
-	authRoute := c.App.Group("/v1/auth")
+func (c *RouteConfig) Auth(base fiber.Router) {
+	authRoute := base.Group("/auth")
 
 	authRoute.Post("/admin/login", c.AuthHandler.AdminLogin)
 	authRoute.Post("/sso", c.AuthHandler.SSO)
@@ -79,8 +86,8 @@ func (c *RouteConfig) Auth() {
 
 // Portal registers public portal endpoints (no auth) and the authenticated
 // welcome payload for new conversations (DROID.md).
-func (c *RouteConfig) Portal() {
-	portalRoute := c.App.Group("/v1/portal")
+func (c *RouteConfig) Portal(base fiber.Router) {
+	portalRoute := base.Group("/portal")
 
 	portalRoute.Get("/quick-chats", c.QuickChatHandler.PortalList)
 	portalRoute.Get("/contacts", c.CategoryHandler.PortalContacts)
@@ -88,13 +95,13 @@ func (c *RouteConfig) Portal() {
 	portalRoute.Get("/welcome", c.AuthMiddleware.UserAuth(), c.ChatHandler.Welcome)
 }
 
-// Mobile registers the /v1/mobile path for the Flutter app (DROID.md). The
+// Mobile registers the /mobile path for the Flutter app (DROID.md). The
 // first endpoint of a new conversation is welcome (greeting + intro + quick
 // chats served by the backend, name taken from the external token body
 // {fullname, email, nik, userRole}); chat/conversations reuse the same
 // handlers behind MobileAuth.
-func (c *RouteConfig) Mobile() {
-	mobileRoute := c.App.Group("/v1/mobile", c.AuthMiddleware.MobileAuth())
+func (c *RouteConfig) Mobile(base fiber.Router) {
+	mobileRoute := base.Group("/mobile", c.AuthMiddleware.MobileAuth())
 
 	mobileRoute.Get("/welcome", c.ChatHandler.Welcome)
 	mobileRoute.Post("/chat", c.ChatHandler.SendMessage)
@@ -104,8 +111,8 @@ func (c *RouteConfig) Mobile() {
 }
 
 // Admin registers all admin endpoints behind AdminAuth.
-func (c *RouteConfig) Admin() {
-	adminRoute := c.App.Group("/v1/admin", c.AuthMiddleware.AdminAuth())
+func (c *RouteConfig) Admin(base fiber.Router) {
+	adminRoute := base.Group("/admin", c.AuthMiddleware.AdminAuth())
 
 	// Documents
 	documentRoute := adminRoute.Group("/documents")
@@ -174,8 +181,8 @@ func (c *RouteConfig) Admin() {
 }
 
 // Chat registers user chat endpoints behind UserAuth.
-func (c *RouteConfig) Chat() {
-	chatRoute := c.App.Group("/v1/chat", c.AuthMiddleware.UserAuth())
+func (c *RouteConfig) Chat(base fiber.Router) {
+	chatRoute := base.Group("/chat", c.AuthMiddleware.UserAuth())
 
 	chatRoute.Post("/", c.ChatHandler.SendMessage)
 	chatRoute.Post("/messages", c.ChatHandler.SendMessage)

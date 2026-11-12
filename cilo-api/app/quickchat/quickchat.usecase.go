@@ -53,34 +53,48 @@ func NewQuickChatUseCase(
 
 // List handles GET /v1/admin/quick-chats.
 func (u *quickChatUseCase) List(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "LIST QUICK CHATS"
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
+
 	quickChats, err := u.Repo.FindAll()
 	if err != nil {
-		u.Log.Errorf("failed to list quick chats: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat chat cepat")
 	}
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"items": len(quickChats)})).Info("")
 	return helper.OK(c, "ok", quickChats)
 }
 
 // Create handles POST /v1/admin/quick-chats.
 func (u *quickChatUseCase) Create(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "CREATE QUICK CHAT"
+
 	request := new(CreateQuickChatRequest)
 	if err := c.BodyParser(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
 	if err := u.Validate.Struct(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", request)).Info("")
 
-	shortcut, err := u.normalizeShortcut(request.Shortcut, uuid.Nil, true)
+	shortcut, err := u.normalizeShortcut(sessionID, module, request.Shortcut, uuid.Nil, true)
 	if err != nil {
 		return err
 	}
-	categoryID, err := u.resolveCategory(request.CategoryID)
+	categoryID, err := u.resolveCategory(sessionID, module, request.CategoryID)
 	if err != nil {
 		return err
 	}
 	status, err := normalizeQuickChatStatus(request.Status)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Status harus AKTIF atau NONAKTIF"))).Warn("")
 		return err
 	}
 
@@ -93,35 +107,44 @@ func (u *quickChatUseCase) Create(c *fiber.Ctx) error {
 	}
 
 	if err := u.Repo.Create(quickChat); err != nil {
-		u.Log.Errorf("failed to create quick chat: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan chat cepat")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleSettings, "create_quick_chat", quickChat.ID.String(), entity.AuditResultSuccess, map[string]any{"title": quickChat.Title})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", quickChat)).Info("")
 	return helper.Created(c, "Chat cepat berhasil dibuat", quickChat)
 }
 
 // Update handles PUT /v1/admin/quick-chats/:id.
 func (u *quickChatUseCase) Update(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "UPDATE QUICK CHAT"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID chat cepat tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID chat cepat tidak valid")
 	}
 
 	request := new(UpdateQuickChatRequest)
 	if err := c.BodyParser(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id, "body": request})).Info("")
 
 	quickChat, err := u.Repo.FindByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Chat cepat tidak ditemukan")
 	}
 
 	if request.Title != nil {
 		title := strings.TrimSpace(*request.Title)
 		if title == "" {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Judul tidak boleh kosong"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Judul tidak boleh kosong")
 		}
 		quickChat.Title = title
@@ -129,19 +152,20 @@ func (u *quickChatUseCase) Update(c *fiber.Ctx) error {
 	if request.Message != nil {
 		message := strings.TrimSpace(*request.Message)
 		if message == "" {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan tidak boleh kosong"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
 		}
 		quickChat.Message = message
 	}
 	if request.Shortcut != nil {
-		shortcut, err := u.normalizeShortcut(*request.Shortcut, quickChat.ID, false)
+		shortcut, err := u.normalizeShortcut(sessionID, module, *request.Shortcut, quickChat.ID, false)
 		if err != nil {
 			return err
 		}
 		quickChat.Shortcut = shortcut
 	}
 	if request.CategoryID != nil {
-		categoryID, err := u.resolveCategory(*request.CategoryID)
+		categoryID, err := u.resolveCategory(sessionID, module, *request.CategoryID)
 		if err != nil {
 			return err
 		}
@@ -150,122 +174,162 @@ func (u *quickChatUseCase) Update(c *fiber.Ctx) error {
 	if request.Status != nil {
 		status, err := normalizeQuickChatStatus(*request.Status)
 		if err != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Status harus AKTIF atau NONAKTIF"))).Warn("")
 			return err
 		}
 		quickChat.Status = status
 	}
 
 	if err := u.Repo.Save(quickChat); err != nil {
-		u.Log.Errorf("failed to update quick chat %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan chat cepat")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleSettings, "update_quick_chat", quickChat.ID.String(), entity.AuditResultSuccess, map[string]any{"title": quickChat.Title})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", quickChat)).Info("")
 	return helper.OK(c, "Chat cepat berhasil diperbarui", quickChat)
 }
 
 // Delete handles DELETE /v1/admin/quick-chats/:id.
 func (u *quickChatUseCase) Delete(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "DELETE QUICK CHAT"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID chat cepat tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID chat cepat tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id})).Info("")
 
 	quickChat, err := u.Repo.FindByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Chat cepat tidak ditemukan")
 	}
 
 	if err := u.Repo.Delete(id); err != nil {
-		u.Log.Errorf("failed to delete quick chat %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus chat cepat")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleSettings, "delete_quick_chat", id.String(), entity.AuditResultSuccess, map[string]any{"title": quickChat.Title})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"id": id})).Info("")
 	return helper.OK(c, "Chat cepat berhasil dihapus", nil)
 }
 
 // PortalList handles public GET /v1/portal/quick-chats.
 func (u *quickChatUseCase) PortalList(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "PORTAL QUICK CHATS"
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
+
 	quickChats, err := u.Repo.ListActive()
 	if err != nil {
-		u.Log.Errorf("failed to list active quick chats: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat chat cepat")
 	}
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"items": len(quickChats)})).Info("")
 	return helper.OK(c, "ok", quickChats)
 }
 
 // ListCategories handles GET /v1/admin/quick-chat-categories.
 func (u *quickChatUseCase) ListCategories(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "LIST QUICK CHAT CATEGORIES"
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
+
 	categories, err := u.Repo.FindAllCategories()
 	if err != nil {
-		u.Log.Errorf("failed to list quick chat categories: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat kategori chat cepat")
 	}
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"items": len(categories)})).Info("")
 	return helper.OK(c, "ok", categories)
 }
 
 // CreateCategory handles POST /v1/admin/quick-chat-categories.
 func (u *quickChatUseCase) CreateCategory(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "CREATE QUICK CHAT CATEGORY"
+
 	request := new(CreateQuickChatCategoryRequest)
 	if err := c.BodyParser(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
 	if err := u.Validate.Struct(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", request)).Info("")
 
 	name := strings.TrimSpace(request.Name)
 	taken, err := u.Repo.CategoryNameTaken(name, uuid.Nil)
 	if err != nil {
-		u.Log.Errorf("failed to check quick chat category name: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
 	}
 	if taken {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Nama kategori sudah digunakan"))).Warn("")
 		return fiber.NewError(fiber.StatusConflict, "Nama kategori sudah digunakan")
 	}
 
 	category := &entity.QuickChatCategory{Name: name, SortOrder: request.SortOrder}
 	if err := u.Repo.CreateCategory(category); err != nil {
-		u.Log.Errorf("failed to create quick chat category: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleSettings, "create_quick_chat_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", category)).Info("")
 	return helper.Created(c, "Kategori chat cepat berhasil dibuat", category)
 }
 
 // UpdateCategory handles PUT /v1/admin/quick-chat-categories/:id.
 func (u *quickChatUseCase) UpdateCategory(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "UPDATE QUICK CHAT CATEGORY"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID kategori tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
 	}
 
 	request := new(UpdateQuickChatCategoryRequest)
 	if err := c.BodyParser(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id, "body": request})).Info("")
 
 	category, err := u.Repo.FindCategoryByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Kategori tidak ditemukan")
 	}
 
 	if request.Name != nil {
 		name := strings.TrimSpace(*request.Name)
 		if name == "" {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Nama kategori tidak boleh kosong"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Nama kategori tidak boleh kosong")
 		}
 		taken, err := u.Repo.CategoryNameTaken(name, category.ID)
 		if err != nil {
-			u.Log.Errorf("failed to check quick chat category name: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
 		}
 		if taken {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Nama kategori sudah digunakan"))).Warn("")
 			return fiber.NewError(fiber.StatusConflict, "Nama kategori sudah digunakan")
 		}
 		category.Name = name
@@ -275,43 +339,52 @@ func (u *quickChatUseCase) UpdateCategory(c *fiber.Ctx) error {
 	}
 
 	if err := u.Repo.SaveCategory(category); err != nil {
-		u.Log.Errorf("failed to update quick chat category %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleSettings, "update_quick_chat_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", category)).Info("")
 	return helper.OK(c, "Kategori chat cepat berhasil diperbarui", category)
 }
 
 // DeleteCategory handles DELETE /v1/admin/quick-chat-categories/:id.
 func (u *quickChatUseCase) DeleteCategory(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "DELETE QUICK CHAT CATEGORY"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID kategori tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id})).Info("")
 
 	category, err := u.Repo.FindCategoryByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Kategori tidak ditemukan")
 	}
 
 	var count int64
 	if err := u.DB.Model(&entity.QuickChat{}).Where("category_id = ?", id).Count(&count).Error; err != nil {
-		u.Log.Errorf("failed to count quick chats for category %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memeriksa chat cepat")
 	}
 	if count > 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Kategori masih digunakan oleh chat cepat"))).Warn("")
 		return fiber.NewError(fiber.StatusConflict, "Kategori masih digunakan oleh chat cepat dan tidak dapat dihapus")
 	}
 
 	if err := u.Repo.DeleteCategory(id); err != nil {
-		u.Log.Errorf("failed to delete quick chat category %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus kategori")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleSettings, "delete_quick_chat_category", id.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"id": id})).Info("")
 	return helper.OK(c, "Kategori chat cepat berhasil dihapus", nil)
 }
 
@@ -319,26 +392,29 @@ func (u *quickChatUseCase) DeleteCategory(c *fiber.Ctx) error {
 // flowchart step A.2): it must start with "/", have no spaces, be at most 40
 // chars, and be unique when non-empty. When `required` is false an empty
 // shortcut is allowed (clears the instant reply).
-func (u *quickChatUseCase) normalizeShortcut(shortcut string, excludeID uuid.UUID, required bool) (string, error) {
+func (u *quickChatUseCase) normalizeShortcut(sessionID string, module string, shortcut string, excludeID uuid.UUID, required bool) (string, error) {
 	shortcut = strings.ToLower(strings.TrimSpace(shortcut))
 
 	if shortcut == "" {
 		if required {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pintasan wajib diisi"))).Warn("")
 			return "", fiber.NewError(fiber.StatusBadRequest, "Pintasan wajib diisi")
 		}
 		return "", nil
 	}
 
 	if !strings.HasPrefix(shortcut, "/") || len(shortcut) > 40 || strings.ContainsAny(shortcut, " \t\n") {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Format pintasan tidak valid"))).Warn("")
 		return "", fiber.NewError(fiber.StatusBadRequest, "Pintasan harus diawali \"/\", tanpa spasi, maksimal 40 karakter")
 	}
 
 	taken, err := u.Repo.ShortcutTaken(shortcut, excludeID)
 	if err != nil {
-		u.Log.Errorf("failed to check shortcut uniqueness: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return "", fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi pintasan")
 	}
 	if taken {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Pintasan sudah dipakai chat cepat lain"))).Warn("")
 		return "", fiber.NewError(fiber.StatusConflict, "Pintasan sudah dipakai chat cepat lain")
 	}
 
@@ -346,16 +422,18 @@ func (u *quickChatUseCase) normalizeShortcut(shortcut string, excludeID uuid.UUI
 }
 
 // resolveCategory validates an optional quick_chat_categories id.
-func (u *quickChatUseCase) resolveCategory(raw string) (*uuid.UUID, error) {
+func (u *quickChatUseCase) resolveCategory(sessionID string, module string, raw string) (*uuid.UUID, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, nil
 	}
 	id, err := uuid.Parse(raw)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "category_id tidak valid"))).Warn("")
 		return nil, fiber.NewError(fiber.StatusBadRequest, "category_id tidak valid")
 	}
 	if _, err := u.Repo.FindCategoryByID(id); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Kategori tidak ditemukan"))).Warn("")
 		return nil, fiber.NewError(fiber.StatusBadRequest, "Kategori tidak ditemukan")
 	}
 	return &id, nil

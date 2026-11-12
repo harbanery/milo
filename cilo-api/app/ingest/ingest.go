@@ -52,7 +52,9 @@ func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, cl
 
 // Process runs a single queue job. It never panics the consumer loop: every
 // error is logged, counted, and reflected on the document row as status=GAGAL.
-func (s *Service) Process(ctx context.Context, job Job) {
+// It returns nil when the job changed the knowledge base successfully (the
+// consumer loop bumps kb_version on that signal, DROID.md §2B).
+func (s *Service) Process(ctx context.Context, job Job) error {
 	defer s.touch()
 
 	switch job.Action {
@@ -60,20 +62,23 @@ func (s *Service) Process(ctx context.Context, job Job) {
 		if err := s.processDelete(ctx, job); err != nil {
 			s.failed.Add(1)
 			s.log.Errorf("job failed: document=%s action=delete: %v", job.DocumentID, err)
-			return
+			return err
 		}
 		s.processed.Add(1)
 	case "ingest", "reindex":
 		if err := s.processIngest(ctx, job); err != nil {
 			s.failed.Add(1)
 			s.log.Errorf("job failed: document=%s action=%s: %v", job.DocumentID, job.Action, err)
-			return
+			return err
 		}
 		s.processed.Add(1)
 	default:
 		s.failed.Add(1)
-		s.log.Errorf("job failed: document=%s unknown action %q", job.DocumentID, job.Action)
+		err := fmt.Errorf("unknown action %q", job.Action)
+		s.log.Errorf("job failed: document=%s %v", job.DocumentID, err)
+		return err
 	}
+	return nil
 }
 
 // RecordFailure counts a job that could not even be attempted (malformed

@@ -2,7 +2,6 @@ package document
 
 import (
 	"github.com/google/uuid"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -22,14 +21,12 @@ type DocumentRepository interface {
 }
 
 type documentRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewDocumentRepository(log *logrus.Logger, db *gorm.DB) DocumentRepository {
+func NewDocumentRepository(db *gorm.DB) DocumentRepository {
 	return &documentRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

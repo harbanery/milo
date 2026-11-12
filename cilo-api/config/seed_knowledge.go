@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,24 +51,24 @@ type seedDocument struct {
 func seedDocumentsAll() []seedDocument {
 	return []seedDocument{
 		{
-			title:    tmTitle,
-			category: tmCategoryName,
-			fileName: docs.TimeManagementKnowledgeFileName,
-			pdf:      docs.TimeManagementKnowledgePDF,
+			title:       tmTitle,
+			category:    tmCategoryName,
+			fileName:    docs.TimeManagementKnowledgeFileName,
+			pdf:         docs.TimeManagementKnowledgePDF,
 			description: "Panduan satu halaman tentang time management: pengertian, prinsip utama, teknik yang dianjurkan (matriks Eisenhower, Pomodoro, time blocking, aturan dua menit), penerapan di tempat kerja, dan evaluasi mingguan — dokumen pengetahuan awal Cilo (seed).",
 		},
 		{
-			title:    ppTitle,
-			category: ppCategoryName,
-			fileName: docs.CompanyRegulationKnowledgeFileName,
-			pdf:      docs.CompanyRegulationKnowledgePDF,
+			title:       ppTitle,
+			category:    ppCategoryName,
+			fileName:    docs.CompanyRegulationKnowledgeFileName,
+			pdf:         docs.CompanyRegulationKnowledgePDF,
 			description: "Ringkasan dua halaman UU Nomor 27 Tahun 2026 tentang Pelindungan Ketenagakerjaan yang berfokus pada perjanjian kerja waktu tertentu (PKWT), cuti dan waktu istirahat, waktu kerja dan lembur, serta pesangon dan hak lainnya saat PHK — dokumen pengetahuan awal Cilo (seed).",
 		},
 		{
-			title:    ctodTitle,
-			category: ctodCategoryName,
-			fileName: docs.CTODKnowledgeFileName,
-			pdf:      docs.CTODKnowledgePDF,
+			title:       ctodTitle,
+			category:    ctodCategoryName,
+			fileName:    docs.CTODKnowledgeFileName,
+			pdf:         docs.CTODKnowledgePDF,
 			description: "Panduan satu halaman tentang CTOD (Commuter Train Operation Data), sistem data operasi KAI Commuter: pengertian, data yang dikelola (jadwal, realisasi, ketepatan waktu, armada, insiden), manfaat bagi pegawai, serta ketentuan akses — dokumen pengetahuan awal Cilo (seed).",
 		},
 	}
@@ -96,15 +97,15 @@ func seedDocumentPredicates() (checksums []string, titles []string) {
 // SET NULL).
 func seedKnowledgeBaseCleanup(db *gorm.DB, log *logrus.Logger) {
 	if res := db.Where("LOWER(shortcut) NOT IN ?", seedQuickChatShortcutsAll()).Delete(&entity.QuickChat{}); res.Error != nil {
-		log.Warnf("knowledge seed cleanup: quick chats: %v", res.Error)
+		fmt.Printf("knowledge seed cleanup: quick chats: %v\n", res.Error)
 	} else if res.RowsAffected > 0 {
-		log.Infof("knowledge seed cleanup: removed %d quick chat(s) outside the seed set", res.RowsAffected)
+		fmt.Printf("knowledge seed cleanup: removed %d quick chat(s) outside the seed set\n", res.RowsAffected)
 	}
 
 	if res := db.Where("name NOT IN ?", seedCategoriesAll).Delete(&entity.QuickChatCategory{}); res.Error != nil {
-		log.Warnf("knowledge seed cleanup: quick chat categories: %v", res.Error)
+		fmt.Printf("knowledge seed cleanup: quick chat categories: %v\n", res.Error)
 	} else if res.RowsAffected > 0 {
-		log.Infof("knowledge seed cleanup: removed %d quick chat tag(s) outside the seed set", res.RowsAffected)
+		fmt.Printf("knowledge seed cleanup: removed %d quick chat tag(s) outside the seed set\n", res.RowsAffected)
 	}
 
 	// Unscoped: also purge previously soft-deleted rows; document_chunks and
@@ -113,21 +114,21 @@ func seedKnowledgeBaseCleanup(db *gorm.DB, log *logrus.Logger) {
 	if res := db.Unscoped().
 		Where("checksum_sha256 NOT IN ? AND title NOT IN ?", docChecksums, docTitles).
 		Delete(&entity.Document{}); res.Error != nil {
-		log.Warnf("knowledge seed cleanup: documents: %v", res.Error)
+		fmt.Printf("knowledge seed cleanup: documents: %v\n", res.Error)
 	} else if res.RowsAffected > 0 {
-		log.Infof("knowledge seed cleanup: removed %d document(s) outside the seed set", res.RowsAffected)
+		fmt.Printf("knowledge seed cleanup: removed %d document(s) outside the seed set\n", res.RowsAffected)
 	}
 
 	if res := db.Where("question NOT IN ?", seedFaqQuestionsAll()).Delete(&entity.Faq{}); res.Error != nil {
-		log.Warnf("knowledge seed cleanup: faqs: %v", res.Error)
+		fmt.Printf("knowledge seed cleanup: faqs: %v\n", res.Error)
 	} else if res.RowsAffected > 0 {
-		log.Infof("knowledge seed cleanup: removed %d faq(s) outside the seed set", res.RowsAffected)
+		fmt.Printf("knowledge seed cleanup: removed %d faq(s) outside the seed set\n", res.RowsAffected)
 	}
 
 	if res := db.Where("name NOT IN ?", seedCategoriesAll).Delete(&entity.Category{}); res.Error != nil {
-		log.Warnf("knowledge seed cleanup: categories: %v", res.Error)
+		fmt.Printf("knowledge seed cleanup: categories: %v\n", res.Error)
 	} else if res.RowsAffected > 0 {
-		log.Infof("knowledge seed cleanup: removed %d categor(y/ies) outside the seed set", res.RowsAffected)
+		fmt.Printf("knowledge seed cleanup: removed %d categor(y/ies) outside the seed set\n", res.RowsAffected)
 	}
 }
 
@@ -144,11 +145,11 @@ func seedKnowledgeBaseCleanup(db *gorm.DB, log *logrus.Logger) {
 // boot never fails because of it.
 func seedKnowledgeDocument(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, log *logrus.Logger) {
 	if rdb == nil {
-		log.Warn("knowledge seed skipped: redis is not configured")
+		fmt.Println("knowledge seed skipped: redis is not configured")
 		return
 	}
 	if cfg.GetString("cloudinary_url") == "" {
-		log.Warn("knowledge seed skipped: CLOUDINARY_URL is not configured (upload the bundled documents via the admin UI instead)")
+		fmt.Println("knowledge seed skipped: CLOUDINARY_URL is not configured (upload the bundled documents via the admin UI instead)")
 		return
 	}
 
@@ -156,13 +157,13 @@ func seedKnowledgeDocument(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, log
 	defer cancel()
 
 	if err := rdb.Ping(ctx).Err(); err != nil {
-		log.Warnf("knowledge seed skipped: redis unreachable: %v", err)
+		fmt.Printf("knowledge seed skipped: redis unreachable: %v\n", err)
 		return
 	}
 
 	cloudinary, err := helper.NewCloudinaryClient(cfg.GetString("cloudinary_url"))
 	if err != nil {
-		log.Warnf("knowledge seed skipped: %v", err)
+		fmt.Printf("knowledge seed skipped: %v\n", err)
 		return
 	}
 
@@ -180,17 +181,17 @@ func seedKnowledgeDocumentRow(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, 
 	if err := db.Model(&entity.Document{}).
 		Where("checksum_sha256 = ?", checksum).
 		Count(&count).Error; err != nil {
-		log.Warnf("knowledge seed skipped (%s): failed to query documents: %v", seed.title, err)
+		fmt.Printf("knowledge seed skipped (%s): failed to query documents: %v\n", seed.title, err)
 		return
 	}
 	if count > 0 {
-		log.Infof("knowledge seed: bundled %q document is already registered", seed.title)
+		fmt.Printf("knowledge seed: bundled %q document is already registered\n", seed.title)
 		return
 	}
 
 	upload, err := cloudinary.UploadDocument(ctx, seed.fileName, bytes.NewReader(seed.pdf), int64(len(seed.pdf)))
 	if err != nil {
-		log.Warnf("knowledge seed skipped (%s): cloudinary upload failed: %v", seed.title, err)
+		fmt.Printf("knowledge seed skipped (%s): cloudinary upload failed: %v\n", seed.title, err)
 		return
 	}
 
@@ -209,7 +210,7 @@ func seedKnowledgeDocumentRow(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, 
 		UploadedBy:     adminUserID(db, cfg),
 	}
 	if err := db.Create(document).Error; err != nil {
-		log.Warnf("knowledge seed skipped (%s): failed to save document row: %v", seed.title, err)
+		fmt.Printf("knowledge seed skipped (%s): failed to save document row: %v\n", seed.title, err)
 		return
 	}
 
@@ -217,7 +218,7 @@ func seedKnowledgeDocumentRow(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, 
 		DocumentID: document.ID,
 		Status:     entity.IngestQueued,
 	}).Error; err != nil {
-		log.Warnf("knowledge seed (%s): failed to record ingest job: %v (worker may still pick the document up)", seed.title, err)
+		fmt.Printf("knowledge seed (%s): failed to record ingest job: %v (worker may still pick the document up)\n", seed.title, err)
 	}
 
 	// Same payload/queue as document.pushIngestJob (queue:ingest).
@@ -229,11 +230,11 @@ func seedKnowledgeDocumentRow(db *gorm.DB, cfg *viper.Viper, rdb *redis.Client, 
 		err = rdb.LPush(ctx, "queue:ingest", string(payload)).Err()
 	}
 	if err != nil {
-		log.Warnf("knowledge seed (%s): failed to enqueue ingest job: %v (use reindex on the admin document page)", seed.title, err)
+		fmt.Printf("knowledge seed (%s): failed to enqueue ingest job: %v (use reindex on the admin document page)\n", seed.title, err)
 		return
 	}
 
-	log.Infof("knowledge seed: bundled %q document registered (document %s, ingest queued)", seed.title, document.ID)
+	fmt.Printf("knowledge seed: bundled %q document registered (document %s, ingest queued)\n", seed.title, document.ID)
 }
 
 // categoryIDByName resolves a seeded contact category id (nil when missing).

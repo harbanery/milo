@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -20,14 +19,12 @@ type NotificationRepository interface {
 }
 
 type notificationRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewNotificationRepository(log *logrus.Logger, db *gorm.DB) NotificationRepository {
+func NewNotificationRepository(db *gorm.DB) NotificationRepository {
 	return &notificationRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

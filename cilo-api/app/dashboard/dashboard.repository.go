@@ -3,7 +3,6 @@ package dashboard
 import (
 	"time"
 
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
 
@@ -12,14 +11,12 @@ type DashboardRepository interface {
 }
 
 type dashboardRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewDashboardRepository(log *logrus.Logger, db *gorm.DB) DashboardRepository {
+func NewDashboardRepository(db *gorm.DB) DashboardRepository {
 	return &dashboardRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

@@ -37,7 +37,7 @@ func NewDatabase(viper *viper.Viper, log *logrus.Logger, redis *redis.Client) *g
 	if err != nil {
 		log.Fatalf("invalid DATABASE_URL: %v", err)
 	}
-	log.Infof("database schema: %s", schema)
+	fmt.Printf("database schema: %s\n", schema)
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		Logger: logger.New(&logrusWriter{Logger: log}, logger.Config{
@@ -90,7 +90,7 @@ func ensureSchema(db *gorm.DB, schema string, log *logrus.Logger) {
 // extension is mandatory: without it those tables cannot be created.
 func ensureVectorExtension(db *gorm.DB, log *logrus.Logger) {
 	if err := db.Exec("CREATE EXTENSION IF NOT EXISTS vector").Error; err != nil {
-		log.Errorf("pgvector extension is not available: %v", err)
+		fmt.Printf("pgvector extension is not available: %v\n", err)
 		log.Fatal("pgvector is required by the cilo schema (document_chunks.embedding, faqs.embedding). " +
 			"Install it on the database server: Docker -> use image pgvector/pgvector (same Postgres major version); " +
 			"Debian/Ubuntu -> apt-get install postgresql-<major>-pgvector, then restart cilo-api. " +
@@ -120,12 +120,12 @@ var obsoleteTables = []string{
 func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 	for _, table := range obsoleteTables {
 		if err := db.Migrator().DropTable(table); err != nil {
-			log.Warnf("failed to drop obsolete table %s: %v", table, err)
+			fmt.Printf("failed to drop obsolete table %s: %v\n", table, err)
 		}
 	}
 
 	if needsSchemaReset(db) {
-		log.Warn("incompatible cilo schema detected (pre-DROID.md layout): dropping and recreating the 14 tables")
+		fmt.Println("incompatible cilo schema detected (pre-DROID.md layout): dropping and recreating the 14 tables")
 		if err := db.Migrator().DropTable(knownTables()...); err != nil {
 			log.Fatalf("failed to reset cilo schema: %v", err)
 		}
@@ -140,33 +140,33 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 	// search over document_chunks.embedding and faqs.embedding).
 	if err := db.Exec(`CREATE INDEX IF NOT EXISTS document_chunks_embedding_hnsw
 		ON cilo.document_chunks USING hnsw (embedding vector_cosine_ops)`).Error; err != nil {
-		log.Warnf("could not create document_chunks hnsw index: %v", err)
+		fmt.Printf("could not create document_chunks hnsw index: %v\n", err)
 	}
 	if err := db.Exec(`CREATE INDEX IF NOT EXISTS faqs_embedding_hnsw
 		ON cilo.faqs USING hnsw (embedding vector_cosine_ops)`).Error; err != nil {
-		log.Warnf("could not create faqs hnsw index: %v", err)
+		fmt.Printf("could not create faqs hnsw index: %v\n", err)
 	}
 
 	// Partial unique indexes for nullable-unique fields: empty values may
 	// repeat, non-empty values must be unique.
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS quick_chats_shortcut_unique
 		ON cilo.quick_chats (LOWER(shortcut)) WHERE shortcut <> ''`).Error; err != nil {
-		log.Warnf("could not create quick_chats shortcut unique index: %v", err)
+		fmt.Printf("could not create quick_chats shortcut unique index: %v\n", err)
 	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_nik_unique
 		ON cilo.users (nik) WHERE nik <> ''`).Error; err != nil {
-		log.Warnf("could not create users nik unique index: %v", err)
+		fmt.Printf("could not create users nik unique index: %v\n", err)
 	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS categories_code_unique
 		ON cilo.categories (code) WHERE code <> ''`).Error; err != nil {
-		log.Warnf("could not create categories code unique index: %v", err)
+		fmt.Printf("could not create categories code unique index: %v\n", err)
 	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS conversations_code_unique
 		ON cilo.conversations (code) WHERE code <> ''`).Error; err != nil {
-		log.Warnf("could not create conversations code unique index: %v", err)
+		fmt.Printf("could not create conversations code unique index: %v\n", err)
 	}
 
-	log.Infof("database migration completed (%d tables)", len(targets))
+	fmt.Printf("database migration completed (%d tables)\n", len(targets))
 }
 
 // knownTables returns the 14 DROID.md tables as GORM models.
@@ -237,7 +237,7 @@ func seedAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	if err := db.Create(&admin).Error; err != nil {
 		log.Fatalf("failed to seed admin user: %v", err)
 	}
-	log.Infof("seeded admin user: %s", email)
+	fmt.Printf("seeded admin user: %s\n", email)
 }
 
 // Threshold calibration (DROID.md chat fix): the score compared against
@@ -270,21 +270,21 @@ func seedSystemSettings(db *gorm.DB, log *logrus.Logger) {
 		if err := db.Create(&setting).Error; err != nil {
 			log.Fatalf("failed to seed system_settings: %v", err)
 		}
-		log.Info("default system settings are available")
+		fmt.Println("default system settings are available")
 		return
 	}
 
 	var setting entity.SystemSetting
 	if err := db.Where("id = ?", 1).First(&setting).Error; err != nil {
-		log.Warnf("failed to load system_settings for threshold recalibration: %v", err)
+		fmt.Printf("failed to load system_settings for threshold recalibration: %v\n", err)
 		return
 	}
 	if setting.Threshold == legacyThreshold {
 		if err := db.Model(&entity.SystemSetting{}).Where("id = ?", 1).
 			Update("threshold", defaultSeedThreshold).Error; err != nil {
-			log.Warnf("failed to recalibrate threshold %d -> %d: %v", legacyThreshold, defaultSeedThreshold, err)
+			fmt.Printf("failed to recalibrate threshold %d -> %d: %v\n", legacyThreshold, defaultSeedThreshold, err)
 		} else {
-			log.Infof("system_settings.threshold recalibrated %d -> %d (cosine similarity scale)", legacyThreshold, defaultSeedThreshold)
+			fmt.Printf("system_settings.threshold recalibrated %d -> %d (cosine similarity scale)\n", legacyThreshold, defaultSeedThreshold)
 		}
 	}
 }
@@ -313,7 +313,7 @@ func seedCategories(db *gorm.DB, log *logrus.Logger) {
 			log.Fatalf("failed to seed category %s: %v", defaults[i].Name, err)
 		}
 	}
-	log.Info("default categories are available")
+	fmt.Println("default categories are available")
 }
 
 func seedQuickChatCategories(db *gorm.DB, log *logrus.Logger) {
@@ -341,7 +341,7 @@ func seedQuickChatCategories(db *gorm.DB, log *logrus.Logger) {
 			log.Fatalf("failed to seed quick chat category %s: %v", defaults[i].Name, err)
 		}
 	}
-	log.Info("default quick chat categories are available")
+	fmt.Println("default quick chat categories are available")
 }
 
 // tmQuickChatSeeds is the Time Management quick-chat seed set (DROID.md seed
@@ -424,7 +424,7 @@ func seedQuickChats(db *gorm.DB, log *logrus.Logger) {
 			log.Fatalf("failed to refresh quick chat title %s: %v", defaults[i].Shortcut, err)
 		}
 	}
-	log.Info("default quick chats are available")
+	fmt.Println("default quick chats are available")
 }
 
 // tmFaqSeeds is the Time Management FAQ seed set (DROID.md seed kategori
@@ -564,7 +564,7 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 		question := row.faq.Question
 		var count int64
 		if err := db.Model(&entity.Faq{}).Where("question = ?", question).Count(&count).Error; err != nil {
-			log.Warnf("failed to query seed faq %q: %v", question, err)
+			fmt.Printf("failed to query seed faq %q: %v\n", question, err)
 			continue
 		}
 		if count > 0 {
@@ -586,7 +586,7 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 			vector, err := gemini.EmbedQuery(ctx, text)
 			cancel()
 			if err != nil || len(vector) == 0 {
-				log.Warnf("seed faq %q stored as PERLU_TINJAUAN (embedding failed: %v)", faq.Question, err)
+				fmt.Printf("seed faq %q stored as PERLU_TINJAUAN (embedding failed: %v)\n", faq.Question, err)
 			} else {
 				now := time.Now()
 				faq.Embedding = pgvector.NewVector(vector)
@@ -600,11 +600,11 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 				}
 			}
 		} else {
-			log.Warnf("seed faq %q stored as PERLU_TINJAUAN (GEMINI_API_KEY not configured)", faq.Question)
+			fmt.Printf("seed faq %q stored as PERLU_TINJAUAN (GEMINI_API_KEY not configured)\n", faq.Question)
 		}
 
 		if err := db.Create(&faq).Error; err != nil {
-			log.Warnf("failed to seed faq %q: %v", faq.Question, err)
+			fmt.Printf("failed to seed faq %q: %v\n", faq.Question, err)
 		}
 	}
 
@@ -618,7 +618,7 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	if gemini != nil {
 		var pending []entity.Faq
 		if err := db.Where("embedding IS NULL").Find(&pending).Error; err != nil {
-			log.Warnf("failed to load unembedded faqs: %v", err)
+			fmt.Printf("failed to load unembedded faqs: %v\n", err)
 			pending = nil
 		}
 		keepReview := ctodFaqQuestionsNeedingReview()
@@ -638,16 +638,16 @@ func seedFaqs(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 				updates["status"] = entity.FaqActive
 			}
 			if err := db.Model(&entity.Faq{}).Where("id = ?", pending[i].ID).Updates(updates).Error; err != nil {
-				log.Warnf("failed to backfill faq embedding %q: %v", pending[i].Question, err)
+				fmt.Printf("failed to backfill faq embedding %q: %v\n", pending[i].Question, err)
 			} else if _, keep := keepReview[pending[i].Question]; keep {
-				log.Infof("seed faq %q embedded (kept PERLU_TINJAUAN by seed)", pending[i].Question)
+				fmt.Printf("seed faq %q embedded (kept PERLU_TINJAUAN by seed)\n", pending[i].Question)
 			} else {
-				log.Infof("seed faq %q embedded and activated", pending[i].Question)
+				fmt.Printf("seed faq %q embedded and activated\n", pending[i].Question)
 			}
 		}
 	}
 
-	log.Info("default faqs are available")
+	fmt.Println("default faqs are available")
 }
 
 func quickChatCategoryID(db *gorm.DB, name string) *uuid.UUID {

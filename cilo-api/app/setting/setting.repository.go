@@ -1,7 +1,6 @@
 package setting
 
 import (
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -17,14 +16,12 @@ type SettingRepository interface {
 }
 
 type settingRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewSettingRepository(log *logrus.Logger, db *gorm.DB) SettingRepository {
+func NewSettingRepository(db *gorm.DB) SettingRepository {
 	return &settingRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

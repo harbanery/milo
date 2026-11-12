@@ -204,6 +204,13 @@ NEXT_PUBLIC_APP_NAME=Cilo
    di `cilo-api/docs/postman_collection.json` — `GET /v1/mobile/welcome`
    mengembalikan sapaan dari nama depan fullname ("ARIF RACHMAN" →
    "Halo, Arif! 👋").
+
+   > Semua endpoint versi juga terdaftar under prefix `/api/v1` sesuai URL pada
+   > spesifikasi DROID.md (mis. `POST /api/v1/chat/messages`), dengan handler
+   > yang sama: `/api/v1/...` ≡ `/v1/...`. Klien Flutter boleh memakai salah
+   > satunya. Cache jawaban chat berkunci `chat:ans:v<kb_version>:<hash>`; setiap
+   > dokumen yang menjadi AKTIF (worker ingest) maupun mutasi FAQ menaikkan
+   > `kb_version` dan menggugurkan cache lama seketika.
 8. (Opsional) Dokumentasi API: buka `https://api.domainmu.com/swagger`, atau impor
    `cilo-api/docs/postman_collection.json` ke Postman (set variabel `base_url`).
 

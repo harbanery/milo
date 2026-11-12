@@ -27,7 +27,9 @@ import (
 )
 
 const (
-	maxFileSize   = 25 << 20 // 25MB
+	// DROID.md §2B: unggah dokumen maksimal 10 MB (PDF, DOCX, XLSX, TXT).
+	// Paket Cloudinary Free juga membatasi unggahan raw di 10 MB.
+	maxFileSize   = 10 << 20 // 10MB
 	ingestQueue   = "queue:ingest"
 	documentsPath = "cilo/documents"
 )
@@ -85,7 +87,17 @@ func NewDocumentUseCase(
 
 // List handles GET /v1/admin/documents.
 func (u *documentUseCase) List(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "LIST DOCUMENTS"
+
 	page, pageSize := helper.GetPagination(c)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"search":      strings.TrimSpace(c.Query("search")),
+		"status":      strings.TrimSpace(c.Query("status")),
+		"category_id": strings.TrimSpace(c.Query("category_id")),
+		"page":        page,
+		"page_size":   pageSize,
+	})).Info("")
 
 	filter := DocumentFilter{
 		Search:   strings.TrimSpace(c.Query("search")),
@@ -96,6 +108,7 @@ func (u *documentUseCase) List(c *fiber.Ctx) error {
 	if categoryParam := strings.TrimSpace(c.Query("category_id")); categoryParam != "" {
 		categoryID, err := uuid.Parse(categoryParam)
 		if err != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "category_id tidak valid"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "category_id tidak valid")
 		}
 		filter.CategoryID = &categoryID
@@ -103,15 +116,22 @@ func (u *documentUseCase) List(c *fiber.Ctx) error {
 
 	documents, total, err := u.Repo.FindAll(filter)
 	if err != nil {
-		u.Log.Errorf("failed to list documents: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat dokumen")
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"total": total,
+		"items": len(documents),
+	})).Info("")
 	return helper.OKWithMeta(c, "ok", documents, helper.BuildMeta(page, pageSize, total))
 }
 
 // Create handles POST /v1/admin/documents (multipart).
 func (u *documentUseCase) Create(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "CREATE DOCUMENT"
+
 	request := CreateDocumentRequest{
 		Title:       strings.TrimSpace(c.FormValue("title")),
 		CategoryID:  strings.TrimSpace(c.FormValue("category_id")),
@@ -119,6 +139,7 @@ func (u *documentUseCase) Create(c *fiber.Ctx) error {
 		Description: strings.TrimSpace(c.FormValue("description")),
 	}
 	if request.Title == "" {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Judul dokumen wajib diisi"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Judul dokumen wajib diisi")
 	}
 	if request.Version == "" {
@@ -127,43 +148,58 @@ func (u *documentUseCase) Create(c *fiber.Ctx) error {
 
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "File wajib diunggah"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "File wajib diunggah")
 	}
 	if fileHeader.Size <= 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "File kosong"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "File kosong")
 	}
 	if fileHeader.Size > maxFileSize {
-		return fiber.NewError(fiber.StatusBadRequest, "Ukuran file maksimal 25MB")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Ukuran file maksimal 10MB"))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "Ukuran file maksimal 10MB")
 	}
 
 	extension := strings.ToLower(strings.TrimPrefix(filepath.Ext(fileHeader.Filename), "."))
 	if !allowedExtensions[extension] {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Ekstensi file tidak diizinkan"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Ekstensi file tidak diizinkan (pdf, doc, docx, xls, xlsx, txt)")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"title":     request.Title,
+		"category":  request.CategoryID,
+		"version":   request.Version,
+		"file_name": fileHeader.Filename,
+		"file_size": fileHeader.Size,
+	})).Info("")
 
 	var categoryID *uuid.UUID
 	if request.CategoryID != "" {
 		parsed, err := uuid.Parse(request.CategoryID)
 		if err != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "category_id tidak valid"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "category_id tidak valid")
 		}
 		var count int64
 		if err := u.DB.Model(&entity.Category{}).Where("id = ?", parsed).Count(&count).Error; err != nil {
-			u.Log.Errorf("failed to verify category: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memverifikasi kategori")
 		}
 		if count == 0 {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Kategori tidak ditemukan"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Kategori tidak ditemukan")
 		}
 		categoryID = &parsed
 	}
 
 	if u.Cloudinary == nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusServiceUnavailable, "Cloudinary belum dikonfigurasi"))).Warn("")
 		return fiber.NewError(fiber.StatusServiceUnavailable, "Cloudinary belum dikonfigurasi")
 	}
 
 	file, err := fileHeader.Open()
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Gagal membaca file"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Gagal membaca file")
 	}
 	defer func() {
@@ -172,7 +208,7 @@ func (u *documentUseCase) Create(c *fiber.Ctx) error {
 
 	upload, err := u.Cloudinary.UploadDocument(c.Context(), fileHeader.Filename, file, fileHeader.Size)
 	if err != nil {
-		u.Log.Errorf("failed to upload document: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		// Surface the provider's own reason (e.g. "File size too large. The
 		// maximum is 10485760 bytes") instead of a generic failure, so the
 		// admin knows the storage plan rejected the file — not the app.
@@ -209,16 +245,16 @@ func (u *documentUseCase) Create(c *fiber.Ctx) error {
 		UploadedBy:     uploadedBy,
 	}
 	if err := u.Repo.Create(document); err != nil {
-		u.Log.Errorf("failed to create document: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan dokumen")
 	}
 
 	if err := u.Repo.CreateIngestJob(document.ID); err != nil {
-		u.Log.Warnf("failed to record ingest job for document %s: %v", document.ID, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
 	}
 
 	if err := u.pushIngestJob(document.ID, "ingest"); err != nil {
-		u.Log.Errorf("failed to enqueue ingest job for document %s: %v", document.ID, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleKnowledgeBase, "create_document", document.ID.String(), entity.AuditResultSuccess, map[string]any{
@@ -227,44 +263,60 @@ func (u *documentUseCase) Create(c *fiber.Ctx) error {
 		"folder":    documentsPath,
 	})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", toDocumentData(u, document))).Info("")
 	return helper.Created(c, "Dokumen berhasil diunggah", toDocumentData(u, document))
 }
 
 // GetByID handles GET /v1/admin/documents/:id.
 func (u *documentUseCase) GetByID(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "GET DOCUMENT"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID dokumen tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID dokumen tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id})).Info("")
 
 	document, err := u.Repo.FindByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Dokumen tidak ditemukan")
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", toDocumentData(u, document))).Info("")
 	return helper.OK(c, "ok", toDocumentData(u, document))
 }
 
 // Update handles PUT /v1/admin/documents/:id (no file upload).
 func (u *documentUseCase) Update(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "UPDATE DOCUMENT"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID dokumen tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID dokumen tidak valid")
 	}
 
 	request := new(UpdateDocumentRequest)
 	if err := c.BodyParser(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id, "body": request})).Info("")
 
 	document, err := u.Repo.FindByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Dokumen tidak ditemukan")
 	}
 
 	if request.Title != nil {
 		title := strings.TrimSpace(*request.Title)
 		if title == "" {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Judul tidak boleh kosong"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Judul tidak boleh kosong")
 		}
 		document.Title = title
@@ -275,6 +327,7 @@ func (u *documentUseCase) Update(c *fiber.Ctx) error {
 	if request.Version != nil {
 		version := strings.TrimSpace(*request.Version)
 		if version == "" {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Versi tidak boleh kosong"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Versi tidak boleh kosong")
 		}
 		document.Version = version
@@ -286,14 +339,16 @@ func (u *documentUseCase) Update(c *fiber.Ctx) error {
 		} else {
 			parsed, err := uuid.Parse(categoryParam)
 			if err != nil {
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "category_id tidak valid"))).Warn("")
 				return fiber.NewError(fiber.StatusBadRequest, "category_id tidak valid")
 			}
 			var count int64
 			if err := u.DB.Model(&entity.Category{}).Where("id = ?", parsed).Count(&count).Error; err != nil {
-				u.Log.Errorf("failed to verify category: %v", err)
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 				return fiber.NewError(fiber.StatusInternalServerError, "Gagal memverifikasi kategori")
 			}
 			if count == 0 {
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Kategori tidak ditemukan"))).Warn("")
 				return fiber.NewError(fiber.StatusBadRequest, "Kategori tidak ditemukan")
 			}
 			document.CategoryID = &parsed
@@ -301,7 +356,7 @@ func (u *documentUseCase) Update(c *fiber.Ctx) error {
 	}
 
 	if err := u.Repo.Save(document); err != nil {
-		u.Log.Errorf("failed to update document %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan dokumen")
 	}
 
@@ -309,31 +364,38 @@ func (u *documentUseCase) Update(c *fiber.Ctx) error {
 		"title": document.Title,
 	})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", toDocumentData(u, document))).Info("")
 	return helper.OK(c, "Dokumen berhasil diperbarui", toDocumentData(u, document))
 }
 
 // Delete handles DELETE /v1/admin/documents/:id.
 func (u *documentUseCase) Delete(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "DELETE DOCUMENT"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID dokumen tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID dokumen tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id})).Info("")
 
 	document, err := u.Repo.FindByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Dokumen tidak ditemukan")
 	}
 
 	if document.S3Key != "" && u.Cloudinary != nil {
 		resourceType := cloudinaryResourceType(fileExtension(document))
 		if err := u.Cloudinary.DestroyAsset(c.Context(), document.S3Key, resourceType); err != nil {
-			u.Log.Errorf("failed to destroy cloudinary asset for document %s: %v", id, err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus file dari Cloudinary")
 		}
 	}
 
 	if err := u.Repo.Delete(id); err != nil {
-		u.Log.Errorf("failed to delete document %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus dokumen")
 	}
 
@@ -341,38 +403,45 @@ func (u *documentUseCase) Delete(c *fiber.Ctx) error {
 		"title": document.Title,
 	})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"id": id})).Info("")
 	return helper.OK(c, "Dokumen berhasil dihapus", nil)
 }
 
 // Reindex handles POST /v1/admin/documents/:id/reindex.
 func (u *documentUseCase) Reindex(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "REINDEX DOCUMENT"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID dokumen tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID dokumen tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id})).Info("")
 
 	document, err := u.Repo.FindByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Dokumen tidak ditemukan")
 	}
 
 	if err := u.Repo.DeleteChunksByDocumentID(id); err != nil {
-		u.Log.Errorf("failed to delete chunks for document %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus chunk lama")
 	}
 
 	if err := u.DB.Model(&entity.Document{}).Where("id = ?", id).
 		Update("status", entity.DocumentPending).Error; err != nil {
-		u.Log.Errorf("failed to reset document status %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memperbarui status dokumen")
 	}
 
 	if err := u.Repo.CreateIngestJob(id); err != nil {
-		u.Log.Warnf("failed to record reindex job for document %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
 	}
 
 	if err := u.pushIngestJob(id, "reindex"); err != nil {
-		u.Log.Errorf("failed to enqueue reindex job for document %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal mengantrean pekerjaan reindex")
 	}
 
@@ -380,6 +449,10 @@ func (u *documentUseCase) Reindex(c *fiber.Ctx) error {
 		"title": document.Title,
 	})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"document_id": id.String(),
+		"status":      entity.DocumentPending,
+	})).Info("")
 	return helper.OK(c, "Dokumen berhasil diantrean untuk index ulang", fiber.Map{
 		"document_id": id.String(),
 		"status":      entity.DocumentPending,

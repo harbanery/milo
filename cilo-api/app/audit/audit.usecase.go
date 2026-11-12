@@ -88,6 +88,9 @@ func normalizeResult(status string) string {
 
 // Record writes an audit entry, deriving the actor from request claims.
 func (u *auditUseCase) Record(c *fiber.Ctx, module string, action string, targetID string, status string, detail map[string]any) {
+	sessionID := helper.GenerateSessionID()
+	logModule := "RECORD AUDIT"
+
 	entry := buildAuditEntry(c, module, action, targetID, status, detail)
 
 	if claims := middleware.GetClaims(c); claims != nil {
@@ -97,22 +100,28 @@ func (u *auditUseCase) Record(c *fiber.Ctx, module string, action string, target
 	}
 
 	if err := u.Repo.Create(&entry); err != nil {
-		u.Log.Errorf("failed to write audit log %s/%s: %v", module, action, err)
+		u.Log.WithFields(helper.LogFields(sessionID, logModule, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 	}
 }
 
 // RecordAdmin writes an audit entry with an explicit admin actor.
 func (u *auditUseCase) RecordAdmin(c *fiber.Ctx, adminID uuid.UUID, module string, action string, targetID string, status string, detail map[string]any) {
+	sessionID := helper.GenerateSessionID()
+	logModule := "RECORD AUDIT"
+
 	entry := buildAuditEntry(c, module, action, targetID, status, detail)
 	entry.UserID = &adminID
 
 	if err := u.Repo.Create(&entry); err != nil {
-		u.Log.Errorf("failed to write audit log %s/%s: %v", module, action, err)
+		u.Log.WithFields(helper.LogFields(sessionID, logModule, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 	}
 }
 
 // List handles GET /v1/admin/audit-logs with filters and pagination.
 func (u *auditUseCase) List(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "LIST AUDIT LOG"
+
 	page, pageSize := helper.GetPagination(c)
 
 	filter := AuditFilter{
@@ -125,10 +134,18 @@ func (u *auditUseCase) List(c *fiber.Ctx) error {
 	if filter.Result == "" {
 		filter.Result = c.Query("status")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"module":    filter.Module,
+		"action":    filter.Action,
+		"result":    filter.Result,
+		"page":      page,
+		"page_size": pageSize,
+	})).Info("")
 
 	if start := c.Query("start"); start != "" {
 		parsed, ok := parseTimeParam(start)
 		if !ok {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Parameter start tidak valid"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Parameter start tidak valid (gunakan YYYY-MM-DD atau RFC3339)")
 		}
 		filter.StartTime = parsed
@@ -136,6 +153,7 @@ func (u *auditUseCase) List(c *fiber.Ctx) error {
 	if end := c.Query("end"); end != "" {
 		parsed, ok := parseTimeParam(end)
 		if !ok {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Parameter end tidak valid"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Parameter end tidak valid (gunakan YYYY-MM-DD atau RFC3339)")
 		}
 		if len(end) == len("2006-01-02") {
@@ -147,10 +165,14 @@ func (u *auditUseCase) List(c *fiber.Ctx) error {
 
 	entries, total, err := u.Repo.FindAll(filter)
 	if err != nil {
-		u.Log.Errorf("failed to list audit logs: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat audit log")
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"total": total,
+		"items": len(entries),
+	})).Info("")
 	return helper.OKWithMeta(c, "ok", entries, helper.BuildMeta(page, pageSize, total))
 }
 

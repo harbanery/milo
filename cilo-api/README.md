@@ -45,6 +45,10 @@ fatal error when it is unavailable), AutoMigrates the 14 DROID.md tables in sche
 
 Envelope: `{success, message, data, meta}`.
 
+> Semua endpoint versi ini juga terdaftar under prefix `/api/v1` (URL pada
+> spesifikasi DROID.md, mis. `POST /api/v1/chat/messages` untuk klien Flutter),
+> dengan handler yang sama: `https://<host>/api/v1/...` ≡ `https://<host>/v1/...`.
+
 **Public**
 
 - `GET /health`, `GET /version`

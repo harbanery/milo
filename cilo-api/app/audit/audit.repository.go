@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -14,14 +13,12 @@ type AuditRepository interface {
 }
 
 type auditRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewAuditRepository(log *logrus.Logger, db *gorm.DB) AuditRepository {
+func NewAuditRepository(db *gorm.DB) AuditRepository {
 	return &auditRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

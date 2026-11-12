@@ -2,7 +2,6 @@ package conversation
 
 import (
 	"github.com/google/uuid"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -17,14 +16,12 @@ type ConversationRepository interface {
 }
 
 type conversationRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewConversationRepository(log *logrus.Logger, db *gorm.DB) ConversationRepository {
+func NewConversationRepository(db *gorm.DB) ConversationRepository {
 	return &conversationRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

@@ -40,7 +40,8 @@ const DOCUMENT_STATUS_OPTIONS: SelectOption[] = [
   { value: "GAGAL", label: "Gagal" },
 ];
 
-const MAX_FILE_SIZE = 25 * 1024 * 1024;
+// DROID.md: unggah dokumen maksimal 10 MB (PDF, DOCX, XLSX, TXT).
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 function documentCategoryName(document: DocumentItem): string {
   return document.category?.name ?? document.category_name ?? "-";
@@ -156,7 +157,7 @@ export function DocumentsSection() {
     setUploadError(null);
     if (selected && selected.size > MAX_FILE_SIZE) {
       setFile(null);
-      setUploadError("Ukuran berkas maksimal 25 MB.");
+      setUploadError("Ukuran berkas maksimal 10 MB.");
       return;
     }
     setFile(selected);
@@ -396,7 +397,7 @@ export function DocumentsSection() {
       <Modal
         open={uploadOpen}
         title="Unggah Dokumen"
-        description="PDF, DOC, DOCX, XLS, XLSX, atau TXT hingga 25 MB."
+        description="PDF, DOC, DOCX, XLS, XLSX, atau TXT hingga 10 MB."
         onClose={closeUploadModal}
         footer={
           <>

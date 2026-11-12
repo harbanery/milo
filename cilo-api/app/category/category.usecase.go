@@ -49,32 +49,50 @@ func NewCategoryUseCase(
 
 // List handles GET /v1/admin/categories.
 func (u *categoryUseCase) List(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "LIST CATEGORY"
+
 	page, pageSize := helper.GetPagination(c)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"page":      page,
+		"page_size": pageSize,
+	})).Info("")
 
 	categories, total, err := u.Repo.FindAll(CategoryFilter{Page: page, PageSize: pageSize})
 	if err != nil {
-		u.Log.Errorf("failed to list categories: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat kategori")
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"total": total,
+		"items": len(categories),
+	})).Info("")
 	return helper.OKWithMeta(c, "ok", categories, helper.BuildMeta(page, pageSize, total))
 }
 
 // Create handles POST /v1/admin/categories.
 func (u *categoryUseCase) Create(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "CREATE CATEGORY"
+
 	request := new(CreateCategoryRequest)
 	if err := c.BodyParser(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
 	if err := u.Validate.Struct(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", request)).Info("")
 
 	name := strings.TrimSpace(request.Name)
 	if taken, err := u.Repo.ExistsByName(strings.ToLower(name), uuid.Nil); err != nil {
-		u.Log.Errorf("failed to check category name: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
 	} else if taken {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Nama kategori sudah digunakan"))).Warn("")
 		return fiber.NewError(fiber.StatusConflict, "Nama kategori sudah digunakan")
 	}
 
@@ -82,20 +100,22 @@ func (u *categoryUseCase) Create(c *fiber.Ctx) error {
 	if code == "" {
 		generated, err := u.Repo.NextCode()
 		if err != nil {
-			u.Log.Errorf("failed to generate category code: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat kode kategori")
 		}
 		code = generated
 	}
 	if taken, err := u.Repo.ExistsByCode(strings.ToLower(code), uuid.Nil); err != nil {
-		u.Log.Errorf("failed to check category code: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
 	} else if taken {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Kode kategori sudah digunakan"))).Warn("")
 		return fiber.NewError(fiber.StatusConflict, "Kode kategori sudah digunakan")
 	}
 
 	status, err := normalizeStatus(request.Status)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Status harus AKTIF atau NONAKTIF"))).Warn("")
 		return err
 	}
 
@@ -113,56 +133,73 @@ func (u *categoryUseCase) Create(c *fiber.Ctx) error {
 	}
 
 	if err := u.Repo.Create(category); err != nil {
-		u.Log.Errorf("failed to create category: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleSettings, "create_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", category)).Info("")
 	return helper.Created(c, "Kategori berhasil dibuat", category)
 }
 
 // GetByID handles GET /v1/admin/categories/:id.
 func (u *categoryUseCase) GetByID(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "GET CATEGORY"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID kategori tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id})).Info("")
 
 	category, err := u.Repo.FindByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Kategori tidak ditemukan")
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", category)).Info("")
 	return helper.OK(c, "ok", category)
 }
 
 // Update handles PUT /v1/admin/categories/:id.
 func (u *categoryUseCase) Update(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "UPDATE CATEGORY"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID kategori tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
 	}
 
 	request := new(UpdateCategoryRequest)
 	if err := c.BodyParser(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id, "body": request})).Info("")
 
 	category, err := u.Repo.FindByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Kategori tidak ditemukan")
 	}
 
 	if request.Name != nil {
 		name := strings.TrimSpace(*request.Name)
 		if name == "" {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Nama kategori tidak boleh kosong"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Nama kategori tidak boleh kosong")
 		}
 		if taken, err := u.Repo.ExistsByName(strings.ToLower(name), category.ID); err != nil {
-			u.Log.Errorf("failed to check category name: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 			return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
 		} else if taken {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Nama kategori sudah digunakan"))).Warn("")
 			return fiber.NewError(fiber.StatusConflict, "Nama kategori sudah digunakan")
 		}
 		category.Name = name
@@ -171,9 +208,10 @@ func (u *categoryUseCase) Update(c *fiber.Ctx) error {
 		code := strings.TrimSpace(*request.Code)
 		if code != "" {
 			if taken, err := u.Repo.ExistsByCode(strings.ToLower(code), category.ID); err != nil {
-				u.Log.Errorf("failed to check category code: %v", err)
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 				return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
 			} else if taken {
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Kode kategori sudah digunakan"))).Warn("")
 				return fiber.NewError(fiber.StatusConflict, "Kode kategori sudah digunakan")
 			}
 		}
@@ -203,67 +241,83 @@ func (u *categoryUseCase) Update(c *fiber.Ctx) error {
 	if request.Status != nil {
 		status, err := normalizeStatus(*request.Status)
 		if err != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Status harus AKTIF atau NONAKTIF"))).Warn("")
 			return err
 		}
 		category.Status = status
 	}
 
 	if err := u.Repo.Save(category); err != nil {
-		u.Log.Errorf("failed to update category %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleSettings, "update_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", category)).Info("")
 	return helper.OK(c, "Kategori berhasil diperbarui", category)
 }
 
 // Delete handles DELETE /v1/admin/categories/:id. Categories referenced by
 // documents or FAQs are protected with 409.
 func (u *categoryUseCase) Delete(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "DELETE CATEGORY"
+
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID kategori tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"id": id})).Info("")
 
 	category, err := u.Repo.FindByID(id)
 	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Kategori tidak ditemukan")
 	}
 
 	documentCount, err := u.Repo.CountDocuments(id)
 	if err != nil {
-		u.Log.Errorf("failed to count documents for category %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memeriksa dokumen kategori")
 	}
 	if documentCount > 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Kategori masih digunakan oleh dokumen"))).Warn("")
 		return fiber.NewError(fiber.StatusConflict, "Kategori masih digunakan oleh dokumen dan tidak dapat dihapus")
 	}
 
 	faqCount, err := u.Repo.CountFaqs(id)
 	if err != nil {
-		u.Log.Errorf("failed to count faqs for category %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memeriksa FAQ kategori")
 	}
 	if faqCount > 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusConflict, "Kategori masih digunakan oleh FAQ"))).Warn("")
 		return fiber.NewError(fiber.StatusConflict, "Kategori masih digunakan oleh FAQ dan tidak dapat dihapus")
 	}
 
 	if err := u.Repo.Delete(id); err != nil {
-		u.Log.Errorf("failed to delete category %s: %v", id, err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus kategori")
 	}
 
 	u.Audit.Record(c, entity.AuditModuleSettings, "delete_category", id.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"id": id})).Info("")
 	return helper.OK(c, "Kategori berhasil dihapus", nil)
 }
 
 // PortalContacts handles public GET /v1/portal/contacts.
 func (u *categoryUseCase) PortalContacts(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "PORTAL CONTACTS"
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
+
 	categories, err := u.Repo.ListActiveContacts()
 	if err != nil {
-		u.Log.Errorf("failed to list contact categories: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat kartu kontak")
 	}
 
@@ -283,6 +337,7 @@ func (u *categoryUseCase) PortalContacts(c *fiber.Ctx) error {
 		})
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"items": len(contacts)})).Info("")
 	return helper.OK(c, "ok", contacts)
 }
 

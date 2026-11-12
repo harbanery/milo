@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
@@ -47,7 +48,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	// Cloudinary client (optional: document upload reports 503 when missing).
 	cloudinaryClient, err := helper.NewCloudinaryClient(config.Config.GetString("cloudinary_url"))
 	if err != nil {
-		config.Log.Warnf("cloudinary disabled: %v", err)
+		fmt.Printf("cloudinary disabled: %v\n", err)
 	}
 
 	// Gemini client for chat RAG. Two LLMs (DROID.md): LLM-1 generative
@@ -61,34 +62,34 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 		config.Config.GetString("gemini_embedding_model"),
 	)
 	if config.Config.GetString("gemini_api_key") == "" {
-		config.Log.Warn("GEMINI_API_KEY is empty: chat answers will be limited to the fallback flow")
+		fmt.Println("GEMINI_API_KEY is empty: chat answers will be limited to the fallback flow")
 	}
 	if config.Config.GetString("gemini_embedding_api_key") == "" {
-		config.Log.Info("GEMINI_EMBEDDING_API_KEY is empty: LLM-2 (embedding) reuses GEMINI_API_KEY")
+		fmt.Println("GEMINI_EMBEDDING_API_KEY is empty: LLM-2 (embedding) reuses GEMINI_API_KEY")
 	}
 
 	// Shared repositories.
-	auditRepository := audit.NewAuditRepository(config.Log, config.DB)
-	settingRepository := setting.NewSettingRepository(config.Log, config.DB)
+	auditRepository := audit.NewAuditRepository(config.DB)
+	settingRepository := setting.NewSettingRepository(config.DB)
 
 	// AUTH MODULE
-	authRepository := auth.NewAuthRepository(config.Log, config.DB)
+	authRepository := auth.NewAuthRepository(config.DB)
 	auditUseCase := audit.NewAuditUseCase(config.Log, auditRepository)
 	authUseCase := auth.NewAuthUseCase(config.Log, config.Validate, config.Config, authRepository, config.Redis, auditUseCase)
 	authHandler := auth.NewAuthHandler(authUseCase)
 
 	// DOCUMENT MODULE
-	documentRepository := document.NewDocumentRepository(config.Log, config.DB)
+	documentRepository := document.NewDocumentRepository(config.DB)
 	documentUseCase := document.NewDocumentUseCase(config.DB, config.Log, config.Validate, config.Config, documentRepository, config.Redis, cloudinaryClient, auditUseCase)
 	documentHandler := document.NewDocumentHandler(documentUseCase)
 
 	// FAQ MODULE
-	faqRepository := faq.NewFaqRepository(config.Log, config.DB)
-	faqUseCase := faq.NewFaqUseCase(config.DB, config.Log, config.Validate, faqRepository, geminiClient, auditUseCase)
+	faqRepository := faq.NewFaqRepository(config.DB)
+	faqUseCase := faq.NewFaqUseCase(config.DB, config.Log, config.Validate, faqRepository, geminiClient, config.Redis, auditUseCase)
 	faqHandler := faq.NewFaqHandler(faqUseCase)
 
 	// CONVERSATION MODULE
-	conversationRepository := conversation.NewConversationRepository(config.Log, config.DB)
+	conversationRepository := conversation.NewConversationRepository(config.DB)
 	conversationUseCase := conversation.NewConversationUseCase(config.Log, conversationRepository)
 	conversationHandler := conversation.NewConversationHandler(conversationUseCase)
 
@@ -96,12 +97,12 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	auditHandler := audit.NewAuditHandler(auditUseCase)
 
 	// CATEGORY MODULE
-	categoryRepository := category.NewCategoryRepository(config.Log, config.DB)
+	categoryRepository := category.NewCategoryRepository(config.DB)
 	categoryUseCase := category.NewCategoryUseCase(config.DB, config.Log, config.Validate, categoryRepository, auditUseCase)
 	categoryHandler := category.NewCategoryHandler(categoryUseCase)
 
 	// QUICK CHAT MODULE
-	quickChatRepository := quickchat.NewQuickChatRepository(config.Log, config.DB)
+	quickChatRepository := quickchat.NewQuickChatRepository(config.DB)
 	quickChatUseCase := quickchat.NewQuickChatUseCase(config.DB, config.Log, config.Validate, quickChatRepository, auditUseCase)
 	quickChatHandler := quickchat.NewQuickChatHandler(quickChatUseCase)
 
@@ -110,17 +111,17 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	settingHandler := setting.NewSettingHandler(settingUseCase)
 
 	// DASHBOARD MODULE
-	dashboardRepository := dashboard.NewDashboardRepository(config.Log, config.DB)
+	dashboardRepository := dashboard.NewDashboardRepository(config.DB)
 	dashboardUseCase := dashboard.NewDashboardUseCase(config.Log, dashboardRepository, config.Redis)
 	dashboardHandler := dashboard.NewDashboardHandler(dashboardUseCase)
 
 	// NOTIFICATION MODULE (DROID.md admin menu 5: Audit Log & Notifikasi)
-	notificationRepository := notification.NewNotificationRepository(config.Log, config.DB)
+	notificationRepository := notification.NewNotificationRepository(config.DB)
 	notificationUseCase := notification.NewNotificationUseCase(config.Log, config.Validate, notificationRepository)
 	notificationHandler := notification.NewNotificationHandler(notificationUseCase)
 
 	// CHAT MODULE
-	chatRepository := chat.NewChatRepository(config.Log, config.DB)
+	chatRepository := chat.NewChatRepository(config.DB)
 	chatUseCase := chat.NewChatUseCase(config.DB, config.Log, config.Validate, config.Config, chatRepository, config.Redis, geminiClient, cloudinaryClient, settingRepository)
 	chatHandler := chat.NewChatHandler(chatUseCase)
 
@@ -138,7 +139,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 			ingest.RunLoop(workerCtx, config.Redis, ingestService, config.Log)
 		}()
 	} else {
-		config.Log.Info("ingest worker disabled (INGEST_WORKER_ENABLED=false)")
+		fmt.Println("ingest worker disabled (INGEST_WORKER_ENABLED=false)")
 		close(workerDone)
 	}
 	stopIngestWorker = func() {

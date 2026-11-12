@@ -2,7 +2,6 @@ package category
 
 import (
 	"github.com/google/uuid"
-	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -24,14 +23,12 @@ type CategoryRepository interface {
 }
 
 type categoryRepository struct {
-	Log *logrus.Logger
-	DB  *gorm.DB
+	DB *gorm.DB
 }
 
-func NewCategoryRepository(log *logrus.Logger, db *gorm.DB) CategoryRepository {
+func NewCategoryRepository(db *gorm.DB) CategoryRepository {
 	return &categoryRepository{
-		Log: log,
-		DB:  db,
+		DB: db,
 	}
 }
 

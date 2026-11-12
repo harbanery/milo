@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -22,7 +23,7 @@ func NewRedisConfig(viper *viper.Viper, log *logrus.Logger) *redis.Client {
 
 	_, err = client.Ping(ctx).Result()
 	if err != nil {
-		log.Warnf("could not connect to Redis: %v (continuing, some features will retry at runtime)", err)
+		fmt.Printf("could not connect to Redis: %v (continuing, some features will retry at runtime)\n", err)
 	}
 
 	return client
