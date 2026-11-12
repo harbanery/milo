@@ -10,6 +10,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
@@ -29,6 +30,15 @@ const (
 	answerCacheTTL    = 600 * time.Second
 	vectorSearchLimit = 6
 	faqSearchLimit    = 3
+	// contextChunkLimit caps how many above-threshold document chunks feed
+	// LLM-1's context (DROID.md fix-list: citation dokumen akurat). The
+	// response still carries exactly ONE citation â€” the best chunk
+	// (DROID.md chat items 1-2).
+	contextChunkLimit = 4
+	// keywordChunkScore is the nominal similarity of a keyword-rescued
+	// chunk that did not surface in the vector results (see
+	// keywordChunkMatch).
+	keywordChunkScore = 0.5
 	historyLimit      = 100
 	// detailWindow is the fixed message window of the cursor-paginated
 	// conversation detail (DROID.md item 2: 10 messages per load; the
@@ -73,7 +83,7 @@ type chatUseCase struct {
 
 // NewChatUseCase wires the chat flow. Threshold/timeout/page_size come from
 // the Redis-backed settings copy injected per request by the setting
-// middleware (DROID.md fix-list) — no direct system_settings reads here.
+// middleware (DROID.md fix-list) â€” no direct system_settings reads here.
 func NewChatUseCase(
 	db *gorm.DB,
 	log *logrus.Logger,
@@ -99,7 +109,7 @@ func NewChatUseCase(
 // Welcome handles GET /v1/portal/welcome and GET /v1/mobile/welcome
 // (DROID.md): the opening messages of a new conversation and the quick-chat
 // chips, both served by the backend (not a "/salam" command). The greeting
-// addresses the requester by first name: "ARIF RACHMAN" -> "Halo, Arif! 👋".
+// addresses the requester by first name: "ARIF RACHMAN" -> "Halo, Arif! ðŸ‘‹".
 func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "WELCOME CHAT"
@@ -174,7 +184,7 @@ func (u *chatUseCase) groupQuickChats(chats []entity.QuickChat) []QuickChatGroup
 	// Real categories stay listed even when they currently hold no quick
 	// chats (DROID.md seed "Peraturan Perusahaan", item 4: the chip must
 	// still appear so picking it opens the topic invitation and the user
-	// directly asks — answered with document citations). Only the synthetic
+	// directly asks â€” answered with document citations). Only the synthetic
 	// empty "Lainnya" bucket is dropped so it never renders a chip.
 	result := make([]QuickChatGroup, 0, len(groups))
 	for _, group := range groups {
@@ -196,7 +206,7 @@ func greetName(name string) string {
 
 // Topic reply copies (DROID.md conversations item 1): picking a quick-chat
 // CATEGORY chip sends the category NAME through POST /v1/chat (no separate
-// topic route); the answer is two bubbles — a greeting naming the topic,
+// topic route); the answer is two bubbles â€” a greeting naming the topic,
 // then either a "Kamu dapat menanyakan ... :" bubble carrying the category's
 // quick chats (rendered as chips) or, when the category has no quick chats,
 // an open invitation with text only. The exchange IS persisted (user bubble
@@ -269,7 +279,7 @@ func (u *chatUseCase) buildTopicBubbles(user *entity.User, category *entity.Quic
 // replyTopic serves the topic reply of a quick-chat CATEGORY pick through
 // POST /v1/chat (DROID.md conversations item 1) and persists the exchange:
 // the user bubble (category name) is already saved by SendMessage; here the
-// bot reply is stored (source SHORTCUT — an instant template answer) and the
+// bot reply is stored (source SHORTCUT â€” an instant template answer) and the
 // conversation stats advance, exactly like a shortcut reply.
 func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, user *entity.User, category *entity.QuickChatCategory) error {
 	bubbles, answer := u.buildTopicBubbles(user, category)
@@ -394,7 +404,7 @@ var allowedChatImageMimes = map[string]bool{
 
 // parseChatRequest reads the inbound chat message. JSON bodies carry
 // text-only messages; multipart/form-data bodies may attach one image
-// (field "image") plus optional text (field "message") — DROID.md chat
+// (field "image") plus optional text (field "message") â€” DROID.md chat
 // upload image.
 func (u *chatUseCase) parseChatRequest(c *fiber.Ctx) (string, *string, *chatImage, error) {
 	contentType := string(c.Request().Header.ContentType())
@@ -508,7 +518,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	}
 
 	// DROID.md fix-list: threshold/timeout dibaca dari salinan settings
-	// Redis yang diinjeksi middleware per request — tanpa query DB.
+	// Redis yang diinjeksi middleware per request â€” tanpa query DB.
 	settings := helper.GetAppSettings(c)
 
 	// Link the message to the quick chat it came from (DROID.md item 11):
@@ -554,7 +564,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 	// DROID.md conversations item 1: a message equal to a quick-chat
 	// CATEGORY name (what the category chip sends) is answered with the
-	// topic bubbles and persisted — it flows through POST /v1/chat, not a
+	// topic bubbles and persisted â€” it flows through POST /v1/chat, not a
 	// separate topic route. "Lainnya" (case-insensitive) addresses the
 	// synthetic bucket of uncategorized quick chats.
 	if image == nil {
@@ -571,7 +581,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 	// DROID.md chat item 3: after a reply with citations has been shown, a
 	// follow-up that is out of context but NOT very random ("terima kasih",
-	// "ada lagi selain time management?") is still ANSWERED — briefly, by
+	// "ada lagi selain time management?") is still ANSWERED â€” briefly, by
 	// LLM-1, without retrieved context and without citations. Very random
 	// questions ("tau nama saya?", "bagaimana dengan cuti" tanpa bahasan
 	// cuti di knowledge base) keep the normal flow and fall back.
@@ -590,11 +600,14 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		// bypassed (DROID.md chat upload image).
 		answer, err = u.generateImageAnswer(c.Context(), settings, message, image)
 		if err != nil {
+			// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak lagi
+			// memutus request â€” chat menjawab dengan fallback error saja
+			// dan pertukaran pesan tetap tersimpan normal.
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-			return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
+			answer = u.buildErrorFallback()
 		}
 	} else {
-		// DROID.md §2A: kunci cache = hash pertanyaan + versi pengetahuan
+		// DROID.md Â§2A: kunci cache = hash pertanyaan + versi pengetahuan
 		// (kb_version). Versi naik setiap dokumen AKTIF (worker ingest) atau
 		// mutasi FAQ, sehingga cache lama otomatis tidak terbaca lagi.
 		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(message))
@@ -602,10 +615,15 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		if !hit {
 			answer, err = u.generateAnswer(c.Context(), settings, message)
 			if err != nil {
+				// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
+				// lagi memutus request â€” chat menjawab dengan fallback error
+				// saja. Fallback error TIDAK di-cache: kegagalannya
+				// transien, pertanyaan yang sama pantas dicoba lagi.
 				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-				return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
+				answer = u.buildErrorFallback()
+			} else {
+				u.writeAnswerCache(context.Background(), cacheKey, answer)
 			}
-			u.writeAnswerCache(context.Background(), cacheKey, answer)
 		} else {
 			// DROID.md source enum: a cached reply is always tagged CACHE.
 			answer.Source = entity.SourceCache
@@ -772,12 +790,17 @@ func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer c
 	}
 }
 
-// selectRetrieval picks the single citation/context source for an answer
-// (DROID.md chat items 1-2): exactly ONE FAQ OR ONE document chunk — the
-// candidate with the HIGHER match score. FAQ status drives eligibility
-// (item 1): AKTIF and PERLU_TINJAUAN FAQs are searched, so the winning FAQ
-// may be either status; NONAKTIF FAQs are never searched, which leaves the
-// citations coming fully from documents.
+// selectRetrieval picks the retrieval result for an answer (DROID.md chat
+// items 1-2): the response carries exactly ONE citation â€” the best FAQ OR
+// the best document chunk, whichever scores higher. FAQ status drives
+// eligibility (item 1): AKTIF and PERLU_TINJAUAN FAQs are searched, so the
+// winning FAQ may be either status; NONAKTIF FAQs are never searched, which
+// leaves the citations coming fully from documents.
+//
+// DROID.md fix-list (citation dokumen akurat): on the document path LLM-1
+// receives up to contextChunkLimit above-threshold chunks as context â€” the
+// caller keeps only the best chunk as the citation. When the FAQ wins, its
+// answer is self-contained and the chunks stay out of the context.
 func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold float64) ([]VectorResult, []FaqVectorResult) {
 	var bestFAQ *FaqVectorResult
 	for i := range faqs {
@@ -798,15 +821,117 @@ func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold fl
 		}
 	}
 
-	// One citation: the higher-scoring kind wins; ties prefer the FAQ.
 	selectedFaqs := []FaqVectorResult{}
 	selectedChunks := []VectorResult{}
 	if bestFAQ != nil && (bestChunk == nil || bestFAQ.Score >= bestChunk.Score) {
 		selectedFaqs = append(selectedFaqs, *bestFAQ)
-	} else if bestChunk != nil {
-		selectedChunks = append(selectedChunks, *bestChunk)
+		return selectedChunks, selectedFaqs
+	}
+	for i := range chunks {
+		if len(selectedChunks) >= contextChunkLimit {
+			break
+		}
+		if chunks[i].Score*100 >= threshold {
+			selectedChunks = append(selectedChunks, chunks[i])
+		}
 	}
 	return selectedChunks, selectedFaqs
+}
+
+// keywordStopwords keeps common Indonesian question words out of the
+// keyword rescue terms â€” only distinctive terms may rescue a chunk.
+var keywordStopwords = map[string]struct{}{
+	"yang": {}, "dengan": {}, "untuk": {}, "tentang": {}, "bagaimana": {},
+	"kenapa": {}, "mengapa": {}, "apakah": {}, "apa": {}, "siapa": {},
+	"kapan": {}, "dimana": {}, "mana": {}, "bisa": {}, "boleh": {},
+	"harus": {}, "saya": {}, "aku": {}, "anda": {}, "kamu": {}, "kami": {},
+	"tolong": {}, "jangan": {}, "kalau": {}, "jika": {}, "atau": {},
+	"juga": {}, "sudah": {}, "belum": {}, "akan": {}, "sedang": {},
+	"saat": {}, "ketika": {}, "masih": {}, "adalah": {}, "itu": {},
+	"ini": {}, "tersebut": {}, "dari": {}, "pada": {}, "kepada": {},
+	"oleh": {}, "sebagai": {}, "gimana": {}, "mohon": {}, "kasih": {},
+	"terima": {}, "halo": {}, "hai": {}, "hello": {}, "cilo": {},
+	"chatbot": {}, "tanya": {}, "sekarang": {}, "nanti": {}, "lagi": {},
+	"maafkan": {}, "permisi": {}, "adakah": {}, "apabila": {}, "serta": {},
+}
+
+// keywordTerms extracts the distinctive lowercase terms of a question for
+// the keyword rescue (>=4 chars, stopwords dropped, deduped, max 6).
+func keywordTerms(message string) []string {
+	fields := strings.FieldsFunc(strings.ToLower(message), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	seen := map[string]struct{}{}
+	terms := []string{}
+	for _, field := range fields {
+		if len(field) < 4 {
+			continue
+		}
+		if _, stop := keywordStopwords[field]; stop {
+			continue
+		}
+		if _, dup := seen[field]; dup {
+			continue
+		}
+		seen[field] = struct{}{}
+		terms = append(terms, field)
+		if len(terms) >= 6 {
+			break
+		}
+	}
+	return terms
+}
+
+// keywordChunkMatch rescues exact-term questions the embedding similarity
+// missed (DROID.md fix-list: citation dokumen belum akurat): when the vector
+// search surfaced nothing above the threshold but the question carries a
+// distinctive term that literally appears in an AKTIF document chunk, that
+// chunk becomes the single context/citation. A single short (4-5 char) term
+// is not enough â€” either two distinct terms or one long (>=6 char) term
+// must hit. Chunks that also appear in the vector results keep their real
+// similarity score; the rest carry the nominal keywordChunkScore.
+func (u *chatUseCase) keywordChunkMatch(message string, vectorChunks []VectorResult) *VectorResult {
+	terms := keywordTerms(message)
+	if len(terms) == 0 {
+		return nil
+	}
+	rows, err := u.Repo.SearchDocumentChunks(terms, 10)
+	if err != nil {
+		u.Log.Warnf("keyword chunk search failed: %v", err)
+		return nil
+	}
+
+	vectorScores := map[uuid.UUID]float64{}
+	for _, chunk := range vectorChunks {
+		vectorScores[chunk.ID] = chunk.Score
+	}
+
+	var best *VectorResult
+	bestWeight := 0
+	for i := range rows {
+		content := strings.ToLower(rows[i].Content + " " + rows[i].DocumentTitle)
+		weight, longest := 0, 0
+		for _, term := range terms {
+			if strings.Contains(content, term) {
+				weight++
+				if len(term) > longest {
+					longest = len(term)
+				}
+			}
+		}
+		if weight == 0 || (weight < 2 && longest < 6) {
+			continue
+		}
+		if weight > bestWeight || (weight == bestWeight && best != nil && len(rows[i].Content) < len(best.Content)) {
+			rows[i].Score = keywordChunkScore
+			if score, ranked := vectorScores[rows[i].ID]; ranked {
+				rows[i].Score = score
+			}
+			best = &rows[i]
+			bestWeight = weight
+		}
+	}
+	return best
 }
 
 // generateAnswer runs the RAG pipeline (DROID.md): embed the question with
@@ -837,10 +962,19 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		}
 	}
 
-	// DROID.md chat items 1-2: exactly ONE citation — the best-scoring FAQ
+	// DROID.md chat items 1-2: exactly ONE citation â€” the best-scoring FAQ
 	// (AKTIF/PERLU_TINJAUAN) or the best document chunk; see
 	// selectRetrieval.
 	matchedChunks, matchedFaqs := selectRetrieval(chunks, faqs, threshold)
+
+	// DROID.md fix-list (citation dokumen belum akurat): bila kemiripan
+	// vektor tidak melolohkan chunk apa pun namun pertanyaan memuat istilah
+	// yang harfiah ada di dokumen AKTIF, chunk itu tetap dipakai.
+	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
+		if rescued := u.keywordChunkMatch(message, chunks); rescued != nil {
+			matchedChunks = []VectorResult{*rescued}
+		}
+	}
 
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
 		return u.buildFallbackAnswer(message)
@@ -858,8 +992,12 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		return cachedAnswer{}, fmt.Errorf("gemini generateContent failed: %w", err)
 	}
 
-	citations := make([]CitationData, 0, len(matchedChunks)+len(matchedFaqs))
-	for _, chunk := range matchedChunks {
+	// Exactly ONE citation even though the context may hold several chunks
+	// (DROID.md chat items 1-2): the best chunk plus the winning FAQ (at
+	// most one of them).
+	citations := make([]CitationData, 0, 2)
+	if len(matchedChunks) > 0 {
+		chunk := matchedChunks[0]
 		citations = append(citations, CitationData{
 			SourceType:      "document",
 			SourceID:        chunk.ID.String(),
@@ -921,7 +1059,7 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 // optional text). When text is present it still drives the vector search
 // (FAQ first per DROID.md), and the matched context plus the image go to
 // LLM-1 together; without text (or without matches) the model answers from
-// the image alone. Fallback bubbles do not apply here — the image itself
+// the image alone. Fallback bubbles do not apply here â€” the image itself
 // gives the model something to answer.
 func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.AppSettings, message string, image *chatImage) (cachedAnswer, error) {
 	threshold := float64(settings.Threshold)
@@ -946,8 +1084,15 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 				faqs = results
 			}
 			// Same selection rules as the text path (DROID.md chat items
-			// 1-2: exactly ONE citation — the best FAQ or the best chunk).
+			// 1-2: exactly ONE citation â€” the best FAQ or the best chunk).
 			matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
+			// DROID.md fix-list (citation dokumen belum akurat): the
+			// keyword rescue applies to the image path too.
+			if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
+				if rescued := u.keywordChunkMatch(message, chunks); rescued != nil {
+					matchedChunks = []VectorResult{*rescued}
+				}
+			}
 		}
 	}
 
@@ -965,8 +1110,12 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		return cachedAnswer{}, fmt.Errorf("gemini multimodal generateContent failed: %w", err)
 	}
 
-	citations := make([]CitationData, 0, len(matchedChunks)+len(matchedFaqs))
-	for _, chunk := range matchedChunks {
+	// Exactly ONE citation even though the context may hold several chunks
+	// (DROID.md chat items 1-2): the best chunk plus the winning FAQ (at
+	// most one of them).
+	citations := make([]CitationData, 0, 2)
+	if len(matchedChunks) > 0 {
+		chunk := matchedChunks[0]
 		citations = append(citations, CitationData{
 			SourceType:      "document",
 			SourceID:        chunk.ID.String(),
@@ -1102,8 +1251,8 @@ func renderQuickChatHint(template string, quickChats []entity.QuickChat) string 
 // for plain-text clients.
 // Conversational follow-up detection (DROID.md chat item 3): short
 // courtesy/acknowledgment/continuation messages that are out of context but
-// NOT very random — e.g. "terima kasih", "oke", "ada lagi selain time
-// management?" — are answered by LLM-1 without retrieved context and without
+// NOT very random â€” e.g. "terima kasih", "oke", "ada lagi selain time
+// management?" â€” are answered by LLM-1 without retrieved context and without
 // citations (only once the conversation already showed a cited reply). Very
 // random questions match neither list and keep the fallback flow.
 var conversationalFollowUpTokens = map[string]struct{}{
@@ -1125,8 +1274,8 @@ var conversationalFollowUpPhrases = []string{
 
 // isConversationalFollowUp reports whether the message is a mild
 // conversational follow-up: normalized to lowercase letters/spaces, at most
-// 60 characters, and either a short (≤ 4 words) message containing a known
-// token or a ≤ 10-word message containing a known phrase. Longer or
+// 60 characters, and either a short (â‰¤ 4 words) message containing a known
+// token or a â‰¤ 10-word message containing a known phrase. Longer or
 // question-like messages never match, so real knowledge questions ("bagaimana
 // dengan cuti", "tau nama saya") keep the retrieval flow.
 func isConversationalFollowUp(message string) bool {
@@ -1161,8 +1310,8 @@ func isConversationalFollowUp(message string) bool {
 
 // conversationalSystemInstruction guides LLM-1 for the mild follow-ups
 // (DROID.md chat item 3): no document context is attached, so the reply is a
-// short, warm, conversational answer — acknowledging thanks, or offering the
-// available quick-chat topics — without inventing policy details.
+// short, warm, conversational answer â€” acknowledging thanks, or offering the
+// available quick-chat topics â€” without inventing policy details.
 const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian internal. " +
 	"Pengguna mengirim pesan basa-basi atau pertanyaan lanjutan di luar dokumen " +
 	"(misalnya berterima kasih, menyepakati, atau menanyakan topik apa lagi yang tersedia). " +
@@ -1191,56 +1340,84 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	genCtx, cancel := context.WithTimeout(c.Context(), timeout)
 	defer cancel()
 
-	answer, err := u.Gemini.GenerateAnswer(genCtx, conversationalSystemInstruction, prompt, 0.5, 256)
-	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-		return fiber.NewError(fiber.StatusBadGateway, "Gagal menghasilkan jawaban, silakan coba lagi")
+	generated, genErr := u.Gemini.GenerateAnswer(genCtx, conversationalSystemInstruction, prompt, 0.5, 256)
+	reply := cachedAnswer{Answer: generated, Answered: true, Source: entity.SourceRAG, Bubbles: textBubbles(generated)}
+	if genErr != nil {
+		// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak lagi
+		// memutus request â€” balas dengan fallback error saja dan tetap
+		// simpan pertukarannya sebagai unanswered.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, genErr))).Error("")
+		reply = u.buildErrorFallback()
 	}
 
 	assistantMessage := &entity.Message{
 		ConversationID: conversation.ID,
 		Sender:         entity.SenderBot,
-		Text:           answer,
-		Source:         entity.SourceRAG,
-		Confidence:     0,
-		Unanswered:     false,
+		Text:           reply.Answer,
+		Source:         reply.Source,
+		Confidence:     reply.Confidence,
+		Unanswered:     !reply.Answered,
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
 	}
 
-	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, false); err != nil {
+	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, !reply.Answered); err != nil {
 		u.Log.Warnf("failed to update unanswered flag: %v", err)
 	}
-	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, true); err != nil {
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, reply.Answered); err != nil {
 		u.Log.Warnf("failed to update conversation stats: %v", err)
 	}
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"conversation_id": conversation.ID.String(),
-		"source":          entity.SourceRAG,
+		"source":          reply.Source,
 		"follow_up":       true,
 	})).Info("")
 	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
 		ConversationID: conversation.ID.String(),
 		MessageID:      assistantMessage.ID.String(),
 		Sender:         entity.SenderBot,
-		Answer:         answer,
-		Text:           answer,
-		Answered:       true,
-		Unanswered:     false,
-		Source:         entity.SourceRAG,
-		Confidence:     0,
-		Bubbles:        textBubbles(answer),
+		Answer:         reply.Answer,
+		Text:           reply.Answer,
+		Answered:       reply.Answered,
+		Unanswered:     !reply.Answered,
+		Source:         reply.Source,
+		Confidence:     reply.Confidence,
+		Bubbles:        reply.Bubbles,
 		Citations:      []CitationData{},
 		CreatedAt:      assistantMessage.CreatedAt,
 	})
 }
 
-func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) {
-	apology := fmt.Sprintf(fallbackApologyFormat, strings.TrimSpace(message))
+// geminiFailureApology is the DROID.md fix-list copy for a Gemini failure
+// (502/timeout): the fallback error bubble names the failure instead of
+// claiming the data is missing.
+const geminiFailureApology = "Mohon maaf ya, Bpk/Ibu. ðŸ™ Cilo sedang kesulitan menghubungi pusat pengetahuan sekarang. Silakan coba kirimkan pertanyaannya beberapa saat lagi."
 
+func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) {
+	subject := strings.TrimSpace(message)
+	if subject == "" {
+		subject = "gambar yang Anda kirim"
+	}
+	return u.buildFallbackWithApology(fmt.Sprintf(fallbackApologyFormat, subject))
+}
+
+// buildErrorFallback serves the structured fallback layout when LLM-1 itself
+// fails (DROID.md fix-list: error 502 Gemini â†’ chat fallback error saja).
+// Like every unanswered fallback it carries NO citations, and it is never
+// written to the answer cache â€” the failure is transient.
+func (u *chatUseCase) buildErrorFallback() cachedAnswer {
+	fallback, _ := u.buildFallbackWithApology(geminiFailureApology)
+	return fallback
+}
+
+// buildFallbackWithApology assembles the four-part fallback layout (DROID.md
+// item 1): apology, quick-chat hint, quick-chat block, contact card. The
+// answer is unanswered, so per the DROID.md fix-list it carries NO
+// citations â€” the contact card stays available on its own bubble.
+func (u *chatUseCase) buildFallbackWithApology(apology string) (cachedAnswer, error) {
 	quickChats := []entity.QuickChat{}
 	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
 		quickChats = list
@@ -1270,22 +1447,13 @@ func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) 
 	}
 	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: contactHint, Contact: contactCard})
 
-	citations := []CitationData{}
-	if contactCard != nil {
-		citations = append(citations, CitationData{
-			SourceType: "contact",
-			Title:      contactCard.CategoryName,
-			Snippet:    strings.TrimSpace(contactCard.Description + " — " + contactCard.Phone),
-		})
-	}
-
 	answer := cachedAnswer{
 		Answer:      apology + "\n\n" + renderQuickChatHint(fallbackQuickChatHint, quickChats) + "\n\n" + contactHint,
 		Answered:    false,
 		Source:      entity.SourceFallback,
 		Confidence:  0,
 		Bubbles:     bubbles,
-		Citations:   citations,
+		Citations:   []CitationData{},
 		ContactCard: contactCard,
 	}
 
@@ -1341,7 +1509,7 @@ func (u *chatUseCase) toCitations(messageID uuid.UUID, answer cachedAnswer) []en
 		}
 		if item.SourceType == "faq" {
 			// DROID.md item 3: a FAQ citation has no document title, so the
-			// FAQ question is frozen in the title column — without it the
+			// FAQ question is frozen in the title column â€” without it the
 			// replayed citation renders blank ("tidak muncul title"). The
 			// column is varchar(255), so long questions are cut.
 			row.DocumentTitle = helper.Truncate(item.Title, 255)
@@ -1368,7 +1536,7 @@ func withCitations(data []CitationData) []CitationData {
 }
 
 // ListConversations handles GET /v1/chat/conversations and
-// GET /v1/mobile/conversations (DROID.md: paginated for infinite scroll —
+// GET /v1/mobile/conversations (DROID.md: paginated for infinite scroll â€”
 // `page` query param; page_size comes from system_settings via the setting
 // middleware, standard meta envelope).
 func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
@@ -1476,12 +1644,12 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 }
 
 // GetConversation handles GET /v1/chat/conversations/:id and
-// GET /v1/mobile/conversations/:id (DROID.md item 2: cursor pagination —
+// GET /v1/mobile/conversations/:id (DROID.md item 2: cursor pagination â€”
 // the page/page_size params are taken out in favor of the optional
 // `last_message_id` param). Messages are returned in ascending order in a
 // fixed window of 10: an empty cursor loads the 10 NEWEST messages, and
 // passing the OLDEST loaded message's id loads the 10 messages strictly
-// older than it — a stable (created_at, id) window immune to the offset
+// older than it â€” a stable (created_at, id) window immune to the offset
 // shifts caused by messages arriving mid-scroll. Clients detect the top of
 // the history by a short window (fewer than 10 rows).
 func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
@@ -1555,7 +1723,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 
 	// Item 3 (download path): the citation URL is not frozen in
 	// message_citations, so resolve each document citation's chunk back to
-	// its document's live file_url — history replay keeps a working
+	// its document's live file_url â€” history replay keeps a working
 	// "Buka dokumen" link like the live chat.
 	chunkIDs := make([]uuid.UUID, 0, len(citations))
 	for _, citation := range citations {
@@ -1593,6 +1761,12 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		if messageCitations == nil {
 			messageCitations = []CitationData{}
 		}
+		// DROID.md fix-list: jawaban unanswered (fallback) tidak membawa
+		// citation â€” riwayat pun menyaringnya untuk balasan lama yang
+		// masih menyimpan citation kontak.
+		if message.Sender == entity.SenderBot && message.Unanswered {
+			messageCitations = []CitationData{}
+		}
 		messageFeedback := ""
 		if feedback, rated := feedbacks[message.ID]; rated {
 			messageFeedback = feedback.Rating
@@ -1615,7 +1789,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 
 	// DROID.md conversations item 2: the transcript opens with the welcome
 	// (greeting + intro). The welcome is never stored, so it is synthesized
-	// whenever the loaded window reaches the very first stored message — the
+	// whenever the loaded window reaches the very first stored message â€” the
 	// newest window of a short conversation and the oldest page of a long
 	// one both show it above the opening exchange.
 	if len(messages) > 0 {
@@ -1811,7 +1985,7 @@ func citationToData(citation entity.MessageCitation) CitationData {
 // history replay matches the live chat layout. For a fallback reply the full
 // four-part layout is rebuilt (DROID.md item 1): apology, quick-chat hint
 // (labels as inline links), the quick-chat block, then the contact bubble
-// carrying the contact card (item 10 — history detail shows the same contact
+// carrying the contact card (item 10 â€” history detail shows the same contact
 // card as live chat).
 func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []CitationData, conversationID uuid.UUID) []Bubble {
 	if message.Sender == entity.SenderUser {

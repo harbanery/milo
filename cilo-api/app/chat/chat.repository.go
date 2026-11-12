@@ -56,6 +56,13 @@ type ChatRepository interface {
 	ListFeedbacksByMessageIDs(messageIDs []uuid.UUID) (map[uuid.UUID]entity.Feedback, error)
 
 	VectorSearch(embedding pgvector.Vector, limit int) ([]VectorResult, error)
+	// SearchDocumentChunks is the keyword rescue for document retrieval
+	// (DROID.md fix-list: citation dokumen belum akurat): when the vector
+	// search lands nothing above the threshold, chunks of AKTIF documents
+	// whose content or title literally contains one of the question terms
+	// are still candidates. Score stays 0 here — the caller re-uses the
+	// real vector score when the chunk also appears in the vector results.
+	SearchDocumentChunks(terms []string, limit int) ([]VectorResult, error)
 	// FaqVectorSearch finds the closest embedded FAQs restricted to the
 	// given statuses (DROID.md chat item 1): AKTIF + PERLU_TINJAUAN are
 	// searched — a reviewed FAQ answers alone, a needs-review FAQ is backed
@@ -317,6 +324,28 @@ func (r *chatRepository) VectorSearch(embedding pgvector.Vector, limit int) ([]V
 		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL
 		ORDER BY c.embedding <=> ?
 		LIMIT ?`, embedding, embedding, limit).Scan(&results).Error
+	return results, err
+}
+
+// SearchDocumentChunks implements ChatRepository.SearchDocumentChunks.
+func (r *chatRepository) SearchDocumentChunks(terms []string, limit int) ([]VectorResult, error) {
+	results := []VectorResult{}
+	if len(terms) == 0 {
+		return results, nil
+	}
+	patterns := make([]string, 0, len(terms))
+	for _, term := range terms {
+		patterns = append(patterns, "%"+helper.EscapeLike(term)+"%")
+	}
+	err := r.DB.Raw(`
+		SELECT c.id, c.document_id, c.chunk_index, c.page_number, c.bab, c.pasal, c.content,
+		       d.title AS document_title, d.version AS document_version,
+		       d.file_url AS document_url, d.category_id, 0.0 AS score
+		FROM cilo.document_chunks c
+		JOIN cilo.documents d ON d.id = c.document_id
+		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL
+		  AND (c.content ILIKE ANY(?) OR d.title ILIKE ANY(?))
+		LIMIT ?`, patterns, patterns, limit).Scan(&results).Error
 	return results, err
 }
 
