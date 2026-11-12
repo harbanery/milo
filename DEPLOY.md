@@ -133,6 +133,22 @@ CORS_ORIGINS=https://admin.domainmu.com,https://portal.domainmu.com
 > `gemini-2.5-flash-lite` bisa dihentikan Google sewaktu-waktu; bila itu terjadi
 > chat gagal dengan `gemini error 404 NOT_FOUND`. Cek model aktif di
 > https://ai.google.dev/gemini-api/docs/models
+>
+> **Blokir wilayah:** log `gemini error 400 FAILED_PRECONDITION: User location
+> is not supported for the API use` berarti IP/region server VPS berada di luar
+> area yang dilayani generativelanguage.googleapis.com. Chat tidak error —
+> Cilo menjawab dengan fallback khusus ("Layanan AI belum dapat diakses dari
+> lokasi/jaringan Anda…", fix-list DROID.md) dan pintasan quick chat instan
+> tetap hidup. **Langkah pertama (fix-list DROID.md): set timezone kontainer
+> ke `Asia/Jakarta`** — Dockerfile cilo-api/cilo-admin/cilo-portal sudah
+> membakar `ENV TZ=Asia/Jakarta` (+ paket `tzdata`), dan `docker-compose.yml`
+> ikut mengeset `TZ` pada postgres/redis. Di Dokploy, pastikan juga lewat
+> **Configuration → Environment Variables**: tambah `TZ=Asia/Jakarta` pada
+> aplikasi cilo-api (dan kedua frontend), lalu **Redeploy** — verifikasi di
+> log: timestamp kini WIB. Bila error lokasi masih muncul setelah TZ WIB,
+> solusi permanennya beda lapisan: jalankan cilo-api dari region yang
+> didukung (mis. Singapore/Japan/US), atau ganti ke API key/project Google
+> Cloud yang mengizinkan wilayah Anda.
 
 6. (Opsional) Healthcheck: path `/health`.
 7. Deploy. Cek log: harus muncul migrasi + `ingest worker loop started`

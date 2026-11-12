@@ -14,7 +14,10 @@ RUN npm run build
 
 FROM node:22-alpine AS runner
 WORKDIR /app
-ENV NODE_ENV=production PORT=3082 HOSTNAME=0.0.0.0
+# DROID.md fix-list: timezone kontainer Asia/Jakarta (respons terhadap error
+# Gemini "User location is not supported" — identitas wilayah konsisten WIB).
+RUN apk add --no-cache tzdata
+ENV NODE_ENV=production PORT=3082 HOSTNAME=0.0.0.0 TZ=Asia/Jakarta
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public

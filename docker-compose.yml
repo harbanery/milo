@@ -10,6 +10,8 @@ services:
       POSTGRES_USER: cilo
       POSTGRES_PASSWORD: cilo
       POSTGRES_DB: postgredevdb
+      # DROID.md fix-list: timezone konsisten Asia/Jakarta di semua kontainer.
+      TZ: Asia/Jakarta
     ports:
       - "5432:5432"
     volumes:
@@ -24,6 +26,8 @@ services:
     image: redis:7-alpine
     container_name: cilo-redis
     command: ["redis-server", "--appendonly", "yes"]
+    environment:
+      TZ: Asia/Jakarta
     ports:
       - "6379:6379"
     volumes:

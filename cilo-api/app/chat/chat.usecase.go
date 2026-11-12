@@ -604,7 +604,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 			// memutus request â€” chat menjawab dengan fallback error saja
 			// dan pertukaran pesan tetap tersimpan normal.
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-			answer = u.buildErrorFallback()
+			answer = u.buildErrorFallbackFor(err)
 		}
 	} else {
 		// DROID.md Â§2A: kunci cache = hash pertanyaan + versi pengetahuan
@@ -620,7 +620,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 				// saja. Fallback error TIDAK di-cache: kegagalannya
 				// transien, pertanyaan yang sama pantas dicoba lagi.
 				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-				answer = u.buildErrorFallback()
+				answer = u.buildErrorFallbackFor(err)
 			} else {
 				u.writeAnswerCache(context.Background(), cacheKey, answer)
 			}
@@ -1366,7 +1366,7 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		// memutus request â€” balas dengan fallback error saja dan tetap
 		// simpan pertukarannya sebagai unanswered.
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, genErr))).Error("")
-		reply = u.buildErrorFallback()
+		reply = u.buildErrorFallbackFor(genErr)
 	}
 
 	assistantMessage := &entity.Message{
@@ -1413,7 +1413,7 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 // geminiFailureApology is the DROID.md fix-list copy for a Gemini failure
 // (502/timeout): the fallback error bubble names the failure instead of
 // claiming the data is missing.
-const geminiFailureApology = "Mohon maaf ya, Bpk/Ibu. ðŸ™ Cilo sedang kesulitan menghubungi pusat pengetahuan sekarang. Silakan coba kirimkan pertanyaannya beberapa saat lagi."
+const geminiFailureApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Cilo sedang kesulitan menghubungi pusat pengetahuan sekarang. Silakan coba kirimkan pertanyaannya beberapa saat lagi."
 
 func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) {
 	subject := strings.TrimSpace(message)
@@ -1430,6 +1430,25 @@ func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) 
 func (u *chatUseCase) buildErrorFallback() cachedAnswer {
 	fallback, _ := u.buildFallbackWithApology(geminiFailureApology)
 	return fallback
+}
+
+// geminiLocationUnsupportedApology answers the Gemini 400 FAILED_PRECONDITION
+// "User location is not supported for the API use" rejection (DROID.md
+// fix-list): the network/region is outside the AI provider's supported area,
+// so retrying will not help — point the user to quick chats and the SDM
+// contact instead.
+const geminiLocationUnsupportedApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Layanan AI Cilo belum dapat diakses dari lokasi/jaringan Anda saat ini — wilayahnya belum didukung oleh penyedia AI. Silakan manfaatkan Quick Chat berikut, atau hubungi tim SDM untuk pertanyaan yang memerlukan jawaban langsung."
+
+// buildErrorFallbackFor picks the right error fallback for a failed LLM-1
+// call: the dedicated location-unsupported copy when the Gemini rejection is
+// regional (retrying cannot fix it), otherwise the generic transient
+// failure copy.
+func (u *chatUseCase) buildErrorFallbackFor(err error) cachedAnswer {
+	if helper.IsGeminiLocationUnsupported(err) {
+		fallback, _ := u.buildFallbackWithApology(geminiLocationUnsupportedApology)
+		return fallback
+	}
+	return u.buildErrorFallback()
 }
 
 // buildFallbackWithApology assembles the four-part fallback layout (DROID.md

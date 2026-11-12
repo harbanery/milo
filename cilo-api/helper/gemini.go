@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -150,6 +151,26 @@ type GeminiError struct {
 
 func (e *GeminiError) Error() string {
 	return fmt.Sprintf("gemini error %d %s: %s", e.Code, e.Status, e.Message)
+}
+
+// IsGeminiLocationUnsupported reports whether err is the Gemini rejection
+// "400 FAILED_PRECONDITION: User location is not supported for the API use"
+// — the caller's region/network lies outside the area the AI provider
+// serves, so retrying the request will NOT help (DROID.md fix-list). The
+// chat flow answers with a dedicated location fallback for this case
+// instead of the transient "coba beberapa saat lagi" copy.
+func IsGeminiLocationUnsupported(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *GeminiError
+	if errors.As(err, &apiErr) {
+		return apiErr.Code == http.StatusBadRequest &&
+			(strings.EqualFold(apiErr.Status, "FAILED_PRECONDITION") ||
+				strings.Contains(strings.ToLower(apiErr.Message), "user location is not supported"))
+	}
+	// Safety net for chains where the typed error was flattened to text.
+	return strings.Contains(err.Error(), "User location is not supported for the API use")
 }
 
 // qualifiedModel prefixes a bare model name with "models/" as the REST API
