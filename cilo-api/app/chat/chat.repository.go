@@ -19,6 +19,14 @@ type ChatRepository interface {
 	CreateConversation(conversation *entity.Conversation) error
 	NextConversationCode() (string, error)
 	UpdateConversationStats(id uuid.UUID, addMessages int, answered bool) error
+	// UpdateConversationTopic stores the once-generated opening-discussion
+	// label (DROID.md fix-list: history message = pembahasan awal, bukan
+	// kategori).
+	UpdateConversationTopic(id uuid.UUID, topic string) error
+	// UpdateConversationCategory records the discussed knowledge category of
+	// the latest cited answer (DROID.md fix-list: history title = kategori
+	// yang sedang dibahas).
+	UpdateConversationCategory(id uuid.UUID, categoryID uuid.UUID) error
 
 	CreateMessage(message *entity.Message) error
 	MarkUserMessageUnanswered(id uuid.UUID, unanswered bool) error
@@ -173,6 +181,21 @@ func (r *chatRepository) UpdateConversationStats(id uuid.UUID, addMessages int, 
 		"total_messages": gorm.Expr("total_messages + ?", addMessages),
 		"status":         status,
 	}).Error
+}
+
+// UpdateConversationTopic stores the once-generated opening-discussion label
+// (DROID.md fix-list history conversations: message = pembahasan awal).
+func (r *chatRepository) UpdateConversationTopic(id uuid.UUID, topic string) error {
+	return r.DB.Model(&entity.Conversation{}).Where("id = ?", id).
+		Update("topic", topic).Error
+}
+
+// UpdateConversationCategory records the discussed knowledge category of the
+// latest cited answer (DROID.md fix-list: history title = kategori yang
+// sedang dibahas). The latest cited category wins.
+func (r *chatRepository) UpdateConversationCategory(id uuid.UUID, categoryID uuid.UUID) error {
+	return r.DB.Model(&entity.Conversation{}).Where("id = ?", id).
+		Update("category_id", categoryID).Error
 }
 
 func (r *chatRepository) CreateMessage(message *entity.Message) error {
@@ -585,19 +608,22 @@ func (r *chatRepository) DeleteConversation(id uuid.UUID) error {
 }
 
 // FirstUserMessage is the opening USER message of a conversation plus its
-// quick-chat linkage (DROID.md item 11): when the message was a quick-chat
-// pick (quick_chat_id set), the history shows the quick-chat NAME instead of
-// the "/shortcut" text and the conversation is titled with the quick-chat
-// CATEGORY.
+// quick-chat linkage (DROID.md fix-list history conversations): the history
+// title is the discussed CATEGORY, and `message` is the opening discussion —
+// the quick-chat QUESTION for a chip pick, or the first user text that is
+// not a category-pick opener (SecondText covers the pick-then-ask flow).
 type FirstUserMessage struct {
 	Text                  string  `gorm:"column:text"`
 	QuickChatTitle        *string `gorm:"column:quick_chat_title"`
+	QuickChatMessage      *string `gorm:"column:quick_chat_message"`
 	QuickChatCategoryName *string `gorm:"column:quick_chat_category_name"`
+	SecondText            *string `gorm:"column:second_text"`
 }
 
 // FirstUserMessages returns the opening USER message context of each
-// conversation (text + quick-chat title/category via LEFT JOIN), used to
-// build the history rows (conversations has no title column).
+// conversation (first two user rows + quick-chat title/message/category via
+// LEFT JOIN), used to build the history rows (conversations carries no
+// title column; the topic label lives on conversations.topic).
 func (r *chatRepository) FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]FirstUserMessage, error) {
 	result := map[uuid.UUID]FirstUserMessage{}
 	if len(conversationIDs) == 0 {
@@ -608,18 +634,28 @@ func (r *chatRepository) FirstUserMessages(conversationIDs []uuid.UUID) (map[uui
 		ConversationID        uuid.UUID `gorm:"column:conversation_id"`
 		Text                  string    `gorm:"column:text"`
 		QuickChatTitle        *string   `gorm:"column:quick_chat_title"`
+		QuickChatMessage      *string   `gorm:"column:quick_chat_message"`
 		QuickChatCategoryName *string   `gorm:"column:quick_chat_category_name"`
+		SecondText            *string   `gorm:"column:second_text"`
 	}{}
 	err := r.DB.Raw(`
-		SELECT DISTINCT ON (m.conversation_id)
-		       m.conversation_id, m.text,
+		WITH user_messages AS (
+			SELECT id, conversation_id, text, quick_chat_id,
+			       ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY created_at ASC, id ASC) AS seq
+			FROM cilo.messages
+			WHERE sender = 'USER' AND conversation_id IN ?
+		)
+		SELECT f.conversation_id, f.text,
 		       qc.title AS quick_chat_title,
-		       qcc.name AS quick_chat_category_name
-		FROM cilo.messages m
-		LEFT JOIN cilo.quick_chats qc ON qc.id = m.quick_chat_id
+		       qc.message AS quick_chat_message,
+		       qcc.name AS quick_chat_category_name,
+		       s.text AS second_text
+		FROM user_messages f
+		LEFT JOIN user_messages s
+		       ON s.conversation_id = f.conversation_id AND s.seq = 2
+		LEFT JOIN cilo.quick_chats qc ON qc.id = f.quick_chat_id
 		LEFT JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id
-		WHERE m.sender = 'USER' AND m.conversation_id IN ?
-		ORDER BY m.conversation_id, m.created_at ASC, m.id ASC`, conversationIDs).Scan(&rows).Error
+		WHERE f.seq = 1`, conversationIDs).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -627,7 +663,9 @@ func (r *chatRepository) FirstUserMessages(conversationIDs []uuid.UUID) (map[uui
 		result[row.ConversationID] = FirstUserMessage{
 			Text:                  row.Text,
 			QuickChatTitle:        row.QuickChatTitle,
+			QuickChatMessage:      row.QuickChatMessage,
 			QuickChatCategoryName: row.QuickChatCategoryName,
+			SecondText:            row.SecondText,
 		}
 	}
 	return result, nil

@@ -15,8 +15,11 @@ Without air: `go run .` — the server listens on `:3081` (`APP_PORT`).
 On boot the service normalizes `DATABASE_URL`, runs `CREATE SCHEMA IF NOT EXISTS` +
 `CREATE EXTENSION IF NOT EXISTS vector` (pgvector is **required**: boot stops with a
 fatal error when it is unavailable), AutoMigrates the 14 DROID.md tables in schema
-`cilo`, and idempotently seeds the admin users row, the single `system_settings` row,
-4 categories, 2 quick chat categories, and 5 quick chats.
+`cilo`, and ensures the bootstrap rows exist (admin user + the single
+`system_settings` row; insert-only). The knowledge-base seed is taken out
+(DROID.md fix-list): boot never modifies or deletes existing data — categories,
+quick chats, FAQs, and documents are managed from the admin UI (ready-to-upload
+one-page guides live in the repo's `docs/knowledge/`).
 
 ## Environment
 

@@ -656,6 +656,19 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		u.Log.Warnf("failed to update conversation stats: %v", err)
 	}
 
+	// DROID.md fix-list (history conversations): catat kategori yang sedang
+	// dibahas dari sitasi jawaban (menjadi title riwayat)...
+	if answer.CategoryID != nil {
+		if err := u.Repo.UpdateConversationCategory(conversation.ID, *answer.CategoryID); err != nil {
+			u.Log.Warnf("failed to update conversation category: %v", err)
+		}
+	}
+	// ...dan sekali per percakapan, minta LLM-1 merangkum pembahasan awal
+	// menjadi label pendek (menjadi message riwayat, bukan nama kategori).
+	if conversation.Topic == "" {
+		u.generateConversationTopic(conversation, userMessage.Text, answer.Answer, settings)
+	}
+
 	response := ChatResponse{
 		ConversationID: conversation.ID.String(),
 		MessageID:      assistantMessage.ID.String(),
@@ -1042,6 +1055,9 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		Confidence: confidence,
 		Bubbles:    bubbles,
 		Citations:  citations,
+		// Discussed category of the cited context (DROID.md fix-list:
+		// history title = kategori yang sedang dibahas).
+		CategoryID: firstCategoryID(matchedChunks, matchedFaqs),
 	}, nil
 }
 
@@ -1157,6 +1173,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		Confidence: bestConfidence(matchedChunks, matchedFaqs),
 		Bubbles:    bubbles,
 		Citations:  citations,
+		// Discussed category of the cited context (DROID.md fix-list:
+		// history title = kategori yang sedang dibahas).
+		CategoryID: firstCategoryID(matchedChunks, matchedFaqs),
 	}, nil
 }
 
@@ -1535,6 +1554,53 @@ func withCitations(data []CitationData) []CitationData {
 	return data
 }
 
+// topicSystemInstruction guides LLM-1 to label the opening discussion of a
+// conversation (DROID.md fix-list history conversations): a short specific
+// noun phrase — never a generic category name.
+const topicSystemInstruction = "Kamu membuat label pendek untuk riwayat percakapan layanan kepegawaian. " +
+	"Balas HANYA labelnya: frasa benda dalam Bahasa Indonesia, maksimal 8 kata, tanpa tanda kutip, tanpa titik di akhir. " +
+	"Label harus menyebut topik SPESIFIK yang dibahas pesan pembuka pengguna, BUKAN nama kategori umum " +
+	"seperti \"Peraturan Perusahaan\", \"Time Management\", atau \"CTOD\"."
+
+// generateConversationTopic asks LLM-1 once per conversation for the opening
+// discussion label stored on conversations.topic — the history `message`
+// (DROID.md fix-list: pembahasan awal, bukan kategori). Best-effort: a
+// failure only warns and leaves the column empty, so history falls back to
+// the first substantive user question.
+func (u *chatUseCase) generateConversationTopic(conversation *entity.Conversation, question string, answer string, settings helper.AppSettings) {
+	if strings.TrimSpace(question) == "" || u.Config.GetString("gemini_api_key") == "" {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(settings.TimeoutSeconds)*time.Second)
+	defer cancel()
+	prompt := "Pesan pembuka pengguna: " + strings.TrimSpace(question) +
+		"\nJawaban singkat: " + helper.Truncate(answer, 400)
+	label, err := u.Gemini.GenerateAnswer(ctx, topicSystemInstruction, prompt, 0.3, 48)
+	if err != nil {
+		u.Log.Warnf("failed to generate conversation topic: %v", err)
+		return
+	}
+
+	label = sanitizeTopicLabel(label)
+	if label == "" {
+		return
+	}
+	if err := u.Repo.UpdateConversationTopic(conversation.ID, label); err != nil {
+		u.Log.Warnf("failed to store conversation topic: %v", err)
+		return
+	}
+	conversation.Topic = label
+}
+
+// sanitizeTopicLabel keeps the stored label one short clean line.
+func sanitizeTopicLabel(label string) string {
+	label = strings.Join(strings.Fields(label), " ")
+	label = strings.Trim(label, "\"'`“”‘’")
+	label = strings.TrimSuffix(label, ".")
+	return strings.TrimSpace(helper.Truncate(label, 120))
+}
+
 // ListConversations handles GET /v1/chat/conversations and
 // GET /v1/mobile/conversations (DROID.md: paginated for infinite scroll â€”
 // `page` query param; page_size comes from system_settings via the setting
@@ -1578,10 +1644,14 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		openings = map[uuid.UUID]FirstUserMessage{}
 	}
 
-	// Item 11: the history title is the quick-chat CATEGORY. Fallbacks:
-	// the matched document/FAQ category name (linked to a quick-chat tag by
-	// name, like the success-path quick-chat block), then the old truncated
-	// opening message when neither is known.
+	// DROID.md fix-list (history conversations): title = KATEGORI yang
+	// sedang dibahas — kategori pengetahuan dari sitasi jawaban
+	// (conversations.category_id, diperbarui tiap jawaban bersitasi), lalu
+	// kategori quick chat pembuka. message = PEMBAHASAN awal, BUKAN nama
+	// kategori — label topik LLM-1 (conversations.topic, dibuat sekali),
+	// bila belum ada: pertanyaan quick chat pembuka, atau teks pengguna
+	// pertama yang bukan pilihan kategori (pesan kedua dipakai bila pembuka
+	// adalah pilihan kategori).
 	tags := []entity.QuickChatCategory{}
 	if list, err := u.Repo.ListQuickChatCategories(); err == nil {
 		tags = list
@@ -1589,36 +1659,62 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		u.Log.Warnf("failed to list quick chat categories for history titles: %v", err)
 	}
 	categoryNames := map[uuid.UUID]string{}
+	categoryNameByID := func(id uuid.UUID) string {
+		if name, known := categoryNames[id]; known {
+			return name
+		}
+		name := ""
+		if category, err := u.Repo.FindCategoryByID(id); err == nil {
+			name = category.Name
+		}
+		categoryNames[id] = name
+		return name
+	}
+	isCategoryPick := func(text string) bool {
+		normalized := strings.ToLower(strings.TrimSpace(text))
+		if normalized == "" {
+			return false
+		}
+		if normalized == strings.ToLower(topicUncategorized) {
+			return true
+		}
+		for _, tag := range tags {
+			if strings.ToLower(strings.TrimSpace(tag.Name)) == normalized {
+				return true
+			}
+		}
+		return false
+	}
 
 	items := make([]ChatHistoryItem, 0, len(conversations))
 	for _, conversation := range conversations {
 		opening := openings[conversation.ID]
 
-		// `message` carries the old title value; a shortcut opening shows
-		// the quick-chat NAME, not "/tm-ringkas" (item 11).
-		message := opening.Text
-		if opening.QuickChatTitle != nil && *opening.QuickChatTitle != "" {
-			message = *opening.QuickChatTitle
+		title := ""
+		if conversation.CategoryID != nil {
+			title = categoryNameByID(*conversation.CategoryID)
+		}
+		if title == "" && opening.QuickChatCategoryName != nil {
+			title = *opening.QuickChatCategoryName
 		}
 
-		title := ""
-		if opening.QuickChatCategoryName != nil && *opening.QuickChatCategoryName != "" {
-			title = *opening.QuickChatCategoryName
-		} else if conversation.CategoryID != nil {
-			name, known := categoryNames[*conversation.CategoryID]
-			if !known {
-				if category, err := u.Repo.FindCategoryByID(*conversation.CategoryID); err == nil {
-					name = category.Name
-				}
-				categoryNames[*conversation.CategoryID] = name
+		message := strings.TrimSpace(conversation.Topic)
+		if message == "" {
+			if opening.QuickChatMessage != nil && strings.TrimSpace(*opening.QuickChatMessage) != "" {
+				message = *opening.QuickChatMessage
+			} else if !isCategoryPick(opening.Text) {
+				message = opening.Text
+			} else if opening.SecondText != nil {
+				message = *opening.SecondText
 			}
-			if name != "" {
-				for _, tag := range tags {
-					if tagNameMatchesCategory(tag.Name, name) {
-						title = tag.Name
-						break
-					}
-				}
+		}
+		if message == "" {
+			// Nothing substantive yet (e.g. the user only picked a category
+			// chip): describe the discussion without echoing the category.
+			if title != "" {
+				message = "Pembahasan umum seputar " + title
+			} else {
+				message = "Percakapan layanan kepegawaian"
 			}
 		}
 		if title == "" {

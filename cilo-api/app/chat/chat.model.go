@@ -98,6 +98,10 @@ type cachedAnswer struct {
 	Bubbles     []Bubble         `json:"bubbles"`
 	Citations   []CitationData   `json:"citations"`
 	ContactCard *ContactCardData `json:"contact_card,omitempty"`
+	// CategoryID is the knowledge category of the cited context
+	// (DROID.md fix-list history conversations: conversations.category_id
+	// tracks the discussed category so the history title is the category).
+	CategoryID *uuid.UUID `json:"category_id,omitempty"`
 }
 
 // VectorResult is one row of the pgvector similarity search.

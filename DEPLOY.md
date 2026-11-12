@@ -22,9 +22,13 @@ Monorepo ini berisi 3 aplikasi yang masing-masing punya `Dockerfile` sendiri
 - Akun Cloudinary (dapat `CLOUDINARY_URL`) dan API key Google AI Studio / Google Cloud
   untuk Gemini (dapat `GEMINI_API_KEY`).
 
-> Catatan penting: `cilo-api` menjalankan migrasi (AutoMigrate) + seed otomatis saat
-> boot: membuat schema `cilo`, **14 tabel** sesuai DROID.md, baris admin di `users`
-> (role ADMIN), satu baris `system_settings`, kategori, dan quick chat.
+> Catatan penting: `cilo-api` menjalankan migrasi (AutoMigrate) saat boot:
+> membuat schema `cilo`, **14 tabel** sesuai DROID.md, lalu memastikan baris
+> admin di `users` (role ADMIN) dan satu baris `system_settings` ada
+> (insert-only). **Seed knowledge base sudah di-takeout (fix-list DROID.md)**
+> — data yang sudah ada di DB tidak pernah diubah/dihapus; kategori/quick
+> chat/FAQ/dokumen dikelola lewat admin UI (PDF panduan siap-unggah ada di
+> `docs/knowledge/`).
 > Proses background worker ingest (konsumen antrean `queue:ingest`) juga hidup di
 > dalam cilo-api. Pastikan akun DB punya hak `CREATE` pada database.
 
@@ -131,8 +135,9 @@ CORS_ORIGINS=https://admin.domainmu.com,https://portal.domainmu.com
 > https://ai.google.dev/gemini-api/docs/models
 
 6. (Opsional) Healthcheck: path `/health`.
-7. Deploy. Cek log: harus muncul migrasi + seed + `ingest worker loop started`
-   tanpa error.
+7. Deploy. Cek log: harus muncul migrasi + `ingest worker loop started`
+   tanpa error (seed knowledge base sudah di-takeout — boot tidak
+   mengubah data yang sudah ada).
 8. **Domains**: tambahkan domain, mis. `api.domainmu.com` → port 3081.
    Catat URL ini (`https://api.domainmu.com`) — dipakai kedua frontend.
 
@@ -185,11 +190,10 @@ NEXT_PUBLIC_APP_NAME=Cilo
    loading singkat → intro "Aku Cilo, asisten kepegawaianmu..." → loading →
    chip quick chat. Semua teks disajikan backend via `GET /v1/portal/welcome`.
 3. Kirim pesan "halo" → muncul gelembung terpisah: permintaan maaf → hint quick
-   chat → blok **Fitur Quick Chat** → hint kontak SDM. Coba juga pintasan
-   `/tm-ringkas` (dibalas instan, `usage_count` naik). Dokumen seed
-   **Panduan Time Management untuk Karyawan** otomatis terdaftar saat boot
-   pertama (butuh `CLOUDINARY_URL` + Redis aktif); setelah statusnya `AKTIF`,
-   tanya misalnya "Bagaimana cara menerapkan teknik Pomodoro?" — jawaban
+   chat → blok **Fitur Quick Chat** → hint kontak SDM. (Seed knowledge base
+   sudah di-takeout.) Unggah salah satu PDF panduan dari `docs/knowledge/`
+   (mis. `Panduan Gaji.pdf`) lewat admin → Knowledge Base; setelah statusnya
+   `AKTIF`, tanya misalnya "Berapa upah lembur jam pertama?" — jawaban
    menyertakan chip **Sitasi** ke dokumen tersebut.
 4. Buka admin → login → Knowledge → unggah dokumen PDF kecil
    → status berubah `PERLU_DIPROSES` → `DIPROSES` → `AKTIF` (worker di dalam

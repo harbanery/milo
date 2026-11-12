@@ -23,11 +23,15 @@ type Conversation struct {
 	CategoryID *uuid.UUID `gorm:"column:category_id;type:uuid;index" json:"category_id"`
 	Category   *Category  `gorm:"foreignKey:CategoryID;constraint:OnDelete:SET NULL" json:"category,omitempty"`
 	// Status: TERJAWAB | SEBAGIAN | TIDAK_TERJAWAB.
-	Status        string     `gorm:"column:status;type:varchar(20);default:SEBAGIAN" json:"status"`
-	TotalMessages int        `gorm:"column:total_messages;type:integer;default:0" json:"total_messages"`
-	StartedAt     *time.Time `gorm:"column:started_at;type:timestamptz" json:"started_at"`
-	EndedAt       *time.Time `gorm:"column:ended_at;type:timestamptz" json:"ended_at"`
-	CreatedAt     time.Time  `gorm:"column:created_at;type:timestamptz" json:"created_at"`
+	Status        string `gorm:"column:status;type:varchar(20);default:SEBAGIAN" json:"status"`
+	TotalMessages int    `gorm:"column:total_messages;type:integer;default:0" json:"total_messages"`
+	// Topic is the short opening-discussion label of the history row
+	// (DROID.md fix-list: message = pembahasan awal, bukan kategori) —
+	// generated once by LLM-1 from the first exchange.
+	Topic     string     `gorm:"column:topic;type:varchar(120)" json:"topic"`
+	StartedAt *time.Time `gorm:"column:started_at;type:timestamptz" json:"started_at"`
+	EndedAt   *time.Time `gorm:"column:ended_at;type:timestamptz" json:"ended_at"`
+	CreatedAt time.Time  `gorm:"column:created_at;type:timestamptz" json:"created_at"`
 }
 
 func (Conversation) TableName() string { return "cilo.conversations" }

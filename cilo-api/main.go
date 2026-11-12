@@ -20,10 +20,8 @@ func main() {
 
 	viperConfig := config.NewViper()
 	log := config.NewLogger(viperConfig)
-	// Redis is created before the database so the boot-time knowledge seed
-	// (DROID.md item 8) can enqueue its ingest job onto the shared client.
 	redis := config.NewRedisConfig(viperConfig, log)
-	db := config.NewDatabase(viperConfig, log, redis)
+	db := config.NewDatabase(viperConfig, log)
 	validate := config.NewValidator(viperConfig)
 	app := config.NewFiber(viperConfig, log)
 
