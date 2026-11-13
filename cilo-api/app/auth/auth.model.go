@@ -6,9 +6,10 @@ import (
 	"github.com/google/uuid"
 )
 
+// AdminLoginRequest is email-only: the admin login no longer uses a
+// password (DROID.md fix-list), the email just has to match ADMIN_EMAIL.
 type AdminLoginRequest struct {
-	Email    string `json:"email" validate:"required,email"`
-	Password string `json:"password" validate:"required"`
+	Email string `json:"email" validate:"required,email"`
 }
 
 type AdminData struct {

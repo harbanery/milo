@@ -32,12 +32,10 @@ GEMINI_MODEL=gemini-flash-lite-latest  # LLM-1 (generatif)
 GEMINI_EMBEDDING_API_KEY=      # LLM-2 (embedding); kosong = pakai GEMINI_API_KEY
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001   # LLM-2; output 768 dimensi
 ADMIN_EMAIL=admin@cilo.id      # seed admin awal (users.sso_id)
-ADMIN_PASSWORD=Admin#1234      # password admin (plain); kosong bila pakai hash
-ADMIN_PASSWORD_HASH=           # opsional, bcrypt; bila diisi MENANG atas ADMIN_PASSWORD
 CORS_ORIGINS=http://localhost:3080,http://localhost:3082
 ```
 
-Admin bukan tabel tersendiri: baris `cilo.users` dengan `role=ADMIN` dan `sso_id=ADMIN_EMAIL`. Login divalidasi terhadap `ADMIN_PASSWORD_HASH` (bcrypt) bila diisi, jika tidak terhadap `ADMIN_PASSWORD`.
+Admin bukan tabel tersendiri: baris `cilo.users` dengan `role=ADMIN` dan `sso_id=ADMIN_EMAIL`. Login admin **tanpa password** (fix-list DROID.md): cukup email yang cocok dengan `ADMIN_EMAIL`.
 
 Arsitektur **2 LLM** (DROID.md): LLM-2 (embedding) mengubah pertanyaan & chunk dokumen menjadi vektor dan **mencari** konteks relevan di pgvector; hasilnya menjadi konteks bagi LLM-1 (generatif Gemini Flash) yang **menjawab**. Kedua LLM dapat memakai model/kunci API berbeda (`GEMINI_API_KEY` vs `GEMINI_EMBEDDING_API_KEY`). Redis hanya dipakai cilo-api (API + worker ingest), frontend tidak.
 
@@ -105,7 +103,7 @@ Envelop respons (helper): `{ "success": true, "message": "ok", "data": <payload>
 - `GET /health` → `{status:"ok"}` ; `GET /version` → `{version:"1.0.0", service:"cilo-api"}`
 
 ### Auth
-- `POST /v1/auth/admin/login` `{email,password}` → `{token, admin:{id,name,email,role}}` (`email` = `users.sso_id`, `role` = `admin`). Rate limit via Redis: 10 percobaan / 15 menit / IP. Gagal login → audit_logs module `SISTEM` result `GAGAL`.
+- `POST /v1/auth/admin/login` `{email}` (tanpa password) → `{token, admin:{id,name,email,role}}` (`email` = `users.sso_id`, `role` = `admin`). Rate limit via Redis: 10 percobaan / 15 menit / IP. Gagal login → audit_logs module `SISTEM` result `GAGAL`.
 - `GET /v1/auth/admin/me` (Bearer, role admin) → `{admin}`
 - `POST /v1/auth/sso` (portal) body `{sso_token}` atau dev-mode `{email,name,nik,unit}`. Jika `SSO_DEV_MODE=true`: upsert user by `sso_id`(=email), issue token. Jika false: validasi `sso_token` dengan GET `SSO_BASE_URL` + header `Authorization: Bearer SSO_API_KEY`; gagal → 401. → `{token, user:{id,sso_id,nik,name,unit,role,is_active}}`
 - `GET /v1/auth/me` (Bearer, role user) → `{user}`
@@ -167,7 +165,7 @@ Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
 ### Dokumentasi API (Swagger & Postman, DROID.md)
 - `GET /swagger` — Swagger UI (HTML ringan, asset dari CDN unpkg)
 - `GET /swagger.json` — spesifikasi OpenAPI 3.0.3 lengkap (semua endpoint + schemas), di-serve dari `cilo-api/docs/openapi.json` via `//go:embed`
-- `cilo-api/docs/postman_collection.json` — koleksi Postman siap pakai: variabel `base_url`/`admin_token`/`user_token`/`admin_email`/`admin_password`; test script pada Login Admin & Login SSO otomatis menyimpan token ke variabel
+- `cilo-api/docs/postman_collection.json` — koleksi Postman siap pakai: variabel `base_url`/`admin_token`/`user_token`/`admin_email`; test script pada Login Admin & Login SSO otomatis menyimpan token ke variabel
 
 ---
 

@@ -24,10 +24,6 @@
     {
       "key": "admin_email",
       "value": "admin@cilo.id"
-    },
-    {
-      "key": "admin_password",
-      "value": "Admin#1234"
     }
   ],
   "auth": {
@@ -119,7 +115,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{admin_email}}\",\n  \"password\": \"{{admin_password}}\"\n}"
+              "raw": "{\n  \"email\": \"{{admin_email}}\"\n}"
             },
             "url": "{{base_url}}/v1/auth/admin/login"
           }

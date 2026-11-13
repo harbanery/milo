@@ -58,8 +58,9 @@ cilo-admin  (3080) ─┘        │                      ├─ Redis (cache, r
    npm run dev             # http://localhost:3082
    ```
 
-Admin awal di-seed dari `ADMIN_EMAIL`/`ADMIN_PASSWORD` (default `admin@cilo.id` /
-`Admin#1234` — ganti di env). Login portal memakai mode dev SSO (nama + email).
+Admin awal di-seed dari `ADMIN_EMAIL` (default `admin@cilo.id`). Login admin
+**tanpa password** — cukup email tersebut. Login portal memakai mode dev SSO
+(nama + email).
 
 ## Mengisi knowledge base
 

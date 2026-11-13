@@ -206,9 +206,8 @@ func bootstrapCoreRows(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	ensureSystemSettings(db, log)
 }
 
-// ensureAdminUser creates the initial ADMIN users row when missing. Admin
-// credentials are read from the environment (ADMIN_EMAIL/ADMIN_PASSWORD)
-// because the DROID.md users table stores no password hash; the row exists
+// ensureAdminUser creates the initial ADMIN users row when missing. The
+// admin login is email-only (no password, DROID.md fix-list); the row exists
 // so admin actions can be attributed in audit_logs.
 func ensureAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	email := viper.GetString("admin_email")

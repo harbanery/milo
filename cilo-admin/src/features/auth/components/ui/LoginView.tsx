@@ -15,7 +15,6 @@ export function LoginView() {
   const login = useSession((state) => state.login);
   const token = useSession((state) => state.token);
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -26,13 +25,13 @@ export function LoginView() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    if (!email.trim() || !password) {
-      setError("Email dan kata sandi wajib diisi.");
+    if (!email.trim()) {
+      setError("Email wajib diisi.");
       return;
     }
     setLoading(true);
     try {
-      const result = await loginAdmin({ email: email.trim(), password });
+      const result = await loginAdmin({ email: email.trim() });
       login(result);
       router.replace("/");
     } catch (err) {
@@ -74,16 +73,6 @@ export function LoginView() {
               placeholder="admin@cilo.id"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              required
-            />
-            <Input
-              label="Kata Sandi"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              placeholder="********"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
               required
             />
             <Button type="submit" loading={loading} className="w-full">

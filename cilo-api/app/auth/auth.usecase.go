@@ -16,7 +16,6 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/app/audit"
@@ -84,10 +83,9 @@ func (u *authUseCase) isRateLimited(ctx context.Context, ip string) bool {
 	return count > loginRateLimitMax
 }
 
-// AdminLogin handles POST /v1/auth/admin/login. Admin credentials come from
-// the environment (ADMIN_EMAIL + ADMIN_PASSWORD / ADMIN_PASSWORD_HASH) because
-// the DROID.md users table stores no password; the matching users row with
-// role=ADMIN provides the identity used for auditing.
+// AdminLogin handles POST /v1/auth/admin/login. Login admin tidak memakai
+// password (DROID.md fix-list): cukup email yang cocok dengan ADMIN_EMAIL;
+// baris users role=ADMIN terkait memberi identitas untuk audit.
 func (u *authUseCase) AdminLogin(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "ADMIN LOGIN"
@@ -113,10 +111,10 @@ func (u *authUseCase) AdminLogin(c *fiber.Ctx) error {
 	email := strings.ToLower(strings.TrimSpace(request.Email))
 	configuredEmail := strings.ToLower(strings.TrimSpace(u.Config.GetString("admin_email")))
 
-	if email != configuredEmail || !u.passwordMatches(request.Password) {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Email atau password salah"))).Warn("")
-		u.Audit.Record(c, "SISTEM", "admin_login", email, entity.AuditResultFailed, map[string]any{"reason": "invalid_credentials"})
-		return fiber.NewError(fiber.StatusUnauthorized, "Email atau password salah")
+	if email != configuredEmail {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Email admin tidak valid"))).Warn("")
+		u.Audit.Record(c, "SISTEM", "admin_login", email, entity.AuditResultFailed, map[string]any{"reason": "invalid_email"})
+		return fiber.NewError(fiber.StatusUnauthorized, "Email admin tidak valid")
 	}
 
 	admin, err := u.adminUser(email)
@@ -145,16 +143,6 @@ func (u *authUseCase) AdminLogin(c *fiber.Ctx) error {
 		Token: token,
 		Admin: toAdminData(admin),
 	})
-}
-
-// passwordMatches checks the submitted password against ADMIN_PASSWORD_HASH
-// (bcrypt) when set, otherwise against the plain ADMIN_PASSWORD.
-func (u *authUseCase) passwordMatches(password string) bool {
-	if hash := strings.TrimSpace(u.Config.GetString("admin_password_hash")); hash != "" {
-		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
-	}
-	expected := u.Config.GetString("admin_password")
-	return expected != "" && password == expected
 }
 
 // adminUser returns the users row backing the configured admin, creating it

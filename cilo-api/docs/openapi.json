@@ -157,17 +157,12 @@
       "AdminLoginRequest": {
         "type": "object",
         "required": [
-          "email",
-          "password"
+          "email"
         ],
         "properties": {
           "email": {
             "type": "string",
             "example": "admin@cilo.id"
-          },
-          "password": {
-            "type": "string",
-            "example": "Admin#1234"
           }
         }
       },
@@ -1400,7 +1395,7 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Login admin (validasi terhadap ADMIN_EMAIL + ADMIN_PASSWORD/_HASH, rate-limit per IP)",
+        "summary": "Login admin (tanpa password: cukup email yang cocok dengan ADMIN_EMAIL, rate-limit per IP)",
         "requestBody": {
           "required": true,
           "content": {
@@ -1434,7 +1429,7 @@
             }
           },
           "401": {
-            "description": "Email/password salah"
+            "description": "Email admin tidak valid"
           },
           "429": {
             "description": "Terlalu banyak percobaan"

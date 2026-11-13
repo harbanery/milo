@@ -39,9 +39,7 @@ one-page guides live in the repo's `docs/knowledge/`).
 | `GEMINI_MODEL` | `gemini-flash-lite-latest` | Answer model (LLM-1) |
 | `GEMINI_EMBEDDING_API_KEY` | empty | LLM-2 key (falls back to `GEMINI_API_KEY`) |
 | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | LLM-2, must output 768 dims |
-| `ADMIN_EMAIL` | `admin@cilo.id` | Seed admin `users.sso_id` (role `ADMIN`) |
-| `ADMIN_PASSWORD` | `Admin#1234` | Plain admin password (used when `ADMIN_PASSWORD_HASH` is empty) |
-| `ADMIN_PASSWORD_HASH` | empty | Optional bcrypt hash; takes precedence over `ADMIN_PASSWORD` |
+| `ADMIN_EMAIL` | `admin@cilo.id` | Seed admin `users.sso_id` (role `ADMIN`); login is email-only (no password, DROID.md fix-list) |
 | `CORS_ORIGINS` | `http://localhost:3080,http://localhost:3082` | Allowed origins |
 
 ## Endpoints (prefix `/v1`)

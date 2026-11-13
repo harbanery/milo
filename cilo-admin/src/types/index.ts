@@ -23,9 +23,9 @@ export interface Admin {
   role: string;
 }
 
+/** Email-only admin login (no password, DROID.md fix-list). */
 export interface LoginPayload {
   email: string;
-  password: string;
 }
 
 export interface LoginResult {

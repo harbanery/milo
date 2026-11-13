@@ -117,9 +117,7 @@ GEMINI_MODEL=gemini-flash-lite-latest        # LLM-1 (generatif); pakai alias -l
 GEMINI_EMBEDDING_API_KEY=                    # LLM-2 (embedding, mencari); kosong = pakai GEMINI_API_KEY
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001  # LLM-2; WAJIB 768 dimensi
 INGEST_WORKER_ENABLED=true                   # worker ingest background di dalam cilo-api
-ADMIN_EMAIL=admin@cilo.id
-ADMIN_PASSWORD=<password-admin-awal>         # dipakai bila ADMIN_PASSWORD_HASH kosong
-ADMIN_PASSWORD_HASH=                         # opsional (bcrypt); bila diisi MENANG atas ADMIN_PASSWORD
+ADMIN_EMAIL=admin@cilo.id                    # login admin tanpa password (cukup email ini)
 CORS_ORIGINS=https://admin.domainmu.com,https://portal.domainmu.com
 ```
 
@@ -157,8 +155,8 @@ CORS_ORIGINS=https://admin.domainmu.com,https://portal.domainmu.com
 8. **Domains**: tambahkan domain, mis. `api.domainmu.com` → port 3081.
    Catat URL ini (`https://api.domainmu.com`) — dipakai kedua frontend.
 
-Login admin awal: email `ADMIN_EMAIL` + password `ADMIN_PASSWORD` di
-`https://admin.domainmu.com` — **segera ganti password** lewat pengaturan database/env.
+Login admin awal: cukup email `ADMIN_EMAIL` di `https://admin.domainmu.com`
+(login admin tidak memakai password).
 
 > Saat menambah replika cilo-api (autoscaling/replicas > 1), set
 > `INGEST_WORKER_ENABLED=false` pada replika tambahan agar hanya satu proses
@@ -249,7 +247,7 @@ NEXT_PUBLIC_APP_NAME=Cilo
 | Dokumen `GAGAL` dengan error dimensi embedding | `GEMINI_EMBEDDING_MODEL` tidak menghasilkan 768 dimensi. Pakai `gemini-embedding-001` (cilo-api memaksa `outputDimensionality: 768`) atau model lain yang benar-benar 768-dim. |
 | Dokumen `GAGAL` dengan error `BatchEmbedContentsRequest.requests[0].model: model is not specified` | Request batch embedding tidak mengirim `model` di tiap entri. Sudah diperbaiki di `helper/gemini.go`; update cilo-api ke versi terbaru. |
 | Chat gagal: `gemini error 404 NOT_FOUND: This model ... is no longer available` | `GEMINI_MODEL` menunjuk model yang sudah dihentikan Google. Ganti ke alias `-latest` (mis. `gemini-flash-lite-latest`) di `.env` lalu restart cilo-api. |
-| Login admin selalu 401 walau password benar | `ADMIN_EMAIL` di cilo-api tidak sama dengan yang kamu ketik, atau `ADMIN_PASSWORD_HASH` berisi hash bcrypt sehingga `ADMIN_PASSWORD` diabaikan. |
+| Login admin selalu 401 | `ADMIN_EMAIL` di cilo-api tidak sama dengan yang kamu ketik (login admin tanpa password, cukup email yang cocok). |
 | FE gagal panggil API (CORS) | `CORS_ORIGINS` belum memuat domain FE, atau FE masih memakai `localhost:3081` (perlu redeploy setelah ubah `NEXT_PUBLIC_API_URL`). |
 | Chat error 500 pada pertanyaan pertama | `GEMINI_API_KEY` salah/kadaluarsa (lihat log cilo-api). |
 | Upload dokumen gagal | `CLOUDINARY_URL` salah format `cloudinary://key:secret@name`. |
