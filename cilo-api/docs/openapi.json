@@ -638,6 +638,51 @@
           }
         }
       },
+      "FeedbackRequest": {
+        "type": "object",
+        "description": "Nilai jawaban BOT bermanfaat/tidak (fix-list DROID.md). Hanya pesan BOT milik percakapan requester yang boleh dinilai; vote kedua mengubah rating (upsert per message_id).",
+        "required": [
+          "message_id",
+          "rating"
+        ],
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "id jawaban BOT yang dinilai"
+          },
+          "rating": {
+            "type": "string",
+            "enum": [
+              "BERGUNA",
+              "TIDAK_BERGUNA"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "description": "Alasan opsional (hanya tampil di sisi admin)"
+          }
+        }
+      },
+      "FeedbackData": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rating": {
+            "type": "string",
+            "enum": [
+              "BERGUNA",
+              "TIDAK_BERGUNA"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
       "ConversationUser": {
         "type": "object",
         "properties": {
@@ -1774,6 +1819,53 @@
         }
       }
     },
+    "/v1/chat/feedback": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Nilai jawaban BOT bermanfaat/tidak (BERGUNA | TIDAK_BERGUNA)",
+        "description": "Fix-list DROID.md: fitur feedback. Satu baris per pesan BOT — vote kedua memperbarui rating (upsert). Agregat kepuasan tampil di dashboard admin. Hanya jawaban asisten dari percakapan milik requester yang boleh dinilai.",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Feedback tersimpan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/FeedbackData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rating harus BERGUNA/TIDAK_BERGUNA, message_id tidak valid, atau pesan bukan jawaban BOT"
+          },
+          "404": {
+            "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"
+          }
+        }
+      }
+    },
     "/v1/chat/conversations": {
       "get": {
         "tags": [
@@ -1956,6 +2048,53 @@
           },
           "502": {
             "description": "Gagal menghasilkan jawaban (LLM)"
+          }
+        }
+      }
+    },
+    "/v1/mobile/feedback": {
+      "post": {
+        "tags": [
+          "Mobile"
+        ],
+        "summary": "Nilai jawaban BOT dari aplikasi mobile (alur sama dengan /v1/chat/feedback)",
+        "description": "Fix-list DROID.md: fitur feedback bermanfaat/tidak bermanfaat untuk Flutter. Body dan aturan sama dengan POST /v1/chat/feedback (upsert per message_id).",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Feedback tersimpan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/FeedbackData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rating harus BERGUNA/TIDAK_BERGUNA, message_id tidak valid, atau pesan bukan jawaban BOT"
+          },
+          "404": {
+            "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"
           }
         }
       }

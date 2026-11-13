@@ -425,6 +425,29 @@
             "url": "{{base_url}}/v1/chat/conversations/:id",
             "description": "Menghapus percakapan milik user login beserta pesan & sitasinya (cascade, DROID.md)."
           }
+        },
+        {
+          "name": "Nilai jawaban (feedback)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-kirim-pesan>\",\n  \"rating\": \"BERGUNA\",\n  \"note\": \"\"\n}"
+            },
+            "url": "{{base_url}}/v1/chat/feedback",
+            "description": "Fix-list DROID.md: feedback bermanfaat/tidak bermanfaat. rating = BERGUNA | TIDAK_BERGUNA; note opsional. message_id harus jawaban BOT dari percakapan milik user login; vote kedua memperbarui rating (upsert per message_id). Agregat kepuasan tampil di dashboard admin."
+          }
         }
       ]
     },
@@ -558,6 +581,29 @@
             "method": "DELETE",
             "url": "{{base_url}}/v1/mobile/conversations/:id",
             "description": "Cascade menghapus pesan + sitasi (DROID.md)."
+          }
+        },
+        {
+          "name": "Nilai jawaban (feedback)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-chat>\",\n  \"rating\": \"TIDAK_BERGUNA\",\n  \"note\": \"Jawaban kurang lengkap\"\n}"
+            },
+            "url": "{{base_url}}/v1/mobile/feedback",
+            "description": "Fix-list DROID.md: feedback bermanfaat/tidak untuk Flutter. Aturan sama dengan POST /v1/chat/feedback (rating BERGUNA | TIDAK_BERGUNA, upsert per message_id)."
           }
         }
       ]
