@@ -1,6 +1,9 @@
 package category
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
@@ -83,12 +86,22 @@ func (r *categoryRepository) ExistsByCode(code string, excludeID uuid.UUID) (boo
 }
 
 // NextCode returns the next sequential category code (KAT-001, KAT-002, ...).
+// MAX(code)-based: a count-based sequence would collide after a category is
+// deleted (count shrinks, code repeats).
 func (r *categoryRepository) NextCode() (string, error) {
-	var count int64
-	if err := r.DB.Model(&entity.Category{}).Count(&count).Error; err != nil {
+	var lastCode string
+	// Zero-padded codes sort lexicographically == numerically.
+	if err := r.DB.Model(&entity.Category{}).
+		Select("COALESCE(MAX(code), '')").
+		Where("code <> ''").
+		Scan(&lastCode).Error; err != nil {
 		return "", err
 	}
-	return formatCode(count + 1), nil
+	next := int64(1)
+	if seq, err := strconv.ParseInt(strings.TrimPrefix(lastCode, "KAT-"), 10, 64); err == nil && seq > 0 {
+		next = seq + 1
+	}
+	return formatCode(next), nil
 }
 
 func (r *categoryRepository) CountDocuments(categoryID uuid.UUID) (int64, error) {

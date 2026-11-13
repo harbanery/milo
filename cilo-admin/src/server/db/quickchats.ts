@@ -1,0 +1,150 @@
+import { randomUUID } from "node:crypto";
+
+import { query } from "../pool";
+import type { QuickChat, QuickChatCategory } from "@/types";
+
+// Quick chats module (Master Chat Cepat). Instant-reply "/" commands with an
+// optional tag category; the portal reads them through cilo-api's public
+// /v1/portal/quick-chats, this module is the admin side.
+
+export async function findAll(): Promise<(QuickChat & { category: QuickChatCategory | null })[]> {
+  const rows = await query<QuickChat & { category: QuickChatCategory | null }>(
+    `SELECT q.*, row_to_json(qc.*) AS category
+     FROM cilo.quick_chats q
+     LEFT JOIN cilo.quick_chat_categories qc ON qc.id = q.category_id
+     ORDER BY q.created_at ASC`
+  );
+  return rows.rows;
+}
+
+export async function findByID(id: string): Promise<QuickChat | null> {
+  const rows = await query<QuickChat>(`SELECT * FROM cilo.quick_chats WHERE id = $1::uuid`, [id]);
+  return rows.rows[0] ?? null;
+}
+
+export async function shortcutTaken(shortcut: string, excludeId?: string): Promise<boolean> {
+  const values: unknown[] = [shortcut.toLowerCase()];
+  let sql = `SELECT COUNT(*) AS total FROM cilo.quick_chats WHERE LOWER(shortcut) = $1`;
+  if (excludeId) {
+    values.push(excludeId);
+    sql += ` AND id <> $2::uuid`;
+  }
+  const rows = await query<{ total: string }>(sql, values);
+  return Number(rows.rows[0]?.total ?? 0) > 0;
+}
+
+export interface QuickChatInput {
+  categoryId: string | null;
+  shortcut: string;
+  title: string;
+  message: string;
+  status: string;
+}
+
+export async function createQuickChat(input: QuickChatInput): Promise<QuickChat> {
+  const rows = await query<QuickChat>(
+    `INSERT INTO cilo.quick_chats (id, category_id, shortcut, title, message, status, created_at, updated_at)
+     VALUES ($1, $2::uuid, $3, $4, $5, $6, NOW(), NOW())
+     RETURNING *`,
+    [randomUUID(), input.categoryId, input.shortcut, input.title, input.message, input.status]
+  );
+  return rows.rows[0];
+}
+
+export async function updateQuickChat(
+  id: string,
+  patch: Partial<Pick<QuickChat, "shortcut" | "title" | "message" | "status">> & {
+    categoryId?: string | null;
+    usageCount?: number;
+  }
+): Promise<QuickChat> {
+  const sets: string[] = ["updated_at = NOW()"];
+  const values: unknown[] = [];
+
+  const add = (column: string, value: unknown, cast = "") => {
+    values.push(value);
+    sets.push(`${column} = $${values.length}${cast}`);
+  };
+
+  if (patch.categoryId !== undefined) add("category_id", patch.categoryId, "::uuid");
+  if (patch.shortcut !== undefined) add("shortcut", patch.shortcut);
+  if (patch.title !== undefined) add("title", patch.title);
+  if (patch.message !== undefined) add("message", patch.message);
+  if (patch.status !== undefined) add("status", patch.status);
+  if (patch.usageCount !== undefined) add("usage_count", patch.usageCount);
+
+  values.push(id);
+  const rows = await query<QuickChat>(
+    `UPDATE cilo.quick_chats SET ${sets.join(", ")} WHERE id = $${values.length}::uuid RETURNING *`,
+    values
+  );
+  return rows.rows[0];
+}
+
+export async function deleteQuickChat(id: string): Promise<void> {
+  await query(`DELETE FROM cilo.quick_chats WHERE id = $1::uuid`, [id]);
+}
+
+// --- Quick chat categories (tag filter groups) -------------------------------
+
+export async function findAllCategories(): Promise<QuickChatCategory[]> {
+  const rows = await query<QuickChatCategory>(
+    `SELECT * FROM cilo.quick_chat_categories ORDER BY sort_order ASC`
+  );
+  return rows.rows;
+}
+
+export async function findCategoryByID(id: string): Promise<QuickChatCategory | null> {
+  const rows = await query<QuickChatCategory>(
+    `SELECT * FROM cilo.quick_chat_categories WHERE id = $1::uuid`,
+    [id]
+  );
+  return rows.rows[0] ?? null;
+}
+
+export async function categoryNameTaken(name: string, excludeId?: string): Promise<boolean> {
+  const values: unknown[] = [name.toLowerCase()];
+  let sql = `SELECT COUNT(*) AS total FROM cilo.quick_chat_categories WHERE LOWER(name) = $1`;
+  if (excludeId) {
+    values.push(excludeId);
+    sql += ` AND id <> $2::uuid`;
+  }
+  const rows = await query<{ total: string }>(sql, values);
+  return Number(rows.rows[0]?.total ?? 0) > 0;
+}
+
+export async function createQuickChatCategory(input: { name: string; sortOrder: number }): Promise<QuickChatCategory> {
+  const rows = await query<QuickChatCategory>(
+    `INSERT INTO cilo.quick_chat_categories (id, name, sort_order, created_at)
+     VALUES ($1, $2, $3, NOW()) RETURNING *`,
+    [randomUUID(), input.name, input.sortOrder]
+  );
+  return rows.rows[0];
+}
+
+export async function updateQuickChatCategory(
+  id: string,
+  patch: { name?: string; sortOrder?: number }
+): Promise<QuickChatCategory> {
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  if (patch.name !== undefined) {
+    values.push(patch.name);
+    sets.push(`name = $${values.length}`);
+  }
+  if (patch.sortOrder !== undefined) {
+    values.push(patch.sortOrder);
+    sets.push(`sort_order = $${values.length}`);
+  }
+  values.push(id);
+  const rows = await query<QuickChatCategory>(
+    `UPDATE cilo.quick_chat_categories SET ${sets.join(", ")} WHERE id = $${values.length}::uuid RETURNING *`,
+    values
+  );
+  return rows.rows[0];
+}
+
+export async function deleteQuickChatCategory(id: string): Promise<void> {
+  // FK quick_chats.category_id ON DELETE SET NULL unties the chips first.
+  await query(`DELETE FROM cilo.quick_chat_categories WHERE id = $1::uuid`, [id]);
+}

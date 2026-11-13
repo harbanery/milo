@@ -1,0 +1,30 @@
+import { NextResponse } from "next/server";
+
+import { requireAdmin } from "@/server/auth";
+import * as notifications from "@/server/db/notifications";
+import { guard, ok } from "@/server/http";
+
+const UUID_RE = /^[0-9a-f-]{36}$/i;
+
+// PUT /api/v1/admin/notifications/:id/read.
+export async function PUT(
+  req: Request,
+  ctx: RouteContext<"/api/v1/admin/notifications/[id]/read">
+): Promise<NextResponse> {
+  return guard(async () => {
+    const auth = requireAdmin(req);
+    if (auth.response) return auth.response;
+
+    const { id } = await ctx.params;
+    if (!UUID_RE.test(id)) {
+      return NextResponse.json({ success: false, message: "ID notifikasi tidak valid" }, { status: 400 });
+    }
+
+    if (!(await notifications.findByID(id))) {
+      return NextResponse.json({ success: false, message: "Notifikasi tidak ditemukan" }, { status: 404 });
+    }
+
+    await notifications.markRead(id);
+    return ok(null, "Notifikasi ditandai dibaca");
+  });
+}

@@ -20,6 +20,10 @@ const (
 	brpopTimeout = 5 * time.Second
 	// jobHardTimeout bounds a single job (download + parse + embed + persist).
 	jobHardTimeout = 10 * time.Minute
+	// heartbeatKey/heartbeatTTL publish worker liveness to Redis for the
+	// admin dashboard (cilo:worker:heartbeat); 15s > 2x brpopTimeout.
+	heartbeatKey = "cilo:worker:heartbeat"
+	heartbeatTTL = 15 * time.Second
 )
 
 // RunLoop consumes queue:ingest with BRPOP (5s timeout) and processes jobs
@@ -33,6 +37,12 @@ func RunLoop(ctx context.Context, rdb *redis.Client, svc *Service, log *logrus.L
 	for {
 		if ctx.Err() != nil {
 			return
+		}
+		// Liveness beacon for the admin dashboard: the key expires shortly
+		// after the loop stops, so cilo-admin can tell "running" from
+		// "dead worker with stale counters" (fullstack split, DROID.md).
+		if err := rdb.Set(ctx, heartbeatKey, time.Now().UTC().Format(time.RFC3339Nano), heartbeatTTL).Err(); err != nil {
+			log.Debugf("worker heartbeat: %v", err)
 		}
 
 		result, err := rdb.BRPop(ctx, brpopTimeout, queueKey).Result()
@@ -60,19 +70,25 @@ func RunLoop(ctx context.Context, rdb *redis.Client, svc *Service, log *logrus.L
 			svc.RecordFailure()
 			continue
 		}
-		if job.DocumentID == "" {
-			log.Errorf("discarding job without document_id: %q", result[1])
+		// Document jobs carry document_id; FAQ embedding jobs (pushed by the
+		// fullstack cilo-admin) carry faq_id instead.
+		if job.DocumentID == "" && job.FaqID == "" {
+			log.Errorf("discarding job without document_id/faq_id: %q", result[1])
 			svc.RecordFailure()
 			continue
 		}
 
-		log.Infof("ingest job start: document=%s action=%s", job.DocumentID, job.Action)
+		jobName := job.DocumentID
+		if jobName == "" {
+			jobName = "faq:" + job.FaqID
+		}
+		log.Infof("ingest job start: target=%s action=%s", jobName, job.Action)
 		// The job runs with its own timeout so a shutdown signal never aborts
 		// an in-flight job (graceful shutdown waits for it to finish).
 		jobCtx, cancel := context.WithTimeout(context.Background(), jobHardTimeout)
 		jobErr := svc.Process(jobCtx, job)
 		cancel()
-		log.Infof("ingest job end: document=%s action=%s", job.DocumentID, job.Action)
+		log.Infof("ingest job end: target=%s action=%s", jobName, job.Action)
 
 		// Knowledge changed: bump kb_version and drop the cached answers so
 		// the next question is answered from the fresh knowledge base

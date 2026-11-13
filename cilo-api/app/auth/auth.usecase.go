@@ -18,20 +18,12 @@ import (
 	"github.com/spf13/viper"
 	"gorm.io/gorm"
 
-	"github.com/cilo-chatbot/cilo-api/app/audit"
 	"github.com/cilo-chatbot/cilo-api/entity"
 	"github.com/cilo-chatbot/cilo-api/helper"
 	"github.com/cilo-chatbot/cilo-api/middleware"
 )
 
-const (
-	loginRateLimitWindow = 15 * time.Minute
-	loginRateLimitMax    = 10
-)
-
 type AuthUseCase interface {
-	AdminLogin(c *fiber.Ctx) error
-	AdminMe(c *fiber.Ctx) error
 	SSO(c *fiber.Ctx) error
 	UserMe(c *fiber.Ctx) error
 }
@@ -42,7 +34,6 @@ type authUseCase struct {
 	Config   *viper.Viper
 	Repo     AuthRepository
 	Redis    *redis.Client
-	Audit    audit.Recorder
 }
 
 func NewAuthUseCase(
@@ -51,7 +42,6 @@ func NewAuthUseCase(
 	config *viper.Viper,
 	repo AuthRepository,
 	redis *redis.Client,
-	auditRecorder audit.Recorder,
 ) AuthUseCase {
 	return &authUseCase{
 		Log:      log,
@@ -59,142 +49,7 @@ func NewAuthUseCase(
 		Config:   config,
 		Repo:     repo,
 		Redis:    redis,
-		Audit:    auditRecorder,
 	}
-}
-
-// isRateLimited implements 10 login attempts / 15 minutes / IP via Redis.
-func (u *authUseCase) isRateLimited(ctx context.Context, ip string) bool {
-	if u.Redis == nil {
-		return false
-	}
-
-	key := fmt.Sprintf("ratelimit:login:%s", ip)
-	count, err := u.Redis.Incr(ctx, key).Result()
-	if err != nil {
-		u.Log.WithFields(helper.LogFields(helper.GenerateSessionID(), "RATE LIMIT LOGIN", "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
-		return false
-	}
-	if count == 1 {
-		if err := u.Redis.Expire(ctx, key, loginRateLimitWindow).Err(); err != nil {
-			u.Log.WithFields(helper.LogFields(helper.GenerateSessionID(), "RATE LIMIT LOGIN", "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
-		}
-	}
-	return count > loginRateLimitMax
-}
-
-// AdminLogin handles POST /v1/auth/admin/login. Login admin tidak memakai
-// password (DROID.md fix-list): cukup email yang cocok dengan ADMIN_EMAIL;
-// baris users role=ADMIN terkait memberi identitas untuk audit.
-func (u *authUseCase) AdminLogin(c *fiber.Ctx) error {
-	sessionID := helper.GenerateSessionID()
-	module := "ADMIN LOGIN"
-
-	request := new(AdminLoginRequest)
-	if err := c.BodyParser(request); err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
-		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
-	}
-	if err := u.Validate.Struct(request); err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
-		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
-	}
-	// Password tidak boleh masuk log.
-	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"email": request.Email})).Info("")
-
-	if u.isRateLimited(c.Context(), c.IP()) {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusTooManyRequests, "Terlalu banyak percobaan login"))).Warn("")
-		u.Audit.Record(c, "SISTEM", "admin_login", request.Email, entity.AuditResultFailed, map[string]any{"reason": "rate_limited"})
-		return fiber.NewError(fiber.StatusTooManyRequests, "Terlalu banyak percobaan login. Silakan coba lagi dalam 15 menit.")
-	}
-
-	email := strings.ToLower(strings.TrimSpace(request.Email))
-	configuredEmail := strings.ToLower(strings.TrimSpace(u.Config.GetString("admin_email")))
-
-	if email != configuredEmail {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Email admin tidak valid"))).Warn("")
-		u.Audit.Record(c, "SISTEM", "admin_login", email, entity.AuditResultFailed, map[string]any{"reason": "invalid_email"})
-		return fiber.NewError(fiber.StatusUnauthorized, "Email admin tidak valid")
-	}
-
-	admin, err := u.adminUser(email)
-	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
-		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat akun admin")
-	}
-
-	token, err := helper.GenerateToken(
-		u.Config.GetString("jwt_secret"),
-		admin.ID.String(),
-		"admin",
-		admin.SsoID,
-		admin.Name,
-		u.Config.GetInt("jwt_ttl_hours"),
-	)
-	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
-		return fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat token")
-	}
-
-	u.Audit.RecordAdmin(c, admin.ID, entity.AuditModuleSystem, "admin_login", admin.ID.String(), entity.AuditResultSuccess, map[string]any{"email": email})
-
-	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"admin_id": admin.ID, "email": email})).Info("")
-	return helper.OK(c, "Login berhasil", AdminLoginResponse{
-		Token: token,
-		Admin: toAdminData(admin),
-	})
-}
-
-// adminUser returns the users row backing the configured admin, creating it
-// on first use so audit entries always have an actor.
-func (u *authUseCase) adminUser(ssoID string) (*entity.User, error) {
-	user, err := u.Repo.FindUserBySsoID(ssoID)
-	if err == nil {
-		return user, nil
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-
-	user = &entity.User{
-		SsoID:    ssoID,
-		Name:     "Super Admin",
-		Role:     entity.RoleAdmin,
-		IsActive: true,
-	}
-	if err := u.Repo.CreateUser(user); err != nil {
-		return nil, err
-	}
-	return user, nil
-}
-
-// AdminMe handles GET /v1/auth/admin/me.
-func (u *authUseCase) AdminMe(c *fiber.Ctx) error {
-	sessionID := helper.GenerateSessionID()
-	module := "ADMIN ME"
-
-	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
-
-	claims := middleware.GetClaims(c)
-	if claims == nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Token tidak ditemukan"))).Warn("")
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
-	}
-
-	adminID, err := uuid.Parse(claims.Sub)
-	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Token tidak valid"))).Warn("")
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid")
-	}
-
-	admin, err := u.Repo.FindUserByID(adminID)
-	if err != nil || admin.Role != entity.RoleAdmin {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Admin tidak ditemukan"))).Warn("")
-		return fiber.NewError(fiber.StatusNotFound, "Admin tidak ditemukan")
-	}
-
-	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"admin_id": admin.ID})).Info("")
-	return helper.OK(c, "ok", fiber.Map{"admin": toAdminData(admin)})
 }
 
 // SSO handles POST /v1/auth/sso for the employee portal.
@@ -412,14 +267,5 @@ func toUserData(user *entity.User) UserData {
 		IsActive:  user.IsActive,
 		CreatedAt: user.CreatedAt,
 		UpdatedAt: user.UpdatedAt,
-	}
-}
-
-func toAdminData(user *entity.User) AdminData {
-	return AdminData{
-		ID:    user.ID,
-		Name:  user.Name,
-		Email: user.SsoID,
-		Role:  "admin",
 	}
 }

@@ -15,12 +15,7 @@ import (
 	"github.com/cilo-chatbot/cilo-api/app/auth"
 	"github.com/cilo-chatbot/cilo-api/app/category"
 	"github.com/cilo-chatbot/cilo-api/app/chat"
-	"github.com/cilo-chatbot/cilo-api/app/conversation"
-	"github.com/cilo-chatbot/cilo-api/app/dashboard"
-	"github.com/cilo-chatbot/cilo-api/app/document"
-	"github.com/cilo-chatbot/cilo-api/app/faq"
 	"github.com/cilo-chatbot/cilo-api/app/ingest"
-	"github.com/cilo-chatbot/cilo-api/app/notification"
 	"github.com/cilo-chatbot/cilo-api/app/quickchat"
 	"github.com/cilo-chatbot/cilo-api/app/setting"
 	"github.com/cilo-chatbot/cilo-api/helper"
@@ -41,6 +36,11 @@ type BootstrapConfig struct {
 // ingest worker (merged cilo-worker, DROID.md). It returns a stop function
 // that must be called on shutdown: it cancels the worker loop and waits for
 // the in-flight job (if any) to finish.
+//
+// Since the DROID.md fullstack split, cilo-admin owns every admin feature
+// (it talks to PostgreSQL/Cloudinary/Redis directly), so cilo-api wires only
+// the chat/RAG API, the portal/mobile endpoints, SSO, and the ingest worker
+// (which now also embeds FAQ rows pushed by the admin app).
 func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	config.App.Use(middleware.NewRecoverMiddleware())
 	config.App.Use(middleware.NewCORSMiddleware(config.Config))
@@ -48,7 +48,8 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	// Locals tiap request (pagination page_size, chat threshold/timeout).
 	config.App.Use(middleware.NewSettingMiddleware(config.DB, config.Redis, config.Log))
 
-	// Cloudinary client (optional: document upload reports 503 when missing).
+	// Cloudinary client (chat image uploads; document uploads moved to the
+	// fullstack cilo-admin but the worker still downloads files by URL).
 	cloudinaryClient, err := helper.NewCloudinaryClient(config.Config.GetString("cloudinary_url"))
 	if err != nil {
 		fmt.Printf("cloudinary disabled: %v\n", err)
@@ -81,53 +82,29 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 		fmt.Printf("failed to refresh settings cache: %v\n", err)
 	}
 
-	// AUTH MODULE
-	authRepository := auth.NewAuthRepository(config.DB)
+	// Audit recorder is still used by the portal-facing master modules
+	// (category/quick-chat/setting mutations performed by cilo-admin now
+	// audit directly, but these usecases keep the recorder wired).
 	auditUseCase := audit.NewAuditUseCase(config.Log, auditRepository)
-	authUseCase := auth.NewAuthUseCase(config.Log, config.Validate, config.Config, authRepository, config.Redis, auditUseCase)
+
+	// AUTH MODULE (employee SSO; the admin login lives in cilo-admin).
+	authRepository := auth.NewAuthRepository(config.DB)
+	authUseCase := auth.NewAuthUseCase(config.Log, config.Validate, config.Config, authRepository, config.Redis)
 	authHandler := auth.NewAuthHandler(authUseCase)
 
-	// DOCUMENT MODULE
-	documentRepository := document.NewDocumentRepository(config.DB)
-	documentUseCase := document.NewDocumentUseCase(config.DB, config.Log, config.Validate, config.Config, documentRepository, config.Redis, cloudinaryClient, auditUseCase)
-	documentHandler := document.NewDocumentHandler(documentUseCase)
-
-	// FAQ MODULE
-	faqRepository := faq.NewFaqRepository(config.DB)
-	faqUseCase := faq.NewFaqUseCase(config.DB, config.Log, config.Validate, faqRepository, geminiClient, config.Redis, auditUseCase)
-	faqHandler := faq.NewFaqHandler(faqUseCase)
-
-	// CONVERSATION MODULE
-	conversationRepository := conversation.NewConversationRepository(config.DB)
-	conversationUseCase := conversation.NewConversationUseCase(config.Log, conversationRepository)
-	conversationHandler := conversation.NewConversationHandler(conversationUseCase)
-
-	// AUDIT MODULE
-	auditHandler := audit.NewAuditHandler(auditUseCase)
-
-	// CATEGORY MODULE
+	// CATEGORY MODULE (portal contact cards).
 	categoryRepository := category.NewCategoryRepository(config.DB)
 	categoryUseCase := category.NewCategoryUseCase(config.DB, config.Log, config.Validate, categoryRepository, auditUseCase)
 	categoryHandler := category.NewCategoryHandler(categoryUseCase)
 
-	// QUICK CHAT MODULE
+	// QUICK CHAT MODULE (portal quick chats).
 	quickChatRepository := quickchat.NewQuickChatRepository(config.DB)
 	quickChatUseCase := quickchat.NewQuickChatUseCase(config.DB, config.Log, config.Validate, quickChatRepository, auditUseCase)
 	quickChatHandler := quickchat.NewQuickChatHandler(quickChatUseCase)
 
-	// SETTING MODULE
+	// SETTING MODULE (portal config).
 	settingUseCase := setting.NewSettingUseCase(config.DB, config.Log, config.Config, settingRepository, config.Redis, auditUseCase)
 	settingHandler := setting.NewSettingHandler(settingUseCase)
-
-	// DASHBOARD MODULE
-	dashboardRepository := dashboard.NewDashboardRepository(config.DB)
-	dashboardUseCase := dashboard.NewDashboardUseCase(config.Log, dashboardRepository, config.Redis)
-	dashboardHandler := dashboard.NewDashboardHandler(dashboardUseCase)
-
-	// NOTIFICATION MODULE (DROID.md admin menu 5: Audit Log & Notifikasi)
-	notificationRepository := notification.NewNotificationRepository(config.DB)
-	notificationUseCase := notification.NewNotificationUseCase(config.Log, config.Validate, notificationRepository)
-	notificationHandler := notification.NewNotificationHandler(notificationUseCase)
 
 	// CHAT MODULE (threshold/timeout dari settings ter-cache Redis via
 	// middleware, bukan lagi pembacaan system_settings per request).
@@ -136,10 +113,10 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	chatHandler := chat.NewChatHandler(chatUseCase)
 
 	// INGEST WORKER (merged cilo-worker, DROID.md: background process inside
-	// cilo-api). The loop consumes queue:ingest from Redis; counters are
-	// exposed at GET /v1/admin/worker.
-	ingestService := ingest.NewService(config.DB, config.Log, geminiClient, cloudinaryClient)
-	ingestHandler := ingest.NewIngestHandler(ingestService)
+	// cilo-api). The loop consumes queue:ingest from Redis — jobs are pushed
+	// by the fullstack cilo-admin (document ingest/delete + faq_embed); the
+	// counters are mirrored to Redis (cilo:worker:*) for the admin dashboard.
+	ingestService := ingest.NewService(config.DB, config.Log, geminiClient, cloudinaryClient, config.Redis)
 
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	workerDone := make(chan struct{})
@@ -161,20 +138,13 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	authMiddleware := middleware.NewAuthMiddleware(config.Log, config.Config)
 
 	routeConfig := route.RouteConfig{
-		App:                 config.App,
-		AuthMiddleware:      authMiddleware,
-		AuthHandler:         authHandler,
-		DocumentHandler:     documentHandler,
-		FaqHandler:          faqHandler,
-		ConversationHandler: conversationHandler,
-		AuditHandler:        auditHandler,
-		CategoryHandler:     categoryHandler,
-		QuickChatHandler:    quickChatHandler,
-		SettingHandler:      settingHandler,
-		DashboardHandler:    dashboardHandler,
-		NotificationHandler: notificationHandler,
-		IngestHandler:       ingestHandler,
-		ChatHandler:         chatHandler,
+		App:              config.App,
+		AuthMiddleware:   authMiddleware,
+		AuthHandler:      authHandler,
+		CategoryHandler:  categoryHandler,
+		QuickChatHandler: quickChatHandler,
+		SettingHandler:   settingHandler,
+		ChatHandler:      chatHandler,
 	}
 
 	routeConfig.Setup()

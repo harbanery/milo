@@ -102,6 +102,12 @@ type cachedAnswer struct {
 	// (DROID.md fix-list history conversations: conversations.category_id
 	// tracks the discussed category so the history title is the category).
 	CategoryID *uuid.UUID `json:"category_id,omitempty"`
+	// Tokens consumed by the LLM call that originally produced this answer
+	// (DROID.md chat flow step 5). They are persisted with the cache so the
+	// BOT message of a fresh generation records its own cost; a cache-hit
+	// message records 0 tokens + api_call=false instead.
+	TokensIn  int `json:"tokens_in,omitempty"`
+	TokensOut int `json:"tokens_out,omitempty"`
 }
 
 // VectorResult is one row of the pgvector similarity search.

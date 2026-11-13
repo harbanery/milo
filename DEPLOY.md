@@ -117,8 +117,8 @@ GEMINI_MODEL=gemini-flash-lite-latest        # LLM-1 (generatif); pakai alias -l
 GEMINI_EMBEDDING_API_KEY=                    # LLM-2 (embedding, mencari); kosong = pakai GEMINI_API_KEY
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001  # LLM-2; WAJIB 768 dimensi
 INGEST_WORKER_ENABLED=true                   # worker ingest background di dalam cilo-api
-ADMIN_EMAIL=admin@cilo.id                    # login admin tanpa password (cukup email ini)
-CORS_ORIGINS=https://admin.domainmu.com,https://portal.domainmu.com
+ADMIN_EMAIL=admin@cilo.id                    # identitas admin (harus sama dengan cilo-admin)
+CORS_ORIGINS=https://portal.domainmu.com     # hanya portal; cilo-admin melayani API-nya sendiri
 ```
 
 > **Model embedding harus 768 dimensi** karena kolom `document_chunks.embedding`
@@ -153,10 +153,10 @@ CORS_ORIGINS=https://admin.domainmu.com,https://portal.domainmu.com
    tanpa error (seed knowledge base sudah di-takeout — boot tidak
    mengubah data yang sudah ada).
 8. **Domains**: tambahkan domain, mis. `api.domainmu.com` → port 3081.
-   Catat URL ini (`https://api.domainmu.com`) — dipakai kedua frontend.
+   Catat URL ini (`https://api.domainmu.com`) — dipakai cilo-portal.
 
 Login admin awal: cukup email `ADMIN_EMAIL` di `https://admin.domainmu.com`
-(login admin tidak memakai password).
+(login admin tidak memakai password; dilayani server cilo-admin sendiri).
 
 > Saat menambah replika cilo-api (autoscaling/replicas > 1), set
 > `INGEST_WORKER_ENABLED=false` pada replika tambahan agar hanya satu proses
@@ -168,18 +168,33 @@ Login admin awal: cukup email `ADMIN_EMAIL` di `https://admin.domainmu.com`
 ## 4. Deploy cilo-admin
 
 - Build Path: `cilo-admin`, Port `3080`, tipe Dockerfile.
-- **Environment (build-time untuk Next.js)**:
+- **Fullstack (DROID.md)**: server Next.js cilo-admin melayani sendiri seluruh
+  API admin di `/api/v1/*` dengan akses langsung ke PostgreSQL, Cloudinary,
+  dan Redis — endpoint admin di cilo-api sudah dihapus, jadi tidak ada
+  `NEXT_PUBLIC_API_URL` ke cilo-api lagi.
+- **Environment** (variabel server dibaca runtime; `NEXT_PUBLIC_*` build-time):
 
 ```env
-NEXT_PUBLIC_API_URL=https://api.domainmu.com/v1
+DATABASE_URL=postgresql://user:pass@host:5432/cilo    # sama dengan cilo-api
+REDIS_URL=redis://default:pass@host:6379/0            # sama dengan cilo-api
+CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>
+ADMIN_EMAIL=admin@cilo.id                            # sama dengan cilo-api
+JWT_SECRET=<random-string-panjang>                   # WAJIB sama dengan cilo-api (HS256)
+JWT_TTL_HOURS=24
+NEXT_PUBLIC_API_URL=/api/v1                           # default origin-sendiri; opsional
 NEXT_PUBLIC_APP_NAME=Cilo Admin
 ```
 
-> `NEXT_PUBLIC_*` di-inject saat proses `npm run build` di dalam Dockerfile.
-> Jadi isi nilainya **sebelum build pertama**; jika diubah setelahnya, klik
-> **Redeploy** (bukan hanya restart) agar build ulang.
+> `NEXT_PUBLIC_*` di-inject saat proses `npm run build` di dalam Dockerfile —
+> isi nilainya **sebelum build pertama**; jika diubah setelahnya, klik
+> **Redeploy** (bukan hanya restart). Variabel server (`DATABASE_URL`,
+> `REDIS_URL`, `CLOUDINARY_URL`, `JWT_SECRET`, `ADMIN_EMAIL`) boleh diubah
+> kapan saja lewat Configuration → Environment Variables lalu restart.
 
 - Domain: mis. `admin.domainmu.com` → port 3080.
+- Pastikan `JWT_SECRET` dan `ADMIN_EMAIL` **identik** dengan cilo-api, dan
+  cilo-admin dapat menjangkau host PostgreSQL/Redis yang sama dengan cilo-api
+  (container network Dokploy).
 
 ## 5. Deploy cilo-portal
 
@@ -242,12 +257,12 @@ NEXT_PUBLIC_APP_NAME=Cilo
 | Gejala | Penyebab umum |
 |---|---|
 | cilo-api gagal start / log: `extension "vector" is not available` | Biner pgvector tidak ada di server DB (level OS) — lihat langkah 1a Opsi A: ganti image ke `pgvector/pgvector:pg17` (samakan major version, jaga volume data) atau `apt-get install postgresql-17-pgvector` di VM. Cek cepat: `cd cilo-api && go run ./tools/dbcheck`. pgvector wajib: cilo-api berhenti bila tidak tersedia. |
-| Dokumen stuck `PERLU_DIPROSES` | `INGEST_WORKER_ENABLED=false`, atau `REDIS_URL` salah. Cek log cilo-api baris `ingest worker loop started` dan `GET /v1/admin/worker` (atau kartu "Worker Indeks" di dashboard admin). |
+| Dokumen stuck `PERLU_DIPROSES` | `INGEST_WORKER_ENABLED=false`, atau `REDIS_URL` salah. Cek log cilo-api baris `ingest worker loop started` dan `GET /api/v1/admin/worker` di cilo-admin (atau kartu "Worker Indeks" di dashboard admin; counter dibaca dari mirror Redis `cilo:worker:*`). |
 | Dokumen stuck `PERLU_DIPROSES` dan `ingest_jobs` tetap `ANTRE` walau worker jalan | Ada **konsumen lain** di `queue:ingest` yang sama, biasanya instance cilo-api lama/staging yang masih hidup dan menunjuk `REDIS_URL` produksi. `BRPOP` bersifat kompetitif: job diambil instance itu tetapi tidak diproses. Matikan instance tersebut, atau beri Redis/queue terpisah per environment (`REDIS_URL` berbeda), atau set `INGEST_WORKER_ENABLED=false` di instance yang tidak boleh memproses antrean. Verifikasi: `redis-cli client list` lalu lihat klien dengan `cmd=brpop`. |
 | Dokumen `GAGAL` dengan error dimensi embedding | `GEMINI_EMBEDDING_MODEL` tidak menghasilkan 768 dimensi. Pakai `gemini-embedding-001` (cilo-api memaksa `outputDimensionality: 768`) atau model lain yang benar-benar 768-dim. |
 | Dokumen `GAGAL` dengan error `BatchEmbedContentsRequest.requests[0].model: model is not specified` | Request batch embedding tidak mengirim `model` di tiap entri. Sudah diperbaiki di `helper/gemini.go`; update cilo-api ke versi terbaru. |
 | Chat gagal: `gemini error 404 NOT_FOUND: This model ... is no longer available` | `GEMINI_MODEL` menunjuk model yang sudah dihentikan Google. Ganti ke alias `-latest` (mis. `gemini-flash-lite-latest`) di `.env` lalu restart cilo-api. |
-| Login admin selalu 401 | `ADMIN_EMAIL` di cilo-api tidak sama dengan yang kamu ketik (login admin tanpa password, cukup email yang cocok). |
-| FE gagal panggil API (CORS) | `CORS_ORIGINS` belum memuat domain FE, atau FE masih memakai `localhost:3081` (perlu redeploy setelah ubah `NEXT_PUBLIC_API_URL`). |
+| Login admin selalu 401 | `ADMIN_EMAIL` di cilo-admin tidak sama dengan yang kamu ketik (login admin tanpa password, cukup email yang cocok); pastikan juga nilainya sama dengan cilo-api. |
+| FE gagal panggil API (CORS) | `CORS_ORIGINS` cilo-api belum memuat domain cilo-portal, atau portal masih memakai `localhost:3081` (perlu redeploy setelah ubah `NEXT_PUBLIC_API_URL` cilo-portal). cilo-admin TIDAK tergantung CORS ini lagi (API-nya same-origin `/api/v1`). |
 | Chat error 500 pada pertanyaan pertama | `GEMINI_API_KEY` salah/kadaluarsa (lihat log cilo-api). |
 | Upload dokumen gagal | `CLOUDINARY_URL` salah format `cloudinary://key:secret@name`. |

@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-const geminiBaseURL = "https://generativelanguage.googleapis.com/v1beta"
+// const geminiBaseURL = "https://generativelanguage.googleapis.com/v1beta"
+const geminiBaseURL = "https://gemini-gateway-bb26.vercel.app/v1beta"
 
 // GeminiClient is a thin typed REST client for the Gemini API, wired for the
 // two-LLM architecture (DROID.md):
@@ -89,7 +90,24 @@ type GeminiGenerateResponse struct {
 	PromptFeedback *struct {
 		BlockReason string `json:"blockReason"`
 	} `json:"promptFeedback,omitempty"`
+	// UsageMetadata carries the token counts of the call (DROID.md messages
+	// metrics: tokens_in = promptTokenCount, tokens_out =
+	// candidatesTokenCount); absent on some error payloads.
+	UsageMetadata *struct {
+		PromptTokenCount     int `json:"promptTokenCount"`
+		CandidatesTokenCount int `json:"candidatesTokenCount"`
+		TotalTokenCount      int `json:"totalTokenCount"`
+	} `json:"usageMetadata,omitempty"`
 	Error *GeminiError `json:"error,omitempty"`
+}
+
+// GeminiUsage is the generateContent result plus its token usage so callers
+// can record messages.tokens_in/tokens_out (DROID.md chat flow step 5:
+// "backend mencatat riwayat pesan, metrik latensi, dan token ke database").
+type GeminiUsage struct {
+	Text      string
+	TokensIn  int
+	TokensOut int
 }
 
 type GeminiEmbedRequest struct {
@@ -333,10 +351,11 @@ func (g *GeminiClient) EmbedQuery(ctx context.Context, text string) ([]float32, 
 }
 
 // GenerateAnswer calls generateContent with a system instruction and a
-// single user turn (LLM-1), returning the concatenated candidate text.
-func (g *GeminiClient) GenerateAnswer(ctx context.Context, systemInstruction string, userText string, temperature float32, maxOutputTokens int) (string, error) {
+// single user turn (LLM-1), returning the concatenated candidate text plus
+// the token usage of the call.
+func (g *GeminiClient) GenerateAnswer(ctx context.Context, systemInstruction string, userText string, temperature float32, maxOutputTokens int) (GeminiUsage, error) {
 	if g.APIKey == "" {
-		return "", fmt.Errorf("GEMINI_API_KEY is not configured")
+		return GeminiUsage{}, fmt.Errorf("GEMINI_API_KEY is not configured")
 	}
 
 	request := GeminiGenerateRequest{
@@ -352,19 +371,12 @@ func (g *GeminiClient) GenerateAnswer(ctx context.Context, systemInstruction str
 
 	var response GeminiGenerateResponse
 	if err := g.postJSON(ctx, g.endpoint(g.Model, "generateContent"), g.APIKey, &request, &response); err != nil {
-		return "", err
+		return GeminiUsage{}, err
 	}
 
-	var builder strings.Builder
-	for _, candidate := range response.Candidates {
-		for _, part := range candidate.Content.Parts {
-			builder.WriteString(part.Text)
-		}
-	}
-
-	answer := strings.TrimSpace(builder.String())
-	if answer == "" {
-		return "", fmt.Errorf("gemini returned an empty answer")
+	answer := extractGenerateResult(response)
+	if answer.Text == "" {
+		return GeminiUsage{}, fmt.Errorf("gemini returned an empty answer")
 	}
 
 	return answer, nil
@@ -373,9 +385,9 @@ func (g *GeminiClient) GenerateAnswer(ctx context.Context, systemInstruction str
 // GenerateAnswerWithImage is the multimodal variant of GenerateAnswer
 // (DROID.md chat upload image): the image is attached inline (base64) so
 // LLM-1 can see it, optionally together with retrieved context text.
-func (g *GeminiClient) GenerateAnswerWithImage(ctx context.Context, systemInstruction string, userText string, imageMime string, imageData []byte, temperature float32, maxOutputTokens int) (string, error) {
+func (g *GeminiClient) GenerateAnswerWithImage(ctx context.Context, systemInstruction string, userText string, imageMime string, imageData []byte, temperature float32, maxOutputTokens int) (GeminiUsage, error) {
 	if g.APIKey == "" {
-		return "", fmt.Errorf("GEMINI_API_KEY is not configured")
+		return GeminiUsage{}, fmt.Errorf("GEMINI_API_KEY is not configured")
 	}
 
 	parts := []GeminiPart{{
@@ -401,9 +413,20 @@ func (g *GeminiClient) GenerateAnswerWithImage(ctx context.Context, systemInstru
 
 	var response GeminiGenerateResponse
 	if err := g.postJSON(ctx, g.endpoint(g.Model, "generateContent"), g.APIKey, &request, &response); err != nil {
-		return "", err
+		return GeminiUsage{}, err
 	}
 
+	answer := extractGenerateResult(response)
+	if answer.Text == "" {
+		return GeminiUsage{}, fmt.Errorf("gemini returned an empty answer")
+	}
+
+	return answer, nil
+}
+
+// extractGenerateResult joins the candidate texts of a generateContent
+// response with its token usage metadata (when Gemini sends it).
+func extractGenerateResult(response GeminiGenerateResponse) GeminiUsage {
 	var builder strings.Builder
 	for _, candidate := range response.Candidates {
 		for _, part := range candidate.Content.Parts {
@@ -411,10 +434,10 @@ func (g *GeminiClient) GenerateAnswerWithImage(ctx context.Context, systemInstru
 		}
 	}
 
-	answer := strings.TrimSpace(builder.String())
-	if answer == "" {
-		return "", fmt.Errorf("gemini returned an empty answer")
+	usage := GeminiUsage{Text: strings.TrimSpace(builder.String())}
+	if response.UsageMetadata != nil {
+		usage.TokensIn = response.UsageMetadata.PromptTokenCount
+		usage.TokensOut = response.UsageMetadata.CandidatesTokenCount
 	}
-
-	return answer, nil
+	return usage
 }

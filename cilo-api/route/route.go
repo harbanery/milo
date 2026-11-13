@@ -3,37 +3,28 @@ package route
 import (
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/cilo-chatbot/cilo-api/app/audit"
 	"github.com/cilo-chatbot/cilo-api/app/auth"
 	"github.com/cilo-chatbot/cilo-api/app/category"
 	"github.com/cilo-chatbot/cilo-api/app/chat"
-	"github.com/cilo-chatbot/cilo-api/app/conversation"
-	"github.com/cilo-chatbot/cilo-api/app/dashboard"
-	"github.com/cilo-chatbot/cilo-api/app/document"
-	"github.com/cilo-chatbot/cilo-api/app/faq"
-	"github.com/cilo-chatbot/cilo-api/app/ingest"
-	"github.com/cilo-chatbot/cilo-api/app/notification"
 	"github.com/cilo-chatbot/cilo-api/app/quickchat"
 	"github.com/cilo-chatbot/cilo-api/app/setting"
 	"github.com/cilo-chatbot/cilo-api/docs"
 	"github.com/cilo-chatbot/cilo-api/middleware"
 )
 
+// RouteConfig wires the HTTP surface of cilo-api. Since the DROID.md
+// fullstack split the admin app (cilo-admin) owns every admin feature and
+// talks to PostgreSQL/Cloudinary/Redis directly; cilo-api keeps the chat/RAG
+// API, the portal/mobile endpoints, SSO, and the ingest worker — the
+// /v1/admin/* endpoints were removed together with the admin auth routes.
 type RouteConfig struct {
-	App                 *fiber.App
-	AuthMiddleware      middleware.AuthMiddleware
-	AuthHandler         auth.AuthHandler
-	DocumentHandler     document.DocumentHandler
-	FaqHandler          faq.FaqHandler
-	ConversationHandler conversation.ConversationHandler
-	AuditHandler        audit.AuditHandler
-	CategoryHandler     category.CategoryHandler
-	QuickChatHandler    quickchat.QuickChatHandler
-	SettingHandler      setting.SettingHandler
-	DashboardHandler    dashboard.DashboardHandler
-	NotificationHandler notification.NotificationHandler
-	IngestHandler       ingest.IngestHandler
-	ChatHandler         chat.ChatHandler
+	App              *fiber.App
+	AuthMiddleware   middleware.AuthMiddleware
+	AuthHandler      auth.AuthHandler
+	CategoryHandler  category.CategoryHandler
+	QuickChatHandler quickchat.QuickChatHandler
+	SettingHandler   setting.SettingHandler
+	ChatHandler      chat.ChatHandler
 }
 
 func (c *RouteConfig) Setup() {
@@ -47,7 +38,6 @@ func (c *RouteConfig) Setup() {
 		c.Auth(base)
 		c.Portal(base)
 		c.Mobile(base)
-		c.Admin(base)
 		c.Chat(base)
 	}
 }
@@ -73,14 +63,14 @@ func (c *RouteConfig) Public() {
 	})
 }
 
-// Auth registers login/SSO endpoints (public) and /me endpoints (protected).
+// Auth registers the SSO login for the employee portal (public) and the
+// user /me endpoint (protected). The admin login lives in cilo-admin since
+// the fullstack split (DROID.md): it signs its own admin JWTs.
 func (c *RouteConfig) Auth(base fiber.Router) {
 	authRoute := base.Group("/auth")
 
-	authRoute.Post("/admin/login", c.AuthHandler.AdminLogin)
 	authRoute.Post("/sso", c.AuthHandler.SSO)
 
-	authRoute.Get("/admin/me", c.AuthMiddleware.AdminAuth(), c.AuthHandler.AdminMe)
 	authRoute.Get("/me", c.AuthMiddleware.UserAuth(), c.AuthHandler.UserMe)
 }
 
@@ -109,76 +99,6 @@ func (c *RouteConfig) Mobile(base fiber.Router) {
 	mobileRoute.Get("/conversations", c.ChatHandler.ListConversations)
 	mobileRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
 	mobileRoute.Delete("/conversations/:id", c.ChatHandler.DeleteConversation)
-}
-
-// Admin registers all admin endpoints behind AdminAuth.
-func (c *RouteConfig) Admin(base fiber.Router) {
-	adminRoute := base.Group("/admin", c.AuthMiddleware.AdminAuth())
-
-	// Documents
-	documentRoute := adminRoute.Group("/documents")
-	documentRoute.Get("/", c.DocumentHandler.List)
-	documentRoute.Post("/", c.DocumentHandler.Create)
-	documentRoute.Get("/:id", c.DocumentHandler.GetByID)
-	documentRoute.Put("/:id", c.DocumentHandler.Update)
-	documentRoute.Delete("/:id", c.DocumentHandler.Delete)
-	documentRoute.Post("/:id/reindex", c.DocumentHandler.Reindex)
-
-	// FAQs
-	faqRoute := adminRoute.Group("/faqs")
-	faqRoute.Get("/", c.FaqHandler.List)
-	faqRoute.Post("/", c.FaqHandler.Create)
-	faqRoute.Get("/:id", c.FaqHandler.GetByID)
-	faqRoute.Put("/:id", c.FaqHandler.Update)
-	faqRoute.Delete("/:id", c.FaqHandler.Delete)
-
-	// Conversations
-	conversationRoute := adminRoute.Group("/conversations")
-	conversationRoute.Get("/", c.ConversationHandler.List)
-	conversationRoute.Get("/:id", c.ConversationHandler.GetDetail)
-
-	// Audit logs
-	adminRoute.Get("/audit-logs", c.AuditHandler.List)
-
-	// Categories
-	categoryRoute := adminRoute.Group("/categories")
-	categoryRoute.Get("/", c.CategoryHandler.List)
-	categoryRoute.Post("/", c.CategoryHandler.Create)
-	categoryRoute.Get("/:id", c.CategoryHandler.GetByID)
-	categoryRoute.Put("/:id", c.CategoryHandler.Update)
-	categoryRoute.Delete("/:id", c.CategoryHandler.Delete)
-
-	// Quick chats
-	quickChatRoute := adminRoute.Group("/quick-chats")
-	quickChatRoute.Get("/", c.QuickChatHandler.List)
-	quickChatRoute.Post("/", c.QuickChatHandler.Create)
-	quickChatRoute.Put("/:id", c.QuickChatHandler.Update)
-	quickChatRoute.Delete("/:id", c.QuickChatHandler.Delete)
-
-	// Quick chat categories (Master Chat Cepat tags)
-	quickChatCategoryRoute := adminRoute.Group("/quick-chat-categories")
-	quickChatCategoryRoute.Get("/", c.QuickChatHandler.ListCategories)
-	quickChatCategoryRoute.Post("/", c.QuickChatHandler.CreateCategory)
-	quickChatCategoryRoute.Put("/:id", c.QuickChatHandler.UpdateCategory)
-	quickChatCategoryRoute.Delete("/:id", c.QuickChatHandler.DeleteCategory)
-
-	// Settings
-	settingRoute := adminRoute.Group("/settings")
-	settingRoute.Get("/", c.SettingHandler.List)
-	settingRoute.Put("/", c.SettingHandler.Update)
-
-	// Dashboard
-	adminRoute.Get("/dashboard", c.DashboardHandler.GetMetrics)
-
-	// Embedded ingest worker status (merged cilo-worker, DROID.md)
-	adminRoute.Get("/worker", c.IngestHandler.WorkerStatus)
-
-	// Notifications (DROID.md admin menu 5)
-	notificationRoute := adminRoute.Group("/notifications")
-	notificationRoute.Get("/", c.NotificationHandler.List)
-	notificationRoute.Get("/unread-count", c.NotificationHandler.UnreadCount)
-	notificationRoute.Put("/read-all", c.NotificationHandler.MarkAllRead)
-	notificationRoute.Put("/:id/read", c.NotificationHandler.MarkRead)
 }
 
 // Chat registers user chat endpoints behind UserAuth.

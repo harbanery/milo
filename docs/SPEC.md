@@ -4,8 +4,8 @@ Chatbot HR berbasis RAG. Tiga aplikasi dalam monorepo ini (worker ingest berjala
 
 | App | Stack | Port (dev & container) | Peran |
 |---|---|---|---|
-| cilo-admin | Next.js 16 (UI murni) | 3080 | Admin panel: Dashboard, Knowledge (Dokumen & FAQ), Percakapan, Master (Kategori & Chat Cepat), Pengaturan + Audit Log, Notifikasi |
-| cilo-api | Golang (Fiber v2 + Gorm + air) | 3081 | REST API: Auth/SSO, Chat/RAG, manajemen admin, upload Cloudinary, cache Redis + **worker ingest background** (konsumen antrean Redis: unduh Cloudinary, parse PDF/DOCX/XLSX/TXT, chunking, embedding, simpan DB) |
+| cilo-admin | Next.js 16 (**fullstack**) | 3080 | Admin panel: Dashboard, Knowledge (Dokumen & FAQ), Percakapan, Master (Kategori & Chat Cepat), Pengaturan + Audit Log, Notifikasi. Server Next.js-nya sendiri melayani API admin (`/api/v1/...`) dengan **akses langsung PostgreSQL/Cloudinary/Redis** (upload dokumen, antre `queue:ingest`, audit, JWT admin) — sejak fullstack split DROID.md, endpoint admin TIDAK lagi ada di cilo-api. |
+| cilo-api | Golang (Fiber v2 + Gorm + air) | 3081 | REST API: Auth/SSO karyawan, Chat/RAG, endpoint portal/mobile, cache Redis + **worker ingest background** (konsumen antrean Redis: unduh Cloudinary, parse PDF/DOCX/XLSX/TXT, chunking, embedding dokumen **dan FAQ** — semua panggilan Gemini tetap di sini; statistik worker di-mirror ke Redis `cilo:worker:*` untuk dashboard admin) |
 | cilo-portal | Next.js 16 | 3082 | Portal karyawan: Chat, Sitasi, Kartu Kontak, Chat Cepat |
 
 Aturan global: bahasa antarmuka **Indonesia**, kode & komentar **Inggris sederhana**. Semua app wajib lolos build tanpa error.
@@ -31,19 +31,25 @@ GEMINI_API_KEY=                # LLM-1 (generatif)
 GEMINI_MODEL=gemini-flash-lite-latest  # LLM-1 (generatif)
 GEMINI_EMBEDDING_API_KEY=      # LLM-2 (embedding); kosong = pakai GEMINI_API_KEY
 GEMINI_EMBEDDING_MODEL=gemini-embedding-001   # LLM-2; output 768 dimensi
-ADMIN_EMAIL=admin@cilo.id      # seed admin awal (users.sso_id)
-CORS_ORIGINS=http://localhost:3080,http://localhost:3082
+ADMIN_EMAIL=admin@cilo.id      # seed admin awal (users.sso_id); HARUS sama dengan ADMIN_EMAIL cilo-admin
+CORS_ORIGINS=http://localhost:3082   # hanya portal yang masih memanggil cilo-api lintas-origin; cilo-admin melayani API-nya sendiri
 ```
 
-Admin bukan tabel tersendiri: baris `cilo.users` dengan `role=ADMIN` dan `sso_id=ADMIN_EMAIL`. Login admin **tanpa password** (fix-list DROID.md): cukup email yang cocok dengan `ADMIN_EMAIL`.
+Admin bukan tabel tersendiri: baris `cilo.users` dengan `role=ADMIN` dan `sso_id=ADMIN_EMAIL`. Login admin **tanpa password** (fix-list DROID.md) dilayani oleh **cilo-admin** (`POST /api/v1/auth/admin/login`): cukup email yang cocok dengan `ADMIN_EMAIL`; JWT ditandatangani `JWT_SECRET` yang sama.
 
-Arsitektur **2 LLM** (DROID.md): LLM-2 (embedding) mengubah pertanyaan & chunk dokumen menjadi vektor dan **mencari** konteks relevan di pgvector; hasilnya menjadi konteks bagi LLM-1 (generatif Gemini Flash) yang **menjawab**. Kedua LLM dapat memakai model/kunci API berbeda (`GEMINI_API_KEY` vs `GEMINI_EMBEDDING_API_KEY`). Redis hanya dipakai cilo-api (API + worker ingest), frontend tidak.
+Arsitektur **2 LLM** (DROID.md): LLM-2 (embedding) mengubah pertanyaan & chunk dokumen menjadi vektor dan **mencari** konteks relevan di pgvector; hasilnya menjadi konteks bagi LLM-1 (generatif Gemini Flash) yang **menjawab**. Kedua LLM dapat memakai model/kunci API berbeda (`GEMINI_API_KEY` vs `GEMINI_EMBEDDING_API_KEY`). Redis dipakai cilo-api (API + worker ingest) **dan server cilo-admin** (antrean job, cache settings/dashboard, baca mirror worker).
 
 Catatan DSN: `DATABASE_URL` bergaya Prisma (`?schema=cilo&connection_limit=5`). **Wajib** dinormalisasi sebelum dipakai Gorm/pgx: hapus parameter `schema` dan `connection_limit`, ambil nilai `schema` (default `cilo`), lalu tambahkan parameter `options=-c search_path=<schema>,public` (URL-encoded: `options=-c%20search_path%3Dcilo%2Cpublic`). Saat boot: `CREATE SCHEMA IF NOT EXISTS <schema>` dan `CREATE EXTENSION IF NOT EXISTS vector` (log warning jelas bila pgvector tidak tersedia, lalu lanjut tanpa vektor).
 
-### cilo-admin (Next.js)
+### cilo-admin (Next.js fullstack)
 ```
-NEXT_PUBLIC_API_URL=http://localhost:3081/v1
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/cilo   # sama dengan cilo-api
+REDIS_URL=redis://localhost:6379/0                                # sama dengan cilo-api
+CLOUDINARY_URL=cloud://api_key:api_secret@cloud                   # upload/destroy dokumen
+ADMIN_EMAIL=admin@cilo.id          # harus sama dengan cilo-api
+JWT_SECRET=change-me               # HARUS sama dengan cilo-api (HS256)
+JWT_TTL_HOURS=24
+NEXT_PUBLIC_API_URL=/api/v1        # default origin-sendiri; isi bila API di-host terpisah
 NEXT_PUBLIC_APP_NAME=Cilo Admin
 PORT=3080
 ```
@@ -55,7 +61,7 @@ NEXT_PUBLIC_APP_NAME=Cilo
 PORT=3082
 ```
 
-`NEXT_PUBLIC_API_URL` di-inject saat build Docker (ARG). FE fallback default `http://localhost:3081/v1` via `src/utils/config/variables.ts`.
+`NEXT_PUBLIC_API_URL` di-inject saat build Docker (ARG) untuk cilo-admin; default `/api/v1` (origin-sendiri) via `src/utils/config/variables.ts`. cilo-portal tetap menunjuk `http://localhost:3081/v1` (klien cilo-api).
 
 ---
 
@@ -103,29 +109,28 @@ Envelop respons (helper): `{ "success": true, "message": "ok", "data": <payload>
 - `GET /health` → `{status:"ok"}` ; `GET /version` → `{version:"1.0.0", service:"cilo-api"}`
 
 ### Auth
-- `POST /v1/auth/admin/login` `{email}` (tanpa password) → `{token, admin:{id,name,email,role}}` (`email` = `users.sso_id`, `role` = `admin`). Rate limit via Redis: 10 percobaan / 15 menit / IP. Gagal login → audit_logs module `SISTEM` result `GAGAL`.
-- `GET /v1/auth/admin/me` (Bearer, role admin) → `{admin}`
+- `POST /api/v1/auth/admin/login` **(dilayani cilo-admin, fullstack)** `{email}` (tanpa password) → `{token, admin:{id,name,email,role}}` (`email` = `ADMIN_EMAIL`, baris `users.sso_id` role `ADMIN`). Rate limit via Redis: 10 percobaan / 15 menit / IP. Gagal login → audit_logs module `SISTEM` result `GAGAL`.
 - `POST /v1/auth/sso` (portal) body `{sso_token}` atau dev-mode `{email,name,nik,unit}`. Jika `SSO_DEV_MODE=true`: upsert user by `sso_id`(=email), issue token. Jika false: validasi `sso_token` dengan GET `SSO_BASE_URL` + header `Authorization: Bearer SSO_API_KEY`; gagal → 401. → `{token, user:{id,sso_id,nik,name,unit,role,is_active}}`
 - `GET /v1/auth/me` (Bearer, role user) → `{user}`
 
 JWT HS256 claims: `sub` (uuid), `role` (`admin`/`user`), `sso_id`, `name`, `exp`. Middleware: `AdminAuth` & `UserAuth` (cek role), `MobileAuth` (lihat Mobile) di `middleware/auth.middleware.go`.
 
-### Admin (semua butuh AdminAuth, aksi tulis mencatat audit_logs dengan module/result enum)
+### Admin (semua dilayani **cilo-admin** di prefix `/api/v1`, envelope `{success,message,data,meta}` sama; aksi tulis mencatat audit_logs dengan module/result enum; bearer JWT admin HS256 rahasia bersama cilo-api)
 - Documents:
-  - `GET /v1/admin/documents?search=&category_id=&status=&page=` → list + meta (status enum `PERLU_DIPROSES`|`DIPROSES`|`AKTIF`|`NONAKTIF`|`GAGAL`)
-  - `POST /v1/admin/documents` **multipart**: `file` + fields `title,category_id,version,description` → upload Cloudinary folder dokumen (resource_type auto, max 25MB, ekstensi pdf/doc/docx/xls/xlsx/txt; **transfer di-chunk 5 MB** via `*io.SectionReader` — SDK cloudinary-go hanya men-chunk sumber berukuran diketahui, `io.Reader` polos dikirim satu request) → insert document `status=PERLU_DIPROSES` (s3_key = public_id, file_url = secure_url, checksum_sha256 dari etag) → insert `ingest_jobs` `ANTRE` → `LPUSH queue:ingest {"document_id":"<uuid>","action":"ingest"}` → 201 **objek dokumen langsung** (tanpa pembungkus `{document:...}`). **Penolakan Cloudinary** (mis. `File size too large. The maximum is 10485760 bytes`) dikembalikan 422 dengan **pesan asli penyedia** + catatan batas paket (paket Free Cloudinary = 10 MB), bukan 500 generik — batas 25 MB aplikasi tetap; berkas >10 MB memang ditolak paket Free sampai di-upgrade.
-  - `GET/PUT/DELETE /v1/admin/documents/:id` (PUT tanpa file; DELETE soft delete + hapus aset Cloudinary `s3_key`)
-  - `POST /v1/admin/documents/:id/reindex` → hapus chunks lama, status `PERLU_DIPROSES`, insert `ingest_jobs` baru, push job ulang → `{document_id, status}`
-- FAQs: `GET/POST /v1/admin/faqs` (+`search`,`status`), `GET/PUT/DELETE /v1/admin/faqs/:id`. Create/update mengisi `embedding` via LLM-2 (`embedFaq`); status enum `AKTIF`|`PERLU_TINJAUAN`|`NONAKTIF`.
-- Conversations: `GET /v1/admin/conversations?search=&page=` (search pada `code`/`users.name`/`users.nik`; respons menyertakan `user_name`,`user_nik`,`user_unit`), `GET /v1/admin/conversations/:id` → `{conversation, messages:[{...message, citations:[]}]}`
-- Audit: `GET /v1/admin/audit-logs?module=&action=&result=&start=&end=&page=` (`result` juga menerima alias `status`)
-- Categories: `GET/POST /v1/admin/categories`, `GET/PUT/DELETE /v1/admin/categories/:id` (kode otomatis `KAT-00x` bila kosong; kategori yang masih dipakai dokumen/FAQ → 409; status `AKTIF`|`NONAKTIF`)
-- Quick chats: `GET/POST /v1/admin/quick-chats` (payload: `category_id`, `shortcut` opsional `/xxx` unik, `title`, `message`, `status`), `PUT/DELETE /v1/admin/quick-chats/:id`. `GET` mengembalikan array polos.
-- Quick chat categories: `GET/POST /v1/admin/quick-chat-categories`, `PUT/DELETE /v1/admin/quick-chat-categories/:id` (payload `{name, sort_order}`; 409 bila masih dipakai chat cepat)
-- Settings: `GET /v1/admin/settings` → `{threshold, timeout_seconds, page_size}` (baris tunggal); `PUT /v1/admin/settings` body parsial dengan kunci yang sama (threshold 0–100, timeout 1–300, page_size 1–100). Fix-list DROID.md: seluruh settings di-cache ke Redis (`cache:system_settings`, tanpa TTL) dan disuntikkan middleware ke setiap request — cache disegarkan saat boot dan setiap PUT; `page_size` menjadi satu-satunya sumber baris-per-halaman semua endpoint list, `threshold`/`timeout_seconds` dipakai alur chat tanpa membaca DB per request.
-- Notifications (DROID.md menu 5): `GET /v1/admin/notifications?unread=1&page=` → `{notifications:[], meta}`, `GET /v1/admin/notifications/unread-count` → `{unread}`, `PUT /v1/admin/notifications/:id/read`, `PUT /v1/admin/notifications/read-all` (type enum `INDEKS_SELESAI`|`INDEKS_GAGAL`|`FAQ_PERLU_TINJAUAN`|`SISTEM`)
-- Worker ingest: `GET /v1/admin/worker` → `{processed, failed, last_job_at}` (statistik worker background yang menyatu di cilo-api)
-- Dashboard: `GET /v1/admin/dashboard` → `{total_conversations, answered, unanswered, cache_hits, shortcut_answers, fallback_answers, active_documents, inactive_documents, total_faqs, active_faqs, total_users, recent_questions:[{id,question,category,time,answered}], daily_stats:[{date,total_conversations,total_messages}]}` (7 hari terakhir; metrik source dari `messages.sender='BOT'`).
+  - `GET /api/v1/admin/documents?search=&category_id=&status=&page=` → list + meta (status enum `PERLU_DIPROSES`|`DIPROSES`|`AKTIF`|`NONAKTIF`|`GAGAL`)
+  - `POST /api/v1/admin/documents` **multipart**: `file` + fields `title,category_id,version,description` → upload Cloudinary folder `cilo/documents` (resource_type auto, maks 10MB, ekstensi pdf/doc/docx/xls/xlsx/txt) → insert document `status=PERLU_DIPROSES` (s3_key = public_id, file_url = secure_url, checksum_sha256 dari etag) → insert `ingest_jobs` `ANTRE` → `LPUSH queue:ingest {"document_id":"<uuid>","action":"ingest"}` → 201 **objek dokumen langsung** (tanpa pembungkus `{document:...}`). **Penolakan Cloudinary** (mis. `File size too large. The maximum is 10485760 bytes`) dikembalikan 422 dengan **pesan asli penyedia** + catatan batas paket (paket Free Cloudinary = 10 MB), bukan 500 generik.
+  - `GET/PUT/DELETE /api/v1/admin/documents/:id` (PUT tanpa file; DELETE soft delete + hapus aset Cloudinary `s3_key` + hapus chunks)
+  - `POST /api/v1/admin/documents/:id/reindex` → hapus chunks lama, status `PERLU_DIPROSES`, insert `ingest_jobs` baru, push job ulang → `{document_id, status}`
+- FAQs: `GET/POST /api/v1/admin/faqs` (+`search`,`status`), `GET/PUT/DELETE /api/v1/admin/faqs/:id`. Create/update **tidak lagi memanggil Gemini dari aplikasi admin** (fullstack split): perubahan teks mendorong job `{"faq_id":"<uuid>","action":"faq_embed"}` ke `queue:ingest` lalu menaikkan `cilo:kb:version` (cache jawaban digugurkan); worker di cilo-api mengisi `faqs.embedding` + `embedded_at` via LLM-2. Gagal embedding tidak memblokir tersimpannya FAQ (baris tanpa vektor dilewati pencarian semantik). Status enum `AKTIF`|`PERLU_TINJAUAN`|`NONAKTIF`.
+- Conversations: `GET /api/v1/admin/conversations?search=&page=` (search pada `code`/`users.name`/`users.nik`; respons menyertakan `user_name`,`user_nik`,`user_unit`), `GET /api/v1/admin/conversations/:id` → `{conversation, messages:[{...message, citations:[]}]}`
+- Audit: `GET /api/v1/admin/audit-logs?module=&action=&result=&start=&end=&page=` (`result` juga menerima alias `status`)
+- Categories: `GET/POST /api/v1/admin/categories`, `GET/PUT/DELETE /api/v1/admin/categories/:id` (kode otomatis `KAT-00x` bila kosong; kategori yang masih dipakai dokumen/FAQ → 409; status `AKTIF`|`NONAKTIF`)
+- Quick chats: `GET/POST /api/v1/admin/quick-chats` (payload: `category_id`, `shortcut` opsional `/xxx` unik, `title`, `message`, `status`), `PUT/DELETE /api/v1/admin/quick-chats/:id`. `GET` mengembalikan array polos.
+- Quick chat categories: `GET/POST /api/v1/admin/quick-chat-categories`, `PUT/DELETE /api/v1/admin/quick-chat-categories/:id` (payload `{name, sort_order}`)
+- Settings: `GET /api/v1/admin/settings` → `{threshold, timeout_seconds, page_size}` (baris tunggal); `PUT /api/v1/admin/settings` body parsial dengan kunci yang sama (threshold 0–100, timeout 1–300, page_size 1–100). Fix-list DROID.md: seluruh settings di-cache ke Redis (`cache:system_settings`, tanpa TTL) dan disuntikkan middleware cilo-api ke setiap request — cache ditulis ulang setiap PUT dari cilo-admin; `page_size` menjadi satu-satunya sumber baris-per-halaman semua endpoint list (admin TS membaca cache yang sama), `threshold`/`timeout_seconds` dipakai alur chat tanpa membaca DB per request.
+- Notifications (DROID.md menu 5): `GET /api/v1/admin/notifications?unread=1&page=` → `{notifications:[], meta}`, `GET /api/v1/admin/notifications/unread-count` → `{unread}`, `PUT /api/v1/admin/notifications/:id/read`, `PUT /api/v1/admin/notifications/read-all` (type enum `INDEKS_SELESAI`|`INDEKS_GAGAL`|`FAQ_PERLU_TINJAUAN`|`SISTEM`)
+- Worker ingest: `GET /api/v1/admin/worker` → `{processed, failed, last_job_at}` — dibaca langsung dari mirror Redis yang ditulis worker cilo-api setelah setiap job (`cilo:worker:processed`, `cilo:worker:failed`, `cilo:worker:last_job_at`; heartbeat `cilo:worker:heartbeat` TTL 15s menandai loop hidup).
+- Dashboard: `GET /api/v1/admin/dashboard` → `{total_conversations, answered, unanswered, cache_hits, shortcut_answers, fallback_answers, active_documents, inactive_documents, total_faqs, active_faqs, total_users, feedback_helpful, feedback_not_helpful, feedback_total, feedback_rate, recent_questions:[{id,question,category,time,answered}], daily_stats:[{date,total_conversations,total_messages}]}` (7 hari terakhir; metrik source dari `messages.sender='BOT'`; cache Redis `cache:dashboard` 60 detik).
 
 ### Portal (UserAuth)
 - `POST /v1/chat/` (alias `POST /v1/chat/messages`, kontrak DROID.md) `{conversation_id?, message}` → membuat/melanjutkan conversation (`code` = `CB-00001` berurutan, `started_at` diisi), simpan message USER, jalankan RAG (bagian 4), balas:
@@ -189,7 +194,7 @@ Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
    - **Layout bubble sukses**: tiap **paragraf jawaban menjadi bubble `text` tersendiri** (dipisah baris kosong), lalu **opsional** bubble `quick_chat_groups` (dua tingkat, item 9 + item 1: chip kategori tampil dulu **selalu, termasuk saat hanya satu kategori** → klik → quick chat anak) — hanya ditambahkan bila kategori sumber jawaban diketahui dan ada quick chat aktif pada tag terkait (DROID.md: blok Quick Chat opsional tergantung kategori).
      **Catatan penghubung:** `quick_chats.category_id` mengarah ke `quick_chat_categories` (tag Master Chat Cepat), BUKAN ke `categories` yang dipakai dokumen/FAQ. Karena kedua tabel tidak punya relasi langsung, pencocokan dilakukan **berdasarkan nama**: tag dianggap terkait bila namanya sama (abaikan besar-kecil huruf/spasi) atau salah satu nama memuat nama lainnya — mis. tag `Kepegawaian` cocok dengan kategori `Kepegawaian & HR`. Nama tag < 3 karakter hanya cocok bila persis sama (agar `HR` tidak menarik kategori lain). Jadi mengubah nama tag/kategori di Master memengaruhi blok ini.
    - Sitasi diambil dari kandidat terpilih langkah 5 — **tepat satu: 1 FAQ atau 1 chunk dokumen dengan kecocokan tertinggi (item 2 chat)** (`document_title`, `document_version`, `page_number`, `bab`, `pasal`, `snippet`, `score`), disimpan ke `message_citations`. **Item 3:** sitasi FAQ tidak punya judul dokumen, sehingga **pertanyaan FAQ dibekukan pada kolom `document_title`** (dipotong 255 karakter) agar tetap tampil saat transkrip diputar ulang — di portal sitasi FAQ dirender sebagai **bubble tersendiri**, bukan chip sejajar dengan chip dokumen.
-8. Simpan pesan BOT (`sender=BOT`, `text` jawaban, `source`, `confidence`, `latency_ms`, `unanswered`), insert citations dengan `position` berurutan, update conversation (`total_messages`, `status`, dan `category_id` dari kategori sitasi — fix-list riwayat: title = kategori yang sedang dibahas), simpan cache Redis. Saat jawaban pertama tersimpan dan `conversations.topic` masih kosong, LLM-1 diminta sekali membuat label pembahasan awal (≤8 kata, bukan nama kategori, best-effort — gagal hanya warning) dan disimpan ke `conversations.topic` (fix-list riwayat: message = pembahasan, bukan kategori).
+8. Simpan pesan BOT (`sender=BOT`, `text` jawaban, `source`, `confidence`, `unanswered`) beserta **metrik performa (langkah 5 arsitektur: "backend mencatat riwayat pesan, metrik latensi, dan token ke database")**: `latency_ms` = durasi cache lookup → pencarian vektor → panggilan LLM (jalur pintasan/topik mengukur pembuatan template, nyaris 0 ms); `tokens_in`/`tokens_out` diisi dari `usageMetadata` Gemini (`promptTokenCount`/`candidatesTokenCount`) hanya pada pesan yang **benar-benar memanggil LLM** (`api_call=true`, jalur RAG/FAQ/gambar/basa-basi); **cache hit** (`cache_hit=true`) memutar ulang jawaban tersimpan → `api_call=false` dan token 0. Insert citations dengan `position` berurutan, update conversation (`total_messages`, `status`, dan `category_id` dari kategori sitasi — fix-list riwayat: title = kategori yang sedang dibahas), simpan cache Redis. Metrik ini tampil di transkrip percakapan cilo-admin (sumber, keyakinan, ms, token, badge cache). Saat jawaban pertama tersimpan dan `conversations.topic` masih kosong, LLM-1 diminta sekali membuat label pembahasan awal (≤8 kata, bukan nama kategori, best-effort — gagal hanya warning) dan disimpan ke `conversations.topic` (fix-list riwayat: message = pembahasan, bukan kategori).
 9. **Pesan bergambar** (multipart, DROID.md chat upload image): alurnya paralel — langkah 1–2 dilewati (pintasan hanya untuk teks; cache Redis tidak dipakai). Bila ada teks, langkah 3–5 berjalan dengan teks tersebut (satu sumber terbaik: 1 FAQ atau 1 chunk dokumen), lalu LLM-1 dipanggil multimodal (`inlineData` base64 gambar + prompt konteks) memakai system instruction khusus gambar; bila tanpa teks atau tanpa kandidat cocok, LLM-1 menjawab murni dari gambar (`source=RAG`, `answered=true`, tanpa fallback kartu kontak). Gambar disimpan di Cloudinary `cilo/chat-images`, URL di `messages.image_url`.
 10. Jawaban Gemini dipanggil via REST `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key=...` (net/http). Embedding via `:embedContent` (response `embedding.values`, 768) dan `:batchEmbedContents` untuk batch. **Kegagalan LLM-1 (mis. 502/`context deadline exceeded`, fix-list DROID.md):** request TIDAK gagal — chat menjawab dengan **fallback error saja**: layout fallback yang sama namun permintaan maafnya khusus kegagalan ("Cilo sedang kesulitan menghubungi pusat pengetahuan…"), `answered=false`, `source=FALLBACK`, tanpa citation, pertukaran tetap tersimpan normal, dan fallback error TIDAK masuk cache Redis (kegagalannya transien). Berlaku untuk jalur teks, gambar, maupun balasan basa-basi (langkah 6). **Error lokasi tidak didukung (fix-list DROID.md):** penolakan `gemini error 400 FAILED_PRECONDITION: User location is not supported for the API use` dideteksi khusus (`helper.IsGeminiLocationUnsupported`) dan dijawab fallback dengan salinan berbeda — "Layanan AI Cilo belum dapat diakses dari lokasi/jaringan Anda saat ini — wilayahnya belum didukung oleh penyedia AI…" — karena mencoba ulang tidak akan menolong (blokir regional, bukan gangguan sesaat); pintasan quick chat instan dan bubble topik tetap berfungsi tanpa LLM.
 
@@ -197,9 +202,9 @@ Endpoint (handler sama dengan portal, identitas dari `resolveRequester`):
 
 ## 5. Worker Ingest (proses background di dalam cilo-api)
 
-Berjalan sebagai goroutine di dalam cilo-api (DROID.md: cilo-worker digabung, tidak dipisah); dimatikan lewat `INGEST_WORKER_ENABLED=false`. Statistiknya: `GET /v1/admin/worker` (AdminAuth) → `{processed, failed, last_job_at}`. Shutdown: `SIGTERM` → HTTP server berhenti menerima → loop berhenti setelah job yang sedang berjalan selesai.
+Berjalan sebagai goroutine di dalam cilo-api (DROID.md: cilo-worker digabung, tidak dipisah); dimatikan lewat `INGEST_WORKER_ENABLED=false`. Statistiknya dibaca dashboard admin dari **mirror Redis** (`cilo:worker:processed`/`cilo:worker:failed`/`cilo:worker:last_job_at`, heartbeat `cilo:worker:heartbeat` TTL 15 detik) via `GET /api/v1/admin/worker` di cilo-admin. Shutdown: `SIGTERM` → HTTP server berhenti menerima → loop berhenti setelah job yang sedang berjalan selesai.
 
-- Loop: `BRPOP queue:ingest 5s`; job `{"document_id","action"}` action `ingest`|`reindex`. Setiap job mencatat baris `cilo.ingest_jobs`: `ANTRE` (saat enqueue) → `BERJALAN` (saat diambil) → `SELESAI`/`GAGAL` (+`error_message`).
+- Loop: `BRPOP queue:ingest 5s`; job `{"document_id","action"}` action `ingest`|`reindex`|`delete`, atau `{"faq_id","action":"faq_embed"}` (didorong cilo-admin saat FAQ dibuat/diubah). Setiap job mencatat baris `cilo.ingest_jobs` (dokumen): `ANTRE` (saat enqueue) → `BERJALAN` (saat diambil) → `SELESAI`/`GAGAL` (+`error_message`). Setelah job sukses: naikkan `cilo:kb:version` + gugurkan cache `chat:ans:*`; counter processed/failed dan `last_job_at` di-mirror ke Redis.
 - `ingest`: set document `DIPROSES` → unduh `file_url` via net/http (max 100MB); **bila ditolak 401/403** (akun Cloudinary yang mensyaratkan URL pengiriman bertanda tangan, atau aset `authenticated` — log "unexpected status 401 Unauthorized"), unduh diulang memakai **URL pengiriman bertanda tangan** yang dibangun dari kredensial SDK (`SignedDeliveryURL`: coba delivery type `upload` lalu `authenticated`, pdf = aset `image`, lainnya `raw`) → parse per ekstensi/mime:
   - `pdf`: github.com/ledongthuc/pdf (gabung teks per halaman, catat nomor halaman)
   - `docx`: archive/zip + `word/document.xml`, ambil teks node `<w:t>`, pemisah paragraf `</w:p>`
@@ -218,18 +223,13 @@ Berjalan sebagai goroutine di dalam cilo-api (DROID.md: cilo-worker digabung, ti
 ```
 cilo-api/
 ├── app/
-│   ├── auth/          auth.handler.go, auth.model.go, auth.repository.go, auth.usecase.go
+│   ├── auth/          auth.handler.go, auth.model.go, auth.repository.go, auth.usecase.go (SSO karyawan; login admin ada di cilo-admin)
 │   ├── chat/          chat.usecase.go (RAG + bubbles), chat.model.go (Bubble/BubbleType), chat.code.go (CB-xxxxx), riwayat
-│   ├── document/      (upload Cloudinary + CRUD + reindex + enqueue)
-│   ├── faq/
-│   ├── conversation/  (admin list/detail)
-│   ├── category/      category.code.go (generator KAT-00x)
-│   ├── quickchat/     (quick chats + quick chat categories)
-│   ├── setting/       (baris tunggal system_settings)
-│   ├── audit/         (module/result normalization helpers)
-│   ├── ingest/        ingest.go (pipeline), loop.go (BRPOP queue:ingest), ingest.handler.go (GET /v1/admin/worker)
-│   ├── notification/
-│   └── dashboard/
+│   ├── category/      category.code.go (generator KAT-00x) — endpoint kontak portal
+│   ├── quickchat/     (quick chats + quick chat categories) — endpoint portal
+│   ├── setting/       (baris tunggal system_settings) — endpoint config portal
+│   ├── audit/         audit.usecase.go (Recorder untuk modul tersisa; list admin pindah ke cilo-admin)
+│   └── ingest/        ingest.go (pipeline + faq_embed + mirror cilo:worker:*), loop.go (BRPOP queue:ingest)
 ├── config/            app.go (Bootstrap DI), fiber.go, gorm.go (migrasi 14 tabel + seed + index HNSW), redis.go, viper.go, logrus.go, validator.go
 ├── entity/            satu file per tabel DROID.md (user, category, quick_chat_category, quick_chat, system_setting, conversation, message, message_citation, document, document_chunk, ingest_job, faq, audit_log, notification), TableName() "cilo.xxx"
 ├── helper/            response.go, jwt.go, pagination.go, cloudinary.go, gemini.go (2 LLM + EmbedBatch), dsn.go (normalisasi DATABASE_URL), chunk.go, download.go, parser_{pdf,docx,xlsx,txt}.go (ingest)
@@ -248,7 +248,12 @@ src/
 ├── app/                      # HANYA routing/layout/page
 │   ├── (auth)/login/page.tsx         # setipis mungkin → render section
 │   ├── (panel)/.../page.tsx + section/   # admin: layout shell + tiap halaman punya folder section/
+│   ├── api/v1/...            # (cilo-admin saja) route handlers API admin fullstack: auth/admin/login, admin/*
 │   ├── layout.tsx, globals.css, favicon.ico
+├── server/                   # (cilo-admin saja) infra fullstack: env.ts, pool.ts (pg), redis.ts (ioredis + bumpKBVersion),
+│                             # auth.ts (JWT + requireAdmin + rate limit), http.ts (envelope/meta/pagination),
+│                             # audit.ts, cloudinary.ts, db/ (documents, faqs, categories, quickchats,
+│                             # conversations, notifications, auditLogs, dashboard, settings, worker, adminUser)
 ├── components/ui/            # primitif global: Button, Input, Modal, Table, Badge, Spinner, EmptyState, Pagination
 ├── features/
 │   ├── auth/components/ui/LoginView
@@ -258,7 +263,7 @@ src/
 ├── lib/http.ts               # axios instance + interceptor (attach Bearer, unwrap data, redirect 401→/login)
 ├── services/                 # auth.ts, documents.ts, faqs.ts, ... (satu file per domain, return hasil .data.data)
 ├── types/                    # tipe lintas-feature (meniru kontrak API)
-├── utils/config/variables.ts # env & konstanta (API_URL, APP_NAME)
+├── utils/config/variables.ts # env & konstanta (API_URL default /api/v1, APP_NAME)
 │   └── helpers/index.ts      # formatTanggal, formatBytes, dll.
 └── (portal) store/chat.ts    # zustand: percakapan aktif, pesan, loading
 ```
@@ -310,7 +315,7 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-ARG NEXT_PUBLIC_API_URL=http://localhost:3081/v1
+ARG NEXT_PUBLIC_API_URL=/api/v1
 ARG NEXT_PUBLIC_APP_NAME="Cilo Admin"
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME
 RUN npm run build

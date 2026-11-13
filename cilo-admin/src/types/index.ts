@@ -14,7 +14,7 @@ export interface ApiEnvelope<T> {
   meta?: PaginationMeta | null;
 }
 
-/** Admin identity returned by POST /v1/auth/admin/login. */
+/** Admin identity returned by POST /api/v1/auth/admin/login (cilo-admin itself). */
 export interface Admin {
   id: string;
   name: string;

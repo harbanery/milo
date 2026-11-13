@@ -2,6 +2,7 @@ package chat
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -160,16 +161,44 @@ func (r *chatRepository) CreateConversation(conversation *entity.Conversation) e
 	if conversation.StartedAt == nil {
 		conversation.StartedAt = &now
 	}
-	return r.DB.Create(conversation).Error
+	// Two concurrent creates can derive the same code; retry with the next
+	// free sequence instead of failing the request (unique index rejects
+	// the duplicate, the loop then continues past it).
+	var lastErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		lastErr = r.DB.Create(conversation).Error
+		if lastErr == nil {
+			return nil
+		}
+		if !strings.Contains(lastErr.Error(), "conversations_code_unique") {
+			return lastErr
+		}
+		code, err := r.NextConversationCode()
+		if err != nil {
+			return err
+		}
+		conversation.Code = code
+	}
+	return lastErr
 }
 
 // NextConversationCode returns the next sequential code (CB-00001, CB-00002, ...).
+// It is derived from MAX(code), not COUNT(*): deleted conversations shrink the
+// count and a count-based code would collide with an existing row.
 func (r *chatRepository) NextConversationCode() (string, error) {
-	var count int64
-	if err := r.DB.Model(&entity.Conversation{}).Count(&count).Error; err != nil {
+	var lastCode string
+	// Zero-padded codes sort lexicographically == numerically.
+	if err := r.DB.Model(&entity.Conversation{}).
+		Select("COALESCE(MAX(code), '')").
+		Where("code <> ''").
+		Scan(&lastCode).Error; err != nil {
 		return "", err
 	}
-	return "CB-" + padSequence(count+1, 5), nil
+	next := int64(1)
+	if seq, err := strconv.ParseInt(strings.TrimPrefix(lastCode, "CB-"), 10, 64); err == nil && seq > 0 {
+		next = seq + 1
+	}
+	return "CB-" + padSequence(next, 5), nil
 }
 
 func (r *chatRepository) UpdateConversationStats(id uuid.UUID, addMessages int, answered bool) error {

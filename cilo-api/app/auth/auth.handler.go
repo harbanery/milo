@@ -4,9 +4,10 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+// AuthHandler exposes the employee-facing auth endpoints. The admin login
+// moved into the fullstack cilo-admin app (DROID.md): cilo-api no longer
+// signs admin tokens.
 type AuthHandler interface {
-	AdminLogin(c *fiber.Ctx) error
-	AdminMe(c *fiber.Ctx) error
 	SSO(c *fiber.Ctx) error
 	UserMe(c *fiber.Ctx) error
 }
@@ -19,14 +20,6 @@ func NewAuthHandler(useCase AuthUseCase) AuthHandler {
 	return &authHandler{
 		UseCase: useCase,
 	}
-}
-
-func (h *authHandler) AdminLogin(c *fiber.Ctx) error {
-	return h.UseCase.AdminLogin(c)
-}
-
-func (h *authHandler) AdminMe(c *fiber.Ctx) error {
-	return h.UseCase.AdminMe(c)
 }
 
 func (h *authHandler) SSO(c *fiber.Ctx) error {

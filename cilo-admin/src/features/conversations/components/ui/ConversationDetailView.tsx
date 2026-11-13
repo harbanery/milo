@@ -220,6 +220,16 @@ export function ConversationDetailView() {
                         {!isUser && message.latency_ms > 0 ? (
                           <span>{message.latency_ms} ms</span>
                         ) : null}
+                        {!isUser && message.api_call ? (
+                          <span>
+                            {message.tokens_in > 0 || message.tokens_out > 0
+                              ? `${message.tokens_in}→${message.tokens_out} token`
+                              : "panggilan API"}
+                          </span>
+                        ) : null}
+                        {!isUser && message.cache_hit ? (
+                          <span className="text-sky-600">cache</span>
+                        ) : null}
                         {!isUser ? (
                           message.unanswered ? (
                             <span className="text-amber-600">Tidak terjawab</span>

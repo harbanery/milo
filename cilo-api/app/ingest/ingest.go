@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
+	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
@@ -25,20 +26,23 @@ import (
 	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
-// Job is the payload cilo-api pushes to the Redis list `queue:ingest`:
-// {"document_id":"<uuid>","action":"ingest"|"reindex"|"delete"}.
+// Job is the payload pushed to the Redis list `queue:ingest` (by cilo-admin,
+// fullstack since DROID.md): {"document_id":"<uuid>","action":"ingest"|"reindex"|"delete"}
+// for documents and {"faq_id":"<uuid>","action":"faq_embed"} for FAQ rows.
 type Job struct {
 	DocumentID string `json:"document_id"`
+	FaqID      string `json:"faq_id,omitempty"`
 	Action     string `json:"action"`
 }
 
-// Service processes ingest jobs sequentially and tracks counters served by
-// the GET /v1/admin/worker endpoint.
+// Service processes ingest jobs sequentially and tracks counters mirrored to
+// Redis (cilo:worker:*) so the fullstack cilo-admin dashboard can read them.
 type Service struct {
 	db         *gorm.DB
 	log        *logrus.Logger
 	gemini     *helper.GeminiClient
 	cloudinary *helper.CloudinaryClient
+	rdb        *redis.Client
 
 	processed atomic.Int64
 	failed    atomic.Int64
@@ -46,8 +50,8 @@ type Service struct {
 }
 
 // NewService wires the ingest pipeline.
-func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, cloudinary *helper.CloudinaryClient) *Service {
-	return &Service{db: db, log: log, gemini: gemini, cloudinary: cloudinary}
+func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, cloudinary *helper.CloudinaryClient, rdb *redis.Client) *Service {
+	return &Service{db: db, log: log, gemini: gemini, cloudinary: cloudinary, rdb: rdb}
 }
 
 // Process runs a single queue job. It never panics the consumer loop: every
@@ -60,20 +64,27 @@ func (s *Service) Process(ctx context.Context, job Job) error {
 	switch job.Action {
 	case "delete":
 		if err := s.processDelete(ctx, job); err != nil {
-			s.failed.Add(1)
+			s.recordFailure(err)
 			s.log.Errorf("job failed: document=%s action=delete: %v", job.DocumentID, err)
 			return err
 		}
-		s.processed.Add(1)
+		s.recordSuccess()
 	case "ingest", "reindex":
 		if err := s.processIngest(ctx, job); err != nil {
-			s.failed.Add(1)
+			s.recordFailure(err)
 			s.log.Errorf("job failed: document=%s action=%s: %v", job.DocumentID, job.Action, err)
 			return err
 		}
-		s.processed.Add(1)
+		s.recordSuccess()
+	case "faq_embed":
+		if err := s.processFaqEmbed(ctx, job); err != nil {
+			s.recordFailure(err)
+			s.log.Errorf("job failed: faq=%s action=faq_embed: %v", job.FaqID, err)
+			return err
+		}
+		s.recordSuccess()
 	default:
-		s.failed.Add(1)
+		s.recordFailure(fmt.Errorf("unknown action %q", job.Action))
 		err := fmt.Errorf("unknown action %q", job.Action)
 		s.log.Errorf("job failed: document=%s %v", job.DocumentID, err)
 		return err
@@ -81,11 +92,78 @@ func (s *Service) Process(ctx context.Context, job Job) error {
 	return nil
 }
 
-// RecordFailure counts a job that could not even be attempted (malformed
+// recordFailure counts a job that could not even be attempted (malformed
 // payload popped from the queue).
 func (s *Service) RecordFailure() {
-	defer s.touch()
+	s.recordFailure(nil)
+}
+
+// recordSuccess/recordFailure bump the in-memory counters and mirror them to
+// Redis (cilo:worker:processed / cilo:worker:failed) so cilo-admin — which
+// owns the admin UI since the fullstack split — can render worker stats
+// without any admin endpoint on cilo-api.
+func (s *Service) recordSuccess() {
+	s.processed.Add(1)
+	s.mirrorStats("cilo:worker:processed")
+}
+
+func (s *Service) recordFailure(cause error) {
 	s.failed.Add(1)
+	s.mirrorStats("cilo:worker:failed")
+}
+
+func (s *Service) mirrorStats(key string) {
+	s.touch()
+	if s.rdb == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := s.rdb.Incr(ctx, key).Err(); err != nil {
+		s.log.Warnf("mirror worker stats %s: %v", key, err)
+	}
+}
+
+// processFaqEmbed embeds one FAQ via LLM-2 (DROID.md fullstack split: the
+// admin app creates/updates FAQ rows and pushes this job; the worker owns
+// every Gemini call). The vector uses the same shape the chat vector search
+// queries produce (EmbedQuery), so matches stay consistent.
+func (s *Service) processFaqEmbed(ctx context.Context, job Job) error {
+	id, err := uuid.Parse(job.FaqID)
+	if err != nil {
+		return fmt.Errorf("invalid faq_id: %w", err)
+	}
+
+	var faq entity.Faq
+	if err := s.db.WithContext(ctx).First(&faq, "id = ?", id).Error; err != nil {
+		return fmt.Errorf("load faq: %w", err)
+	}
+
+	text := strings.TrimSpace(faq.Question + "\n" + faq.Answer)
+	if text == "" {
+		return nil // nothing to embed; semantic search just skips the row
+	}
+
+	embedCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	vector, err := s.gemini.EmbedQuery(embedCtx, text)
+	if err != nil {
+		return fmt.Errorf("embed faq: %w", err)
+	}
+	if len(vector) == 0 {
+		return nil
+	}
+
+	now := time.Now()
+	updates := map[string]any{
+		"embedding":   pgvector.NewVector(vector),
+		"embedded_at": now,
+	}
+	if err := s.db.WithContext(ctx).Model(&entity.Faq{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		return fmt.Errorf("save faq embedding: %w", err)
+	}
+	s.log.Infof("faq=%s embedded (%d dims)", id, len(vector))
+	return nil
 }
 
 // Stats returns the worker counters for the status endpoint.
@@ -100,6 +178,17 @@ func (s *Service) Stats() (processed int64, failed int64, lastJobAt *time.Time) 
 func (s *Service) touch() {
 	now := time.Now().UTC()
 	s.lastJobAt.Store(&now)
+	// Mirror the timestamp to Redis too: cilo-admin reads the worker status
+	// straight from Redis (cilo:worker:last_job_at) since the fullstack
+	// split removed the admin endpoints from cilo-api.
+	if s.rdb == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := s.rdb.Set(ctx, "cilo:worker:last_job_at", now.Format(time.RFC3339Nano), 0).Err(); err != nil {
+		s.log.Warnf("mirror worker last_job_at: %v", err)
+	}
 }
 
 // processDelete removes all chunks of the document (embeddings live on the

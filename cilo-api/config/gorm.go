@@ -142,6 +142,21 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		fmt.Printf("could not create faqs hnsw index: %v\n", err)
 	}
 
+	// Legacy full unique indexes created by earlier AutoMigrate runs (entity
+	// tags) include empty strings, so two rows with nik=''/code='' collide
+	// (SSO dev users have no NIK). Uniqueness is enforced by the partial
+	// indexes below instead; drop the full ones when they still exist.
+	for _, legacy := range []string{
+		"DROP INDEX IF EXISTS cilo.idx_cilo_users_nik",
+		"DROP INDEX IF EXISTS cilo.idx_cilo_conversations_code",
+		"DROP INDEX IF EXISTS cilo.idx_cilo_categories_code",
+		"DROP INDEX IF EXISTS cilo.idx_cilo_quick_chats_shortcut",
+	} {
+		if err := db.Exec(legacy).Error; err != nil {
+			fmt.Printf("could not drop legacy unique index: %v\n", err)
+		}
+	}
+
 	// Partial unique indexes for nullable-unique fields: empty values may
 	// repeat, non-empty values must be unique.
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS quick_chats_shortcut_unique

@@ -2,6 +2,13 @@
 
 REST API for **Cilo**, an HR RAG chatbot. Golang + Fiber v2 + Gorm (PostgreSQL/pgvector) + Redis + Cloudinary + Gemini.
 
+Since the DROID.md fullstack split, **cilo-admin is a fullstack Next.js app** that talks
+to PostgreSQL/Cloudinary/Redis directly: every `/v1/admin/*` endpoint and the admin
+login now live in cilo-admin (`/api/v1/...`) and were removed from this service.
+cilo-api keeps the chat/RAG API, the portal/mobile endpoints, employee SSO, and the
+embedded ingest worker (which also processes `faq_embed` jobs pushed by cilo-admin —
+every Gemini call stays here).
+
 ## Run (development)
 
 ```bash
@@ -39,8 +46,8 @@ one-page guides live in the repo's `docs/knowledge/`).
 | `GEMINI_MODEL` | `gemini-flash-lite-latest` | Answer model (LLM-1) |
 | `GEMINI_EMBEDDING_API_KEY` | empty | LLM-2 key (falls back to `GEMINI_API_KEY`) |
 | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | LLM-2, must output 768 dims |
-| `ADMIN_EMAIL` | `admin@cilo.id` | Seed admin `users.sso_id` (role `ADMIN`); login is email-only (no password, DROID.md fix-list) |
-| `CORS_ORIGINS` | `http://localhost:3080,http://localhost:3082` | Allowed origins |
+| `ADMIN_EMAIL` | `admin@cilo.id` | Seeds the admin `users.sso_id` row (role `ADMIN`) that cilo-admin's passwordless login resolves; must equal cilo-admin's `ADMIN_EMAIL` |
+| `CORS_ORIGINS` | `http://localhost:3082` | Allowed origins (only the portal still calls cilo-api cross-origin; cilo-admin serves its own API) |
 
 ## Endpoints (prefix `/v1`)
 
@@ -53,23 +60,17 @@ Envelope: `{success, message, data, meta}`.
 **Public**
 
 - `GET /health`, `GET /version`
-- `POST /v1/auth/admin/login` — admin login (Redis rate limit 10 req / 15 min / IP)
 - `POST /v1/auth/sso` — portal login (dev-mode upsert or external SSO validation)
 - `GET /v1/portal/quick-chats`, `GET /v1/portal/contacts`, `GET /v1/portal/config`
 
-**Admin (Bearer JWT, role admin)**
+**Admin**
 
-- `GET|POST /v1/admin/documents`, `GET|PUT|DELETE /v1/admin/documents/:id`, `POST /v1/admin/documents/:id/reindex`
-- `GET|POST /v1/admin/faqs`, `GET|PUT|DELETE /v1/admin/faqs/:id`
-- `GET /v1/admin/conversations`, `GET /v1/admin/conversations/:id`
-- `GET /v1/admin/audit-logs`
-- `GET|POST /v1/admin/categories`, `GET|PUT|DELETE /v1/admin/categories/:id`
-- `GET|POST /v1/admin/quick-chats`, `PUT|DELETE /v1/admin/quick-chats/:id`
-- `GET|POST /v1/admin/quick-chat-categories`, `PUT|DELETE /v1/admin/quick-chat-categories/:id`
-- `GET|PUT /v1/admin/settings` — single `system_settings` row: `{threshold, timeout_seconds, page_size}`. The row is cached to Redis (`cache:system_settings`, no TTL; refreshed at boot and on every PUT) and injected into every request by the setting middleware: `page_size` is the sole rows-per-page source of all list endpoints (the `page_size` query param is gone), while chat reads `threshold`/`timeout_seconds` without hitting the DB per request.
-- `GET /v1/admin/notifications`, `GET /v1/admin/notifications/unread-count`, `PUT /v1/admin/notifications/:id/read`, `PUT /v1/admin/notifications/read-all`
-- `GET /v1/admin/worker` — embedded ingest worker counters
-- `GET /v1/admin/dashboard`
+All admin features (documents, FAQs, categories, quick chats, settings, audit logs,
+notifications, dashboard, conversations, worker status, and the passwordless admin
+login) are served by the fullstack **cilo-admin** app at `/api/v1/...` — see
+`../cilo-admin` and `../docs/SPEC.md`. The ingest worker still runs inside cilo-api
+and mirrors its counters to Redis (`cilo:worker:processed|failed|last_job_at`,
+heartbeat `cilo:worker:heartbeat`) for the admin dashboard.
 
 **User (Bearer JWT, role user)**
 

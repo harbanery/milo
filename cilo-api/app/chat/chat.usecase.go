@@ -282,6 +282,7 @@ func (u *chatUseCase) buildTopicBubbles(user *entity.User, category *entity.Quic
 // bot reply is stored (source SHORTCUT â€” an instant template answer) and the
 // conversation stats advance, exactly like a shortcut reply.
 func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, user *entity.User, category *entity.QuickChatCategory) error {
+	started := time.Now()
 	bubbles, answer := u.buildTopicBubbles(user, category)
 
 	assistantMessage := &entity.Message{
@@ -290,6 +291,7 @@ func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, 
 		Text:           answer,
 		Source:         entity.SourceShortcut,
 		Confidence:     1,
+		LatencyMs:      int(time.Since(started).Milliseconds()),
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
@@ -593,6 +595,11 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		}
 	}
 
+	// DROID.md chat flow step 5: the BOT message records its processing
+	// latency (cache lookup / vector search / LLM call), token usage, and
+	// whether an external API call happened at all.
+	started := time.Now()
+
 	var answer cachedAnswer
 	var hit bool
 	if image != nil {
@@ -638,6 +645,14 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		Confidence:     answer.Confidence,
 		Unanswered:     !answer.Answered,
 		CacheHit:       hit,
+		LatencyMs:      int(time.Since(started).Milliseconds()),
+	}
+	if !hit {
+		// A fresh generation (or a failed one) touched the Gemini API;
+		// a cache hit replays a stored answer, so it costs no tokens.
+		assistantMessage.APICall = true
+		assistantMessage.TokensIn = answer.TokensIn
+		assistantMessage.TokensOut = answer.TokensOut
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
@@ -698,6 +713,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 // replyShortcut serves the instant template reply of a quick-chat shortcut
 // (DROID.md flowchart step A.2) and increments usage_count.
 func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, quickChat *entity.QuickChat) error {
+	started := time.Now()
 	if err := u.Repo.IncrementQuickChatUsage(quickChat.ID); err != nil {
 		u.Log.Warnf("failed to increment quick chat usage: %v", err)
 	}
@@ -709,6 +725,7 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module strin
 		Source:         entity.SourceShortcut,
 		Confidence:     1,
 		QuickChatID:    &quickChat.ID,
+		LatencyMs:      int(time.Since(started).Milliseconds()),
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
@@ -1000,7 +1017,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	genCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	answer, err := u.Gemini.GenerateAnswer(genCtx, systemInstruction, prompt, 0.2, 1024)
+	gen, err := u.Gemini.GenerateAnswer(genCtx, systemInstruction, prompt, 0.2, 1024)
 	if err != nil {
 		return cachedAnswer{}, fmt.Errorf("gemini generateContent failed: %w", err)
 	}
@@ -1043,13 +1060,13 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	// Success layout (DROID.md): each answer paragraph becomes its own
 	// bubble, followed by an optional two-level quick-chat block (category
 	// chips first, item 9) when the matched category has quick chats.
-	bubbles := textBubbles(answer)
+	bubbles := textBubbles(gen.Text)
 	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.groupQuickChats(quickChats)})
 	}
 
 	return cachedAnswer{
-		Answer:     answer,
+		Answer:     gen.Text,
 		Answered:   true,
 		Source:     source,
 		Confidence: confidence,
@@ -1058,6 +1075,9 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		// Discussed category of the cited context (DROID.md fix-list:
 		// history title = kategori yang sedang dibahas).
 		CategoryID: firstCategoryID(matchedChunks, matchedFaqs),
+		// Token usage of this LLM-1 call (DROID.md chat flow step 5).
+		TokensIn:  gen.TokensIn,
+		TokensOut: gen.TokensOut,
 	}, nil
 }
 
@@ -1121,7 +1141,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	genCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	answer, err := u.Gemini.GenerateAnswerWithImage(genCtx, imageSystemInstruction, prompt, image.Mime, image.Data, 0.2, 1024)
+	gen, err := u.Gemini.GenerateAnswerWithImage(genCtx, imageSystemInstruction, prompt, image.Mime, image.Data, 0.2, 1024)
 	if err != nil {
 		return cachedAnswer{}, fmt.Errorf("gemini multimodal generateContent failed: %w", err)
 	}
@@ -1161,13 +1181,13 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		source = entity.SourceFAQ
 	}
 
-	bubbles := textBubbles(answer)
+	bubbles := textBubbles(gen.Text)
 	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.groupQuickChats(quickChats)})
 	}
 
 	return cachedAnswer{
-		Answer:     answer,
+		Answer:     gen.Text,
 		Answered:   true,
 		Source:     source,
 		Confidence: bestConfidence(matchedChunks, matchedFaqs),
@@ -1176,6 +1196,10 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		// Discussed category of the cited context (DROID.md fix-list:
 		// history title = kategori yang sedang dibahas).
 		CategoryID: firstCategoryID(matchedChunks, matchedFaqs),
+		// Token usage of this multimodal LLM-1 call (DROID.md chat flow
+		// step 5).
+		TokensIn:  gen.TokensIn,
+		TokensOut: gen.TokensOut,
 	}, nil
 }
 
@@ -1342,6 +1366,7 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 // 3): LLM-1 replies without retrieved context, the response carries NO
 // citations, and the exchange is persisted like any other turn.
 func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module string, settings helper.AppSettings, conversation *entity.Conversation, userMessage *entity.Message) error {
+	started := time.Now()
 	topics := ""
 	if categories, err := u.Repo.ListQuickChatCategories(); err == nil && len(categories) > 0 {
 		names := make([]string, 0, len(categories))
@@ -1359,8 +1384,15 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	genCtx, cancel := context.WithTimeout(c.Context(), timeout)
 	defer cancel()
 
-	generated, genErr := u.Gemini.GenerateAnswer(genCtx, conversationalSystemInstruction, prompt, 0.5, 256)
-	reply := cachedAnswer{Answer: generated, Answered: true, Source: entity.SourceRAG, Bubbles: textBubbles(generated)}
+	gen, genErr := u.Gemini.GenerateAnswer(genCtx, conversationalSystemInstruction, prompt, 0.5, 256)
+	reply := cachedAnswer{
+		Answer:    gen.Text,
+		Answered:  true,
+		Source:    entity.SourceRAG,
+		Bubbles:   textBubbles(gen.Text),
+		TokensIn:  gen.TokensIn,
+		TokensOut: gen.TokensOut,
+	}
 	if genErr != nil {
 		// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak lagi
 		// memutus request â€” balas dengan fallback error saja dan tetap
@@ -1376,6 +1408,10 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		Source:         reply.Source,
 		Confidence:     reply.Confidence,
 		Unanswered:     !reply.Answered,
+		LatencyMs:      int(time.Since(started).Milliseconds()),
+		APICall:        genErr == nil,
+		TokensIn:       reply.TokensIn,
+		TokensOut:      reply.TokensOut,
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
@@ -1595,13 +1631,13 @@ func (u *chatUseCase) generateConversationTopic(conversation *entity.Conversatio
 	defer cancel()
 	prompt := "Pesan pembuka pengguna: " + strings.TrimSpace(question) +
 		"\nJawaban singkat: " + helper.Truncate(answer, 400)
-	label, err := u.Gemini.GenerateAnswer(ctx, topicSystemInstruction, prompt, 0.3, 48)
+	gen, err := u.Gemini.GenerateAnswer(ctx, topicSystemInstruction, prompt, 0.3, 48)
 	if err != nil {
 		u.Log.Warnf("failed to generate conversation topic: %v", err)
 		return
 	}
 
-	label = sanitizeTopicLabel(label)
+	label := sanitizeTopicLabel(gen.Text)
 	if label == "" {
 		return
 	}
