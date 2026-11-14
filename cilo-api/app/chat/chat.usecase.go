@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -46,12 +47,45 @@ const (
 	detailWindow = 10
 )
 
+// flagInstruction is appended to every context-bearing LLM-1 system prompt
+// (DROID.md fix-list: flag terjawab dari prompt). The model must close its
+// reply with a machine-readable marker — [[FLAG: yes]] when it actually
+// answered from the given context/image, [[FLAG: no]] when the requested
+// information is not in the context so it refuses. extractAnswerFlag strips
+// the marker before the text reaches the user.
+const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persis seperti ini: " +
+	"[[FLAG: yes]] bila kamu BERHASIL menjawab pertanyaan dari konteks/gambar yang diberikan, " +
+	"atau [[FLAG: no]] bila informasi yang diminta TIDAK terdapat dalam konteks sehingga kamu tidak dapat menjawabnya. " +
+	"Jangan menulis flag di tempat lain selain baris terakhir."
+
+// answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] marker.
+var answerFlagRegex = regexp.MustCompile(`(?im)^[\t ]*\[\[FLAG[\t ]*:[\t ]*(yes|no)[\t ]*\]\][\t ]*$`)
+
+// extractAnswerFlag strips the LLM-1 answer flag and reports whether the
+// model says it actually answered (DROID.md fix-list: flag terjawab). The
+// refusal wording is free-form AI text ("Mohon maaf, saya tidak yakin
+// karena informasi mengenai ... tidak terdapat dalam konteks ..."), so the
+// yes/no marker is the only reliable signal. A missing marker defaults to
+// answered so older cached replies keep working.
+func extractAnswerFlag(text string) (string, bool) {
+	matches := answerFlagRegex.FindAllStringSubmatch(text, -1)
+	cleaned := answerFlagRegex.ReplaceAllString(text, "")
+	cleaned = strings.TrimSpace(cleaned)
+	if len(matches) == 0 {
+		return cleaned, true
+	}
+	// The marker is the LAST line per the prompt; take the final match.
+	answered := strings.EqualFold(matches[len(matches)-1][1], "yes")
+	return cleaned, answered
+}
+
 const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
 	"Gunakan HANYA konteks yang diberikan untuk menjawab. " +
 	"Sebutkan nomor sumber seperti [1] pada bagian jawaban yang relevan. " +
 	"Jika konteks tidak cukup, katakan dengan jujur bahwa kamu tidak yakin. " +
-	"Jangan mengarang informasi di luar konteks."
+	"Jangan mengarang informasi di luar konteks." +
+	flagInstruction
 
 // Welcome copies (DROID.md): the opening messages of a new conversation,
 // served by the backend (never a "/salam" command). Shared by GET /welcome
@@ -1022,6 +1056,17 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		return cachedAnswer{}, fmt.Errorf("gemini generateContent failed: %w", err)
 	}
 
+	// DROID.md fix-list (flag terjawab): LLM-1 menutup jawabannya dengan
+	// [[FLAG: yes|no]]. Skor kemiripan boleh lolos ambang, tetapi bila
+	// model sendiri mengaku informasinya tidak ada di konteks ([[FLAG:
+	// no]]), giliran ini dihitung TIDAK terjawab: tanpa sitasi, tanpa
+	// feedback, dengan kartu kontak kategori terkait.
+	answerText, answered := extractAnswerFlag(gen.Text)
+	gen.Text = answerText
+	if !answered {
+		return u.buildRefusedAnswer(gen.Text, confidence, gen.TokensIn, gen.TokensOut), nil
+	}
+
 	// Exactly ONE citation even though the context may hold several chunks
 	// (DROID.md chat items 1-2): the best chunk plus the winning FAQ (at
 	// most one of them).
@@ -1089,7 +1134,8 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 	"Pengguna mengirimkan sebuah gambar. Pahami isinya, jawab pertanyaan pengguna bila ada, " +
 	"atau jelaskan apa yang terlihat pada gambar dan kaitkan dengan topik kepegawaian bila relevan. " +
 	"Jika konteks dokumen diberikan, gunakan juga konteks tersebut dan sebutkan nomor sumber [n]. " +
-	"Jangan mengarang informasi."
+	"Jangan mengarang informasi." +
+	flagInstruction
 
 // generateImageAnswer answers a chat message that carries an image (with
 // optional text). When text is present it still drives the vector search
@@ -1144,6 +1190,15 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	gen, err := u.Gemini.GenerateAnswerWithImage(genCtx, imageSystemInstruction, prompt, image.Mime, image.Data, 0.2, 1024)
 	if err != nil {
 		return cachedAnswer{}, fmt.Errorf("gemini multimodal generateContent failed: %w", err)
+	}
+
+	// DROID.md fix-list (flag terjawab): sama dengan jalur teks — bila
+	// LLM-1 menutup dengan [[FLAG: no]], jawaban gambar pun dihitung tidak
+	// terjawab (tanpa sitasi/kartu feedback, kontak ditawarkan).
+	answerText, answered := extractAnswerFlag(gen.Text)
+	gen.Text = answerText
+	if !answered {
+		return u.buildRefusedAnswer(gen.Text, bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
 	}
 
 	// Exactly ONE citation even though the context may hold several chunks
@@ -1275,6 +1330,11 @@ const (
 	fallbackQuickChatHint = "Kamu bisa coba tanyakan seputar {quick_chats}! 😊"
 	fallbackContactHint   = "Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM."
 )
+
+// quickChatHintPrefix is the fixed lead-in of fallbackQuickChatHint before the
+// {quick_chats} placeholder; history replay detects the stored rendered hint
+// paragraph (labels already substituted) by this prefix.
+var quickChatHintPrefix = fallbackQuickChatHint[:strings.Index(fallbackQuickChatHint, "{quick_chats}")]
 
 // renderQuickChatHint replaces {quick_chats} with the actual quick-chat labels.
 func renderQuickChatHint(template string, quickChats []entity.QuickChat) string {
@@ -1532,6 +1592,41 @@ func (u *chatUseCase) buildFallbackWithApology(apology string) (cachedAnswer, er
 	}
 
 	return answer, nil
+}
+
+// buildRefusedAnswer serves the LLM-flagged refusal (DROID.md fix-list:
+// flag terjawab dari prompt). The similarity search passed the threshold,
+// but LLM-1 closed its reply with [[FLAG: no]] — the information is not
+// actually in the retrieved context, so the turn counts as NOT answered:
+// the AI's own refusal text stays visible (it is NOT an error fallback),
+// followed by the quick-chat hint and quick-chat block only; the contact
+// card is deliberately ABSENT for flag=no (DROID.md: "contact card tetap
+// tidak ada jika no"), citations are dropped, and feedback will not be
+// offered.
+func (u *chatUseCase) buildRefusedAnswer(refusalText string, confidence float64, tokensIn int, tokensOut int) cachedAnswer {
+	quickChats := []entity.QuickChat{}
+	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
+		quickChats = list
+	} else {
+		u.Log.Warnf("failed to list quick chats for refused answer: %v", err)
+	}
+
+	bubbles := textBubbles(refusalText)
+	bubbles = append(bubbles, Bubble{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats})
+	if groups := u.groupQuickChats(quickChats); len(groups) > 0 {
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
+	}
+
+	return cachedAnswer{
+		Answer:     refusalText + "\n\n" + renderQuickChatHint(fallbackQuickChatHint, quickChats),
+		Answered:   false,
+		Source:     entity.SourceFallback,
+		Confidence: confidence,
+		Bubbles:    bubbles,
+		Citations:  []CitationData{},
+		TokensIn:   tokensIn,
+		TokensOut:  tokensOut,
+	}
 }
 
 func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult) string {
@@ -2079,6 +2174,13 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Hanya jawaban asisten yang boleh dinilai"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Hanya jawaban asisten yang boleh dinilai")
 	}
+	// DROID.md fix-list (flag terjawab): feedback hanya tersedia untuk
+	// jawaban yang terjawab (flag yes). Jawaban fallback/penolakan LLM
+	// (unanswered) tidak bisa dinilai.
+	if message.Unanswered {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Jawaban yang tidak terjawab tidak dapat dinilai"))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "Jawaban yang tidak terjawab tidak dapat dinilai")
+	}
 	conversation, err := u.Repo.FindConversationByID(message.ConversationID)
 	if err != nil || conversation.UserID != user.ID {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
@@ -2133,11 +2235,12 @@ func citationToData(citation entity.MessageCitation) CitationData {
 }
 
 // buildHistoryBubbles reconstructs the ordered bubbles of a stored message so
-// history replay matches the live chat layout. For a fallback reply the full
-// four-part layout is rebuilt (DROID.md item 1): apology, quick-chat hint
-// (labels as inline links), the quick-chat block, then the contact bubble
-// carrying the contact card (item 10 â€” history detail shows the same contact
-// card as live chat).
+// history replay matches the live chat layout. For an unanswered reply
+// (template fallback, error copy, or LLM-flagged refusal) the full layout is
+// rebuilt (DROID.md item 1): every paragraph of the stored AI/template text,
+// the quick-chat hint (labels as inline links), the quick-chat block, then
+// the contact bubble carrying the contact card (item 10 — history detail
+// shows the same contact card as live chat).
 func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []CitationData, conversationID uuid.UUID) []Bubble {
 	if message.Sender == entity.SenderUser {
 		return []Bubble{{Type: BubbleText, Text: message.Text}}
@@ -2151,20 +2254,44 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 			u.Log.Warnf("failed to list quick chats for history fallback: %v", err)
 		}
 
-		// The fallback answer was stored as three "\n\n"-joined parts:
-		// apology, quick-chat hint, contact hint. Rebuild the four-part
-		// layout; keep the {quick_chats} template so the labels render as
-		// inline links again, exactly like the live fallback bubble.
+		// The stored unanswered answer closes with one or two fixed parts:
+		// the rendered quick-chat hint, then — for the template fallback and
+		// error copy only — the constant contact hint. An LLM-flagged
+		// refusal ([[FLAG: no]]) may span MULTIPLE paragraphs and carries NO
+		// contact part (DROID.md fix-list: "contact card tetap tidak ada
+		// jika no"; teks generate AI tetap dipakai, flag dibuang sebelum
+		// tampil). Split from the END so every leading paragraph of the
+		// AI/template text is replayed as its own text bubble, exactly like
+		// the live reply layout.
 		parts := splitParagraphs(message.Text)
-		bubbles := make([]Bubble, 0, 4)
-		if len(parts) == 0 {
-			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: message.Text})
-		} else {
-			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: parts[0]})
-			if len(parts) >= 3 {
-				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats})
-			} else if len(parts) == 2 {
-				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: parts[1]})
+		hasContactHint := len(parts) >= 2 && parts[len(parts)-1] == fallbackContactHint
+		hasChatHint := len(parts) >= 1 && strings.HasPrefix(parts[len(parts)-1], quickChatHintPrefix)
+
+		bubbles := make([]Bubble, 0, 5)
+		switch {
+		case hasContactHint:
+			for _, part := range parts[:len(parts)-2] {
+				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: part})
+			}
+			// The stored hint paragraph was rendered with live labels;
+			// replay the live hint bubble (labels as inline links) instead.
+			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats})
+		case hasChatHint:
+			// LLM-flagged refusal: no contact part was stored, so none is
+			// replayed — the AI text paragraphs + hint + quick-chat block
+			// mirror the live refused reply.
+			for _, part := range parts[:len(parts)-1] {
+				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: part})
+			}
+			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats})
+		default:
+			// Legacy/unknown shape: replay every paragraph as plain text.
+			if len(parts) == 0 {
+				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: message.Text})
+			} else {
+				for _, part := range parts {
+					bubbles = append(bubbles, Bubble{Type: BubbleText, Text: part})
+				}
 			}
 		}
 
@@ -2173,22 +2300,22 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		}
 
 		// Item 10: the history detail carries the same contact card as live
-		// chat (the stored contact hint is the last part).
-		contactHint := fallbackContactHint
-		if len(parts) >= 3 {
-			contactHint = parts[2]
-		}
-		var contactCard *ContactCardData
-		if contact, err := u.Repo.FindContactCategory(); err == nil {
-			contactCard = &ContactCardData{
-				CategoryName: contact.Name,
-				ContactName:  contact.ContactName,
-				Phone:        contact.Phone,
-				ServiceHours: contact.ServiceHours,
-				Description:  contact.Description,
+		// chat — but only for answers that shipped one live (template
+		// fallback / error copy). Refused ([[FLAG: no]]) answers replay
+		// without a contact bubble (DROID.md fix-list).
+		if hasContactHint {
+			var contactCard *ContactCardData
+			if contact, err := u.Repo.FindContactCategory(); err == nil {
+				contactCard = &ContactCardData{
+					CategoryName: contact.Name,
+					ContactName:  contact.ContactName,
+					Phone:        contact.Phone,
+					ServiceHours: contact.ServiceHours,
+					Description:  contact.Description,
+				}
 			}
+			bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: contactCard})
 		}
-		bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: contactHint, Contact: contactCard})
 		return bubbles
 	}
 

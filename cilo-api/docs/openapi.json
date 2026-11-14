@@ -1038,7 +1038,7 @@
           "Chat"
         ],
         "summary": "Nilai jawaban BOT bermanfaat/tidak (BERGUNA | TIDAK_BERGUNA)",
-        "description": "Fix-list DROID.md: fitur feedback. Satu baris per pesan BOT — vote kedua memperbarui rating (upsert). Agregat kepuasan tampil di dashboard admin. Hanya jawaban asisten dari percakapan milik requester yang boleh dinilai.",
+        "description": "Fix-list DROID.md: fitur feedback. Satu baris per pesan BOT — vote kedua memperbarui rating (upsert). Agregat kepuasan tampil di dashboard admin. Hanya jawaban asisten DARI PERCAKAPAN MILIK REQUESTER yang boleh dinilai, dan hanya jawaban yang TERJAWAB (flag LLM yes / unanswered=false) — jawaban fallback/penolakan ditolak 400.",
         "security": [
           {
             "userBearer": []
