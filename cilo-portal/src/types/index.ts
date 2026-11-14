@@ -47,9 +47,9 @@ export type MessageSender = "USER" | "BOT";
 
 /**
  * DROID.md fix-list: feedback rating of a bot answer — bermanfaat
- * (BERGUNA) atau tidak bermanfaat (TIDAK_BERGUNA).
+ * (PUAS) atau tidak puas (TIDAK_PUAS).
  */
-export type FeedbackRating = "BERGUNA" | "TIDAK_BERGUNA";
+export type FeedbackRating = "PUAS" | "TIDAK_PUAS";
 
 export interface FeedbackPayload {
   message_id: string;

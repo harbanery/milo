@@ -17,16 +17,14 @@
   ],
   "tags": [
     {
-      "name": "Health"
+      "name": "Config",
+      "description": "Health & version (config)"
     },
     {
       "name": "Auth"
     },
     {
       "name": "Portal"
-    },
-    {
-      "name": "Chat"
     },
     {
       "name": "Mobile"
@@ -474,7 +472,7 @@
       },
       "FeedbackRequest": {
         "type": "object",
-        "description": "Nilai jawaban BOT bermanfaat/tidak (fix-list DROID.md). Hanya pesan BOT milik percakapan requester yang boleh dinilai; vote kedua mengubah rating (upsert per message_id).",
+        "description": "Nilai jawaban BOT puas/tidak puas (fix-list DROID.md). Hanya pesan BOT milik percakapan requester yang boleh dinilai; vote kedua mengubah rating (upsert per message_id).",
         "required": [
           "message_id",
           "rating"
@@ -488,8 +486,8 @@
           "rating": {
             "type": "string",
             "enum": [
-              "BERGUNA",
-              "TIDAK_BERGUNA"
+              "PUAS",
+              "TIDAK_PUAS"
             ]
           },
           "note": {
@@ -508,8 +506,8 @@
           "rating": {
             "type": "string",
             "enum": [
-              "BERGUNA",
-              "TIDAK_BERGUNA"
+              "PUAS",
+              "TIDAK_PUAS"
             ]
           },
           "note": {
@@ -695,7 +693,7 @@
     "/health": {
       "get": {
         "tags": [
-          "Health"
+          "Config"
         ],
         "summary": "Health check",
         "responses": {
@@ -720,7 +718,7 @@
     "/version": {
       "get": {
         "tags": [
-          "Health"
+          "Config"
         ],
         "summary": "Versi service",
         "responses": {
@@ -921,7 +919,7 @@
     "/v1/chat": {
       "post": {
         "tags": [
-          "Chat"
+          "Portal"
         ],
         "summary": "Kirim pesan (alur: pintasan → cache → RAG pgvector+FAQ → fallback)",
         "description": "Alias: `POST /v1/chat/messages` (kontrak DROID.md). Respons `bubbles[]` dirender klien sebagai gelembung terpisah. Body JSON untuk pesan teks; `multipart/form-data` untuk pesan dengan gambar (field `image`, jpg/png/webp maks 5MB, plus `message` opsional — DROID.md chat upload image). Jawaban multimodal: teks tetap mencari konteks (FAQ dulu, baru dokumen), gambar dilampirkan ke LLM-1. Pesan yang sama persis dengan NAMA kategori quick chat (case-insensitive; \"Lainnya\" = bucket tanpa kategori) dijawab dengan bubble topik dan disimpan ke DB (item 1 conversations): bubble user nama kategori, lalu bubble sapaan \"Halo, <Nama Depan>! Siap, seputar <Kategori> ya\", lalu bubble quick_chats \"Kamu dapat menanyakan <A>, <B>, hingga <C>:\" disertai chip (kategori tanpa quick chat: dua bubble teks saja). Deteksi kategori berjalan setelah pintasan /xxx dan sebelum cache Redis/vektor.",
@@ -992,7 +990,7 @@
     "/v1/chat/messages": {
       "post": {
         "tags": [
-          "Chat"
+          "Portal"
         ],
         "summary": "Alias kontrak DROID.md untuk POST /v1/chat",
         "security": [
@@ -1035,9 +1033,9 @@
     "/v1/chat/feedback": {
       "post": {
         "tags": [
-          "Chat"
+          "Portal"
         ],
-        "summary": "Nilai jawaban BOT bermanfaat/tidak (BERGUNA | TIDAK_BERGUNA)",
+        "summary": "Nilai jawaban BOT puas/tidak puas (PUAS | TIDAK_PUAS)",
         "description": "Fix-list DROID.md: fitur feedback. Satu baris per pesan BOT — vote kedua memperbarui rating (upsert). Agregat kepuasan tampil di dashboard admin. Hanya jawaban asisten DARI PERCAKAPAN MILIK REQUESTER yang boleh dinilai, dan hanya jawaban yang TERJAWAB (flag LLM yes / unanswered=false) — jawaban fallback/penolakan ditolak 400.",
         "security": [
           {
@@ -1071,7 +1069,7 @@
             }
           },
           "400": {
-            "description": "Rating harus BERGUNA/TIDAK_BERGUNA, message_id tidak valid, atau pesan bukan jawaban BOT"
+            "description": "Rating harus PUAS/TIDAK_PUAS, message_id tidak valid, atau pesan bukan jawaban BOT"
           },
           "404": {
             "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"
@@ -1082,7 +1080,7 @@
     "/v1/chat/conversations": {
       "get": {
         "tags": [
-          "Chat"
+          "Portal"
         ],
         "summary": "Riwayat percakapan user login (terpaginasi untuk infinite scroll)",
         "description": "Query `page` (1-based); page_size bukan param — dari system_settings via cache Redis (fix-list DROID.md). respons membawa `meta` {page, page_size, total, total_pages} (DROID.md). Tiap baris: {id, code, title, message, status, last_message_at, message_count} — fix-list riwayat: `title` = kategori yang sedang dibahas (kategori pengetahuan dari sitasi jawaban terakhir; fallback kategori quick chat pembuka), `message` = pembahasan awal BUKAN nama kategori (label topik LLM-1 di conversations.topic; fallback pertanyaan quick chat pembuka / teks pengguna pertama yang bukan pilihan kategori).",
@@ -1106,7 +1104,7 @@
     "/v1/chat/conversations/{id}": {
       "get": {
         "tags": [
-          "Chat"
+          "Portal"
         ],
         "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
         "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional). Pesan diurut naik (created_at ASC) dalam window tetap 10 pesan — tanpa kursor respons = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). meta.page selalu 1; awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen dipetakan ulang ke documents.file_url yang masih hidup (item 3). Bila window menjangkau pesan tersimpan pertama, baris welcome sintetis (is_welcome=true, id UUID nil, bubbles [greeting, intro]) disisipkan paling awal — welcome tidak disimpan di DB (DROID.md conversations item 2).",
@@ -1146,7 +1144,7 @@
       },
       "delete": {
         "tags": [
-          "Chat"
+          "Portal"
         ],
         "summary": "Hapus percakapan milik user login",
         "description": "Menghapus percakapan beserta pesan dan sitasinya (cascade). Hanya pemilik yang bisa menghapus (DROID.md).",
@@ -1271,7 +1269,7 @@
           "Mobile"
         ],
         "summary": "Nilai jawaban BOT dari aplikasi mobile (alur sama dengan /v1/chat/feedback)",
-        "description": "Fix-list DROID.md: fitur feedback bermanfaat/tidak bermanfaat untuk Flutter. Body dan aturan sama dengan POST /v1/chat/feedback (upsert per message_id).",
+        "description": "Fix-list DROID.md: fitur feedback puas/tidak puas untuk Flutter. Body dan aturan sama dengan POST /v1/chat/feedback (upsert per message_id).",
         "security": [
           {
             "userBearer": []
@@ -1304,7 +1302,7 @@
             }
           },
           "400": {
-            "description": "Rating harus BERGUNA/TIDAK_BERGUNA, message_id tidak valid, atau pesan bukan jawaban BOT"
+            "description": "Rating harus PUAS/TIDAK_PUAS, message_id tidak valid, atau pesan bukan jawaban BOT"
           },
           "404": {
             "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"

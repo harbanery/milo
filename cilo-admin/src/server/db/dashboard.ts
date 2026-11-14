@@ -71,7 +71,7 @@ export async function getMetrics(): Promise<DashboardData> {
   );
   for (const row of feedbackRows.rows) {
     metrics.feedback_total += Number(row.total);
-    if (row.rating === "BERGUNA") metrics.feedback_helpful += Number(row.total);
+    if (row.rating === "PUAS") metrics.feedback_helpful += Number(row.total);
     else metrics.feedback_not_helpful += Number(row.total);
   }
   if (metrics.feedback_total > 0) {

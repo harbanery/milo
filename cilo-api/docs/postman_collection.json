@@ -38,7 +38,7 @@
   },
   "item": [
     {
-      "name": "Health",
+      "name": "Config",
       "item": [
         {
           "name": "Health check",
@@ -171,12 +171,7 @@
             "method": "GET",
             "url": "{{base_url}}/v1/portal/welcome"
           }
-        }
-      ]
-    },
-    {
-      "name": "Chat",
-      "item": [
+        },
         {
           "name": "Kirim pesan (DROID.md /v1/chat/messages)",
           "request": {
@@ -401,10 +396,10 @@
             "header": [],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-kirim-pesan>\",\n  \"rating\": \"BERGUNA\",\n  \"note\": \"\"\n}"
+              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-kirim-pesan>\",\n  \"rating\": \"PUAS\",\n  \"note\": \"\"\n}"
             },
             "url": "{{base_url}}/v1/chat/feedback",
-            "description": "Fix-list DROID.md: feedback bermanfaat/tidak bermanfaat. rating = BERGUNA | TIDAK_BERGUNA; note opsional. message_id harus jawaban BOT dari percakapan milik user login; vote kedua memperbarui rating (upsert per message_id). Agregat kepuasan tampil di dashboard admin."
+            "description": "Fix-list DROID.md: feedback puas/tidak puas. rating = PUAS | TIDAK_PUAS; note opsional. message_id harus jawaban BOT dari percakapan milik user login; vote kedua memperbarui rating (upsert per message_id). Agregat kepuasan tampil di dashboard admin."
           }
         }
       ]
@@ -558,10 +553,10 @@
             "header": [],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-chat>\",\n  \"rating\": \"TIDAK_BERGUNA\",\n  \"note\": \"Jawaban kurang lengkap\"\n}"
+              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-chat>\",\n  \"rating\": \"TIDAK_PUAS\",\n  \"note\": \"Jawaban kurang lengkap\"\n}"
             },
             "url": "{{base_url}}/v1/mobile/feedback",
-            "description": "Fix-list DROID.md: feedback bermanfaat/tidak untuk Flutter. Aturan sama dengan POST /v1/chat/feedback (rating BERGUNA | TIDAK_BERGUNA, upsert per message_id)."
+            "description": "Fix-list DROID.md: feedback puas/tidak puas untuk Flutter. Aturan sama dengan POST /v1/chat/feedback (rating PUAS | TIDAK_PUAS, upsert per message_id)."
           }
         }
       ]

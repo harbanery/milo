@@ -142,6 +142,16 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		fmt.Printf("could not create faqs hnsw index: %v\n", err)
 	}
 
+	// Feedback rating values were renamed (DROID.md fix-list: rating puas /
+	// tidak puas): normalize rows still stored with the old wording.
+	for _, normalize := range []string{
+		`UPDATE cilo.feedbacks SET rating = 'PUAS' WHERE rating = 'BERGUNA'`,
+		`UPDATE cilo.feedbacks SET rating = 'TIDAK_PUAS' WHERE rating = 'TIDAK_BERGUNA'`,
+	} {
+		if err := db.Exec(normalize).Error; err != nil {
+			fmt.Printf("could not normalize feedback rating values: %v\n", err)
+		}
+	}
 	// Legacy full unique indexes created by earlier AutoMigrate runs (entity
 	// tags) include empty strings, so two rows with nik=''/code='' collide
 	// (SSO dev users have no NIK). Uniqueness is enforced by the partial

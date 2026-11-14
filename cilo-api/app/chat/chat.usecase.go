@@ -2150,8 +2150,8 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 	}
 	rating := strings.ToUpper(strings.TrimSpace(request.Rating))
 	if !entity.IsValidFeedbackRating(rating) {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Rating harus BERGUNA atau TIDAK_BERGUNA"))).Warn("")
-		return fiber.NewError(fiber.StatusBadRequest, "Rating harus BERGUNA atau TIDAK_BERGUNA")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Rating harus PUAS atau TIDAK_PUAS"))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "Rating harus PUAS atau TIDAK_PUAS")
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
 		"user_id":    user.ID,

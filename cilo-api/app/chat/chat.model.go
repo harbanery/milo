@@ -183,8 +183,8 @@ type ConversationDetailResponse struct {
 }
 
 // FeedbackRequest is the POST /v1/chat/feedback payload (DROID.md fix-list:
-// fitur feedback bermanfaat/tidak bermanfaat). message_id references the
-// rated BOT answer; rating is BERGUNA or TIDAK_BERGUNA.
+// rating puas / tidak puas). message_id references the
+// rated BOT answer; rating is PUAS or TIDAK_PUAS.
 type FeedbackRequest struct {
 	MessageID string `json:"message_id" validate:"required"`
 	Rating    string `json:"rating" validate:"required"`
