@@ -46,6 +46,7 @@ one-page guides live in the repo's `docs/knowledge/`).
 | `GEMINI_MODEL` | `gemini-flash-lite-latest` | Answer model (LLM-1) |
 | `GEMINI_EMBEDDING_API_KEY` | empty | LLM-2 key (falls back to `GEMINI_API_KEY`) |
 | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | LLM-2, must output 768 dims |
+| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com` | REST host for both LLMs; point at a proxy (e.g. `https://gemini-bypass.vercel.app`) when the region is blocked |
 | `ADMIN_EMAIL` | `admin@cilo.id` | Seeds the admin `users.sso_id` row (role `ADMIN`) that cilo-admin's passwordless login resolves; must equal cilo-admin's `ADMIN_EMAIL` |
 | `CORS_ORIGINS` | `http://localhost:3082` | Allowed origins (only the portal still calls cilo-api cross-origin; cilo-admin serves its own API) |
 

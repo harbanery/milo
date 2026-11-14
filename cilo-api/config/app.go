@@ -64,6 +64,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 		config.Config.GetString("gemini_embedding_api_key"),
 		config.Config.GetString("gemini_model"),
 		config.Config.GetString("gemini_embedding_model"),
+		config.Config.GetString("gemini_base_url"),
 	)
 	if config.Config.GetString("gemini_api_key") == "" {
 		fmt.Println("GEMINI_API_KEY is empty: chat answers will be limited to the fallback flow")

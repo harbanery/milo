@@ -373,7 +373,7 @@ func (r *chatRepository) VectorSearch(embedding pgvector.Vector, limit int) ([]V
 		       1 - (c.embedding <=> ?) AS score
 		FROM cilo.document_chunks c
 		JOIN cilo.documents d ON d.id = c.document_id
-		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL
+		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.embedding IS NOT NULL
 		ORDER BY c.embedding <=> ?
 		LIMIT ?`, embedding, embedding, limit).Scan(&results).Error
 	return results, err

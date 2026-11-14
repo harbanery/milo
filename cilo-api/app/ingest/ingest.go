@@ -270,11 +270,6 @@ func (s *Service) notifyIndex(ctx context.Context, doc *entity.Document, success
 
 // ingestDocument runs the happy path of the pipeline (SPEC section 5).
 func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) error {
-	// Clear previous chunks so retries/reindex are idempotent.
-	if res := s.db.WithContext(ctx).Where("document_id = ?", doc.ID).Delete(&entity.DocumentChunk{}); res.Error != nil {
-		return fmt.Errorf("clear old chunks: %w", res.Error)
-	}
-
 	// 1. Download the file (Cloudinary secure_url, redirects followed, max
 	// 100MB), falling back to signed delivery URLs on 401/403.
 	data, err := s.downloadDocument(ctx, doc)
@@ -288,6 +283,11 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	if err != nil {
 		return err
 	}
+	// 2b. Reflow line-per-word extraction (DROID.md fix-list: dokumen aktif
+	// tapi tidak ditemukan): many PDFs extract as one word per line, which
+	// wrecks both the chunk embeddings and LLM-1's readability. Flowing text
+	// passes through unchanged.
+	text = helper.ReflowText(text)
 	s.log.Debugf("document=%s extracted %d chars of text", doc.ID, len(text))
 
 	// 3. Chunk (~1200 chars, 150 overlap).
@@ -307,8 +307,15 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	}
 
 	// 5. Persist chunks with their embeddings (DROID.md: embedding column on
-	// document_chunks).
+	// document_chunks). Old chunks are replaced INSIDE the same transaction:
+	// a failure above (download/parse/embed) must never leave an active
+	// document chunkless (DROID.md fix-list: dokumen aktif tapi tidak
+	// ditemukan) — the previous chunks stay searchable until the new set is
+	// ready, and retries/reindex stay idempotent.
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("document_id = ?", doc.ID).Delete(&entity.DocumentChunk{}).Error; err != nil {
+			return fmt.Errorf("clear old chunks: %w", err)
+		}
 		rows := make([]entity.DocumentChunk, len(chunks))
 		for i, content := range chunks {
 			rows[i] = entity.DocumentChunk{

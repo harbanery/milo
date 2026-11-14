@@ -13,8 +13,11 @@ import (
 	"time"
 )
 
-// const geminiBaseURL = "https://generativelanguage.googleapis.com/v1beta"
-const geminiBaseURL = "https://gemini-gateway-bb26.vercel.app/v1beta"
+// defaultGeminiBaseURL is the official Gemini REST endpoint used when
+// GEMINI_BASE_URL is not set. Deployments behind a regional proxy point the
+// env at their own host (DROID.md fix-list: gemini-bypass.vercel.app) — the
+// client appends /v1beta/models/... to whichever base is configured.
+const defaultGeminiBaseURL = "https://generativelanguage.googleapis.com"
 
 // GeminiClient is a thin typed REST client for the Gemini API, wired for the
 // two-LLM architecture (DROID.md):
@@ -33,12 +36,17 @@ type GeminiClient struct {
 	EmbeddingAPIKey string
 	Model           string
 	EmbeddingModel  string
-	HTTP            *http.Client
+	// BaseURL is the REST host (default official Gemini; overridable via
+	// GEMINI_BASE_URL for proxies such as gemini-bypass.vercel.app).
+	BaseURL string
+	HTTP    *http.Client
 }
 
 // NewGeminiClient builds the two-LLM client. Pass an empty embeddingAPIKey to
-// reuse the generative key for both models.
-func NewGeminiClient(apiKey string, embeddingAPIKey string, model string, embeddingModel string) *GeminiClient {
+// reuse the generative key for both models, and an empty baseURL to use the
+// official Gemini endpoint. A baseURL that already ends with /v1beta (or a
+// trailing slash) is accepted and normalized.
+func NewGeminiClient(apiKey string, embeddingAPIKey string, model string, embeddingModel string, baseURL string) *GeminiClient {
 	if strings.TrimSpace(embeddingAPIKey) == "" {
 		embeddingAPIKey = apiKey
 	}
@@ -47,8 +55,26 @@ func NewGeminiClient(apiKey string, embeddingAPIKey string, model string, embedd
 		EmbeddingAPIKey: embeddingAPIKey,
 		Model:           model,
 		EmbeddingModel:  embeddingModel,
+		BaseURL:         NormalizeGeminiBaseURL(baseURL),
 		HTTP:            &http.Client{Timeout: 90 * time.Second},
 	}
+}
+
+// NormalizeGeminiBaseURL cleans a configured Gemini base URL: empty falls
+// back to the official endpoint, trailing slashes and an explicit /v1beta
+// suffix are stripped (endpoint() re-appends the version path itself).
+func NormalizeGeminiBaseURL(baseURL string) string {
+	base := strings.TrimSpace(baseURL)
+	if base == "" {
+		return defaultGeminiBaseURL
+	}
+	base = strings.TrimRight(base, "/")
+	base = strings.TrimSuffix(base, "/v1beta")
+	base = strings.TrimSuffix(base, "/")
+	if base == "" || !strings.Contains(base, "://") {
+		return defaultGeminiBaseURL
+	}
+	return base
 }
 
 // GeminiInlineData carries a base64 image attachment for multimodal
@@ -129,22 +155,6 @@ type GeminiEmbedResponse struct {
 	Error *GeminiError `json:"error,omitempty"`
 }
 
-// GeminiBatchEmbedRequest is the batchEmbedContents payload; each entry uses
-// the single-text embedContent shape (LLM-2, taskType RETRIEVAL_DOCUMENT).
-type GeminiBatchEmbedRequest struct {
-	Requests []GeminiEmbedRequest `json:"requests"`
-}
-
-type GeminiBatchEmbedResponse struct {
-	Embeddings []struct {
-		Values []float32 `json:"values"`
-	} `json:"embeddings"`
-	Error *GeminiError `json:"error,omitempty"`
-}
-
-// geminiMaxBatch is the maximum number of texts per batchEmbedContents call.
-const geminiMaxBatch = 32
-
 // EmbeddingDimension is the fixed vector size of the pgvector columns
 // (document_chunks.embedding, faqs.embedding). Every embedding request pins
 // outputDimensionality to this value and results are validated against it.
@@ -201,7 +211,7 @@ func (g *GeminiClient) qualifiedModel(model string) string {
 }
 
 func (g *GeminiClient) endpoint(model string, method string) string {
-	return fmt.Sprintf("%s/%s:%s", geminiBaseURL, g.qualifiedModel(model), method)
+	return fmt.Sprintf("%s/v1beta/%s:%s", g.BaseURL, g.qualifiedModel(model), method)
 }
 
 func (g *GeminiClient) postJSON(ctx context.Context, url string, apiKey string, payload any, result any) error {
@@ -255,17 +265,19 @@ func extractGeminiError(result any) *GeminiError {
 		return v.Error
 	case *GeminiEmbedResponse:
 		return v.Error
-	case *GeminiBatchEmbedResponse:
-		return v.Error
 	}
 	return nil
 }
 
 // EmbedBatch embeds document chunks with the configured embedding model
-// (LLM-2), splitting the input into sub-batches of at most 32 texts per
-// batchEmbedContents call with taskType RETRIEVAL_DOCUMENT. The i-th result
-// corresponds to the i-th input text (768-dim float32). Used by the embedded
-// ingest worker (merged cilo-worker, DROID.md).
+// (LLM-2), used by the embedded ingest worker (merged cilo-worker, DROID.md).
+// Each text goes through the SINGLE embedContent endpoint with taskType
+// RETRIEVAL_DOCUMENT — not batchEmbedContents: the gemini-bypass proxy
+// (GEMINI_BASE_URL) only implements embedContent/generateContent, so batch
+// calls 404 and every ingest of an active document failed with no chunks
+// left behind (DROID.md fix-list: dokumen aktif tapi tidak ditemukan). The
+// i-th result corresponds to the i-th input text (768-dim float32); each
+// chunk gets one retry on failure before the batch gives up.
 func (g *GeminiClient) EmbedBatch(ctx context.Context, texts []string) ([][]float32, error) {
 	if len(texts) == 0 {
 		return nil, nil
@@ -274,53 +286,47 @@ func (g *GeminiClient) EmbedBatch(ctx context.Context, texts []string) ([][]floa
 		return nil, fmt.Errorf("GEMINI_EMBEDDING_API_KEY (or GEMINI_API_KEY) is not configured")
 	}
 
-	out := make([][]float32, 0, len(texts))
-	for start := 0; start < len(texts); start += geminiMaxBatch {
-		end := start + geminiMaxBatch
-		if end > len(texts) {
-			end = len(texts)
-		}
-		vectors, err := g.embedBatchOnce(ctx, texts[start:end])
-		if err != nil {
-			return nil, fmt.Errorf("embed batch [%d:%d]: %w", start, end, err)
-		}
-		out = append(out, vectors...)
-	}
-	return out, nil
-}
-
-func (g *GeminiClient) embedBatchOnce(ctx context.Context, texts []string) ([][]float32, error) {
-	request := GeminiBatchEmbedRequest{Requests: make([]GeminiEmbedRequest, 0, len(texts))}
-	for _, text := range texts {
-		request.Requests = append(request.Requests, GeminiEmbedRequest{
-			// batchEmbedContents resolves the model per entry; the URL
-			// model alone is not enough (400 "model is not specified").
-			Model:                g.qualifiedModel(g.EmbeddingModel),
-			Content:              GeminiContent{Parts: []GeminiPart{{Text: text}}},
-			TaskType:             "RETRIEVAL_DOCUMENT",
-			OutputDimensionality: outputDimensionality(g.EmbeddingModel),
-		})
-	}
-
-	var response GeminiBatchEmbedResponse
-	if err := g.postJSON(ctx, g.endpoint(g.EmbeddingModel, "batchEmbedContents"), g.EmbeddingAPIKey, &request, &response); err != nil {
-		return nil, err
-	}
-	if len(response.Embeddings) != len(texts) {
-		return nil, fmt.Errorf("gemini returned %d embeddings, want %d", len(response.Embeddings), len(texts))
-	}
-
 	vectors := make([][]float32, len(texts))
-	for i, embedding := range response.Embeddings {
-		if len(embedding.Values) == 0 {
-			return nil, fmt.Errorf("embedding %d is empty", i)
+	for i, text := range texts {
+		vec, err := g.embedDocumentOnce(ctx, text)
+		if err != nil {
+			// One retry: proxies occasionally drop the first request.
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Second):
+			}
+			vec, err = g.embedDocumentOnce(ctx, text)
+			if err != nil {
+				return nil, fmt.Errorf("embed chunk %d of %d: %w", i+1, len(texts), err)
+			}
 		}
-		if len(embedding.Values) != EmbeddingDimension {
-			return nil, fmt.Errorf("embedding %d has %d dimensions, want %d", i, len(embedding.Values), EmbeddingDimension)
-		}
-		vectors[i] = embedding.Values
+		vectors[i] = vec
 	}
 	return vectors, nil
+}
+
+// embedDocumentOnce embeds one document chunk via the single embedContent
+// endpoint (taskType RETRIEVAL_DOCUMENT). The model rides in the URL — the
+// embedContent body rejects a model field.
+func (g *GeminiClient) embedDocumentOnce(ctx context.Context, text string) ([]float32, error) {
+	request := GeminiEmbedRequest{
+		Content:              GeminiContent{Parts: []GeminiPart{{Text: text}}},
+		TaskType:             "RETRIEVAL_DOCUMENT",
+		OutputDimensionality: outputDimensionality(g.EmbeddingModel),
+	}
+
+	var response GeminiEmbedResponse
+	if err := g.postJSON(ctx, g.endpoint(g.EmbeddingModel, "embedContent"), g.EmbeddingAPIKey, &request, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Embedding.Values) == 0 {
+		return nil, fmt.Errorf("gemini returned an empty embedding")
+	}
+	if len(response.Embedding.Values) != EmbeddingDimension {
+		return nil, fmt.Errorf("gemini returned %d dimensions, want %d", len(response.Embedding.Values), EmbeddingDimension)
+	}
+	return response.Embedding.Values, nil
 }
 
 // EmbedQuery embeds a user question using the configured embedding model

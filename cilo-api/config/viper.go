@@ -25,6 +25,9 @@ func NewViper() *viper.Viper {
 	config.SetDefault("gemini_embedding_api_key", "")
 	config.SetDefault("gemini_model", "gemini-flash-lite-latest")
 	config.SetDefault("gemini_embedding_model", "gemini-embedding-001")
+	// GEMINI_BASE_URL routes both LLMs through a custom REST host (e.g. the
+	// gemini-bypass.vercel.app proxy) instead of the official endpoint.
+	config.SetDefault("gemini_base_url", "https://generativelanguage.googleapis.com")
 	config.SetDefault("admin_email", "admin@cilo.id")
 	// Since the DROID.md fullstack split, cilo-admin (3080) talks to
 	// PostgreSQL/Cloudinary/Redis directly — only the portal (3082) still
