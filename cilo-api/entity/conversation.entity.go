@@ -17,7 +17,9 @@ const (
 // Conversation mirrors DROID.md table conversations: one row per chat session.
 type Conversation struct {
 	ID         uuid.UUID  `gorm:"column:id;type:uuid;primaryKey" json:"id"`
-	Code       string     `gorm:"column:code;type:varchar(20);uniqueIndex" json:"code"`
+	// Code selalu berformat CB-00001; keunikan nilai non-kosong dijamin
+	// partial index conversations_code_unique di config/gorm.go.
+	Code       string     `gorm:"column:code;type:varchar(20)" json:"code"`
 	UserID     uuid.UUID  `gorm:"column:user_id;type:uuid;not null;index" json:"user_id"`
 	User       *User      `gorm:"foreignKey:UserID" json:"user,omitempty"`
 	CategoryID *uuid.UUID `gorm:"column:category_id;type:uuid;index" json:"category_id"`

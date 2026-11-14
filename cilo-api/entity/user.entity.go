@@ -20,7 +20,10 @@ const (
 type User struct {
 	ID        uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
 	SsoID     string    `gorm:"column:sso_id;type:varchar(255);uniqueIndex;not null" json:"sso_id"`
-	NIK       string    `gorm:"column:nik;type:varchar(64);uniqueIndex" json:"nik"`
+	// NIK boleh kosong (user SSO dev mode tanpa NIK); keunikan nilai non-kosong
+	// dijamin partial index users_nik_unique di config/gorm.go, BUKAN tag
+	// uniqueIndex (index penuh akan menolak dua user dengan nik='').
+	NIK       string    `gorm:"column:nik;type:varchar(64)" json:"nik"`
 	Name      string    `gorm:"column:name;type:varchar(255);not null" json:"name"`
 	Unit      string    `gorm:"column:unit;type:varchar(255)" json:"unit"`
 	Role      string    `gorm:"column:role;type:varchar(20);default:EMPLOYEE" json:"role"`
