@@ -340,7 +340,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations?page=1",
-            "description": "Terpaginasi untuk infinite scroll (DROID.md): param page (page_size kini dari system_settings, cache Redis), respons membawa meta {page, page_size, total, total_pages}. Fix-list riwayat: title = kategori yang sedang dibahas (kategori sitasi terakhir), message = pembahasan awal — label LLM-1 / pertanyaan pertama, bukan nama kategori."
+            "description": "Terpaginasi untuk infinite scroll (api-mobile.md): param page (per_page kini dari system_settings, cache Redis), data = {conversations: [...], meta: {total, per_page, page, last_page}}. Fix-list riwayat: title = kategori yang sedang dibahas (kategori sitasi terakhir), message = pembahasan awal — label LLM-1 / pertanyaan pertama, bukan nama kategori."
           }
         },
         {
@@ -406,7 +406,7 @@
     },
     {
       "name": "Mobile",
-      "description": "Path /v1/mobile untuk aplikasi Flutter (DROID.md). Middleware MobileAuth: token eksternal C-Office (body {fullname, email, nik, userRole}) didecode TANPA verifikasi ala coffice-chatbot; fallback ke token internal user ({{user_token}}). Endpoint pertama percakapan baru adalah Welcome.",
+      "description": "Alias legacy /v1/mobile untuk aplikasi Flutter (DROID.md) — path kanonik ada di folder \"Mobile (Campion)\" (/api/v1/mobile/chatbot, api-mobile.md). Middleware MobileAuth: token eksternal C-Office (body {fullname, email, nik, userRole}) didecode TANPA verifikasi ala coffice-chatbot; fallback ke token internal user ({{user_token}}). Endpoint pertama percakapan baru adalah Welcome. Envelope respons: {status: \"success\"|\"error\", message, data}; error membawa data: [].",
       "item": [
         {
           "name": "Welcome percakapan baru (endpoint pertama)",
@@ -497,7 +497,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/conversations?page=1",
-            "description": "Terpaginasi untuk infinite scroll (DROID.md) + meta {page, page_size, total, total_pages}."
+            "description": "Terpaginasi untuk infinite scroll (DROID.md). data = {conversations: [...], meta: {page, page_size, total, total_pages}}."
           }
         },
         {
@@ -515,7 +515,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/conversations/:id",
-            "description": "Pesan diurut naik, window tetap 10 pesan (DROID.md item 2: page/page_size dihapus). Kursor: ?last_message_id=<pesan tertua yang sudah dimuat> memuat 10 pesan lebih tua (window stabil); tanpa kursor = 10 pesan terbaru."
+            "description": "Pesan diurut naik, window tetap 10 pesan (DROID.md item 2: kursor last_message_id). Kursor: ?last_message_id=<pesan tertua yang sudah dimuat> memuat 10 pesan lebih tua (window stabil); tanpa kursor = 10 pesan terbaru. data = {conversation, messages, meta}."
           }
         },
         {
@@ -558,6 +558,469 @@
             "url": "{{base_url}}/v1/mobile/feedback",
             "description": "Fix-list DROID.md: feedback puas/tidak puas untuk Flutter. Aturan sama dengan POST /v1/chat/feedback (rating PUAS | TIDAK_PUAS, upsert per message_id)."
           }
+        }
+      ]
+    },
+    {
+      "name": "Mobile (Campion)",
+      "description": "Path KANONIK /api/v1/mobile/chatbot untuk aplikasi Flutter (api-mobile.md: Base URL /api/v1/mobile/chatbot). Handler, token, dan aturan sama dengan folder Mobile (alias legacy) — dipisah sebagai kategorinya sendiri (DROID.md fix-list). Header wajib semua endpoint: {\"Authorization\": \"Bearer <external_token>\", \"Content-Type\": \"application/json\"}. Setiap request menyimpan contoh respons success DAN error dari api-mobile.md (tab Example Responses di Postman).",
+      "item": [
+        {
+          "name": "Welcome percakapan baru (endpoint pertama)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/mobile/chatbot/welcome",
+            "description": "Endpoint pertama saat percakapan baru dimulai (api-mobile.md §1). Token eksternal C-Office (body {fullname, email, nik, userRole} atau nested data) atau token internal user. Nama depan title-case dari fullname: \"ARIF RACHMAN\" → \"Halo, Arif! 👋\". Urutan tampil: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9)."
+          },
+          "response": [
+            {
+              "name": "200 — Success",
+              "code": 200,
+              "status": "OK",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"ok\",\n  \"data\": {\n    \"greeting\": \"Halo, Arif! 👋\",\n    \"intro\": \"Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊\",\n    \"quick_chats\": [\n      {\n        \"id\": 1,\n        \"category_id\": 2,\n        \"shortcut\": \"/sisacuti\",\n        \"title\": \"Cek sisa cuti\",\n        \"message\": \"Sisa cuti tahunan Anda dapat dilihat pada aplikasi HCIS menu Cuti.\",\n        \"usage_count\": 12,\n        \"status\": \"AKTIF\",\n        \"created_at\": \"2026-01-10T08:00:00Z\",\n        \"updated_at\": \"2026-01-10T08:00:00Z\"\n      }\n    ],\n    \"quick_chat_groups\": [\n      {\n        \"id\": 2,\n        \"name\": \"Cuti\",\n        \"quick_chats\": []\n      }\n    ]\n  }\n}"
+            },
+            {
+              "name": "401 — Missing Authorization header",
+              "code": 401,
+              "status": "Unauthorized",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Missing Authorization header\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "401 — Invalid Authorization header",
+              "code": 401,
+              "status": "Unauthorized",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Invalid Authorization headerExpected 'Bearer <token>'\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "401 — Invalid token format",
+              "code": 401,
+              "status": "Unauthorized",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Invalid token formatinvalid token format\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "401 — Invalid token payload (nik kosong)",
+              "code": 401,
+              "status": "Unauthorized",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Invalid token payloadMissing or empty nik in token\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "401 — Token tidak ditemukan",
+              "code": 401,
+              "status": "Unauthorized",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Token tidak ditemukan\",\n  \"data\": []\n}"
+            }
+          ]
+        },
+        {
+          "name": "Kirim pesan (chat)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Berapa sisa cuti saya tahun ini?\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/mobile/chatbot/chat",
+            "description": "Kirim pesan teks (api-mobile.md §2). conversation_id null/kosong = sesi baru otomatis. Multipart/form-data untuk gambar: field image (jpg/png/webp maks 5MB) + message opsional + conversation_id opsional."
+          },
+          "response": [
+            {
+              "name": "200 — Success (RAG + sitasi)",
+              "code": 200,
+              "status": "OK",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Jawaban berhasil dibuat\",\n  \"data\": {\n    \"conversation_id\": \"42\",\n    \"message_id\": \"128\",\n    \"sender\": \"BOT\",\n    \"answer\": \"Sisa cuti tahunan Anda adalah 5 hari kerja [1].\",\n    \"text\": \"Sisa cuti tahunan Anda adalah 5 hari kerja [1].\",\n    \"answered\": true,\n    \"unanswered\": false,\n    \"source\": \"RAG\",\n    \"confidence\": 0.92,\n    \"bubbles\": [\n      { \"type\": \"text\", \"text\": \"Sisa cuti tahunan Anda adalah 5 hari kerja [1].\" }\n    ],\n    \"citations\": [\n      {\n        \"source_type\": \"document\",\n        \"source_id\": \"15\",\n        \"document_title\": \"SOP Cuti Karyawan 2026\",\n        \"document_version\": \"v2\",\n        \"page_number\": 3,\n        \"bab\": \"BAB II\",\n        \"pasal\": \"Pasal 4\",\n        \"title\": \"SOP Cuti Karyawan 2026\",\n        \"snippet\": \"Sisa cuti tahunan karyawan dapat dilihat pada portal HCIS ...\",\n        \"url\": \"https://minio.kci.local/c-office/documents/sop-cuti-2026.pdf\",\n        \"score\": 0.92\n      }\n    ],\n    \"contact_card\": null,\n    \"created_at\": \"2026-11-15T09:30:00Z\"\n  }\n}"
+            },
+            {
+              "name": "200 — Success (fallback / kartu kontak)",
+              "code": 200,
+              "status": "OK",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Jawaban berhasil dibuat\",\n  \"data\": {\n    \"conversation_id\": \"42\",\n    \"message_id\": \"129\",\n    \"sender\": \"BOT\",\n    \"answer\": \"Mohon maaf ya, Bpk/Ibu. 🙏 Data atau informasi mengenai \\\"beasiswa anak\\\" saat ini belum tersedia di sistem basis data C-Office.\",\n    \"text\": \"Mohon maaf ya, Bpk/Ibu. 🙏 Data atau informasi mengenai \\\"beasiswa anak\\\" saat ini belum tersedia di sistem basis data C-Office.\",\n    \"answered\": false,\n    \"unanswered\": true,\n    \"source\": \"FALLBACK\",\n    \"confidence\": 0,\n    \"bubbles\": [\n      { \"type\": \"text\", \"text\": \"Mohon maaf ya, Bpk/Ibu. 🙏\" },\n      {\n        \"type\": \"contact\",\n        \"text\": \"Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM.\",\n        \"contact\": {\n          \"category_name\": \"Human Capital\",\n          \"contact_name\": \"Tim SDM KCI\",\n          \"phone\": \"+62 21 1234 5678\",\n          \"service_hours\": \"Senin–Jumat 08.00–17.00 WIB\",\n          \"description\": \"Layanan kepegawaian pegawai KCI\"\n        }\n      }\n    ],\n    \"citations\": [],\n    \"contact_card\": {\n      \"category_name\": \"Human Capital\",\n      \"contact_name\": \"Tim SDM KCI\",\n      \"phone\": \"+62 21 1234 5678\",\n      \"service_hours\": \"Senin–Jumat 08.00–17.00 WIB\",\n      \"description\": \"Layanan kepegawaian pegawai KCI\"\n    },\n    \"created_at\": \"2026-11-15T09:31:00Z\"\n  }\n}"
+            },
+            {
+              "name": "400 — Pesan tidak boleh kosong",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Pesan tidak boleh kosong\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — Body permintaan tidak valid",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Body permintaan tidak valid\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — Ukuran gambar maksimal 5MB",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Ukuran gambar maksimal 5MB\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — Format gambar tidak didukung",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Format gambar tidak didukung (jpg, png, webp)\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — File gambar kosong",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"File gambar kosong\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — conversation_id tidak valid",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"conversation_id tidak valid\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "401 — Token tidak ditemukan",
+              "code": 401,
+              "status": "Unauthorized",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Token tidak ditemukan\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "404 — Percakapan tidak ditemukan",
+              "code": 404,
+              "status": "Not Found",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Percakapan tidak ditemukan\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "500 — Gagal menyimpan pesan",
+              "code": 500,
+              "status": "Internal Server Error",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal menyimpan pesan\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "500 — Gagal menyimpan jawaban",
+              "code": 500,
+              "status": "Internal Server Error",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal menyimpan jawaban\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "502 — Gagal mengunggah gambar",
+              "code": 502,
+              "status": "Bad Gateway",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal mengunggah gambar, silakan coba lagi\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "502 — Gagal menghasilkan jawaban",
+              "code": 502,
+              "status": "Bad Gateway",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal menghasilkan jawaban, silakan coba lagi\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "503 — Penyimpanan gambar belum dikonfigurasi",
+              "code": 503,
+              "status": "Service Unavailable",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Penyimpanan gambar belum dikonfigurasi\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "503 — AI belum dikonfigurasi",
+              "code": 503,
+              "status": "Service Unavailable",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"AI belum dikonfigurasi\",\n  \"data\": []\n}"
+            }
+          ]
+        },
+        {
+          "name": "Kirim nama kategori quick chat (topik, item 1 conversations)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Time Management\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/mobile/chatbot/chat",
+            "description": "Pesan = NAMA kategori quick chat (item 1 conversations): dijawab bubble topik dan DISIMPAN ke DB — bubble user nama kategori, bubble sapaan Halo <Nama>! Siap seputar <Kategori> ya, lalu bubble quick_chats Kamu dapat menanyakan ... : disertai chip bila kategorinya punya quick chat (tanpa quick chat: dua bubble teks saja)."
+          }
+        },
+        {
+          "name": "Riwayat percakapan (paginasi)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/mobile/chatbot/conversations?page=1",
+            "description": "Riwayat percakapan milik pengguna (api-mobile.md §4). Query: page (default 1); page_size diambil dari system settings (default 10, maks 100). data = {conversations: [...], meta: {page, page_size, total, total_pages}}."
+          },
+          "response": [
+            {
+              "name": "200 — Success",
+              "code": 200,
+              "status": "OK",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Fetched conversations\",\n  \"data\": {\n    \"conversations\": [\n      {\n        \"id\": 42,\n        \"code\": \"CHAT-20260115-0001\",\n        \"title\": \"Cuti\",\n        \"message\": \"Berapa sisa cuti saya tahun ini?\",\n        \"status\": \"TERJAWAB\",\n        \"last_message_at\": \"2026-11-15T09:30:00Z\",\n        \"message_count\": 4\n      }\n    ],\n    \"meta\": {\n      \"page\": 1,\n      \"page_size\": 10,\n      \"total\": 25,\n      \"total_pages\": 3\n    }\n  }\n}"
+            },
+            {
+              "name": "401 — Token tidak ditemukan",
+              "code": 401,
+              "status": "Unauthorized",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Token tidak ditemukan\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "500 — Gagal memuat riwayat percakapan",
+              "code": 500,
+              "status": "Internal Server Error",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal memuat riwayat percakapan\",\n  \"data\": []\n}"
+            }
+          ]
+        },
+        {
+          "name": "Detail percakapan (kursor last_message_id)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/mobile/chatbot/conversations/:id",
+            "description": "Detail percakapan berisi jendela 10 pesan terakhir (api-mobile.md §5). Query opsional: last_message_id (id pesan terlama yang sudah dimuat, memuat 10 pesan lebih lama; deteksi top-of-history ketika window < 10). data = {conversation, messages, meta}."
+          },
+          "response": [
+            {
+              "name": "200 — Success (dengan welcome sintetis)",
+              "code": 200,
+              "status": "OK",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Fetched conversation\",\n  \"data\": {\n    \"conversation\": {\n      \"id\": 42,\n      \"code\": \"CHAT-20260115-0001\",\n      \"user_id\": 7,\n      \"user\": null,\n      \"category_id\": 2,\n      \"category\": null,\n      \"status\": \"TERJAWAB\",\n      \"total_messages\": 4,\n      \"topic\": \"Berapa sisa cuti saya tahun ini?\",\n      \"started_at\": \"2026-11-15T09:29:00Z\",\n      \"ended_at\": null,\n      \"created_at\": \"2026-11-15T09:29:00Z\"\n    },\n    \"messages\": [\n      {\n        \"id\": 0,\n        \"sender\": \"BOT\",\n        \"text\": \"Halo, Arif! 👋\",\n        \"source\": \"\",\n        \"confidence\": 0,\n        \"unanswered\": false,\n        \"cache_hit\": false,\n        \"created_at\": \"2026-11-15T09:29:00Z\",\n        \"is_welcome\": true,\n        \"bubbles\": [\n          { \"type\": \"text\", \"text\": \"Halo, Arif! 👋\" },\n          { \"type\": \"text\", \"text\": \"Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊\" }\n        ],\n        \"citations\": []\n      }\n    ],\n    \"meta\": {\n      \"page\": 1,\n      \"page_size\": 10,\n      \"total\": 4,\n      \"total_pages\": 1\n    }\n  }\n}"
+            },
+            {
+              "name": "400 — ID percakapan tidak valid",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"ID percakapan tidak valid\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — last_message_id tidak valid",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"last_message_id tidak valid\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — Pesan acuan tidak ditemukan",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Pesan acuan last_message_id tidak ditemukan pada percakapan ini\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "404 — Percakapan tidak ditemukan",
+              "code": 404,
+              "status": "Not Found",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Percakapan tidak ditemukan\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "500 — Gagal memuat pesan",
+              "code": 500,
+              "status": "Internal Server Error",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal memuat pesan\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "500 — Gagal memuat sitasi",
+              "code": 500,
+              "status": "Internal Server Error",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal memuat sitasi\",\n  \"data\": []\n}"
+            }
+          ]
+        },
+        {
+          "name": "Hapus percakapan",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "DELETE",
+            "url": "{{base_url}}/api/v1/mobile/chatbot/conversations/:id",
+            "description": "Hapus percakapan milik pengguna (api-mobile.md §6). Cascade menghapus pesan + sitasi."
+          },
+          "response": [
+            {
+              "name": "200 — Success",
+              "code": 200,
+              "status": "OK",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Percakapan berhasil dihapus\",\n  \"data\": null\n}"
+            },
+            {
+              "name": "400 — ID percakapan tidak valid",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"ID percakapan tidak valid\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "404 — Percakapan tidak ditemukan",
+              "code": 404,
+              "status": "Not Found",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Percakapan tidak ditemukan\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "500 — Gagal menghapus percakapan",
+              "code": 500,
+              "status": "Internal Server Error",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal menghapus percakapan\",\n  \"data\": []\n}"
+            }
+          ]
+        },
+        {
+          "name": "Nilai jawaban (feedback)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{mobile_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message_id\": \"128\",\n  \"rating\": \"PUAS\",\n  \"note\": \"Jawabannya jelas dan cepat\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/mobile/chatbot/feedback",
+            "description": "Beri rating PUAS / TIDAK_PUAS pada jawaban asisten (api-mobile.md §3). Hanya jawaban asisten (BOT) yang terjawab boleh dinilai; vote kedua memperbarui rating (upsert per message_id)."
+          },
+          "response": [
+            {
+              "name": "200 — Success",
+              "code": 200,
+              "status": "OK",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Feedback berhasil disimpan\",\n  \"data\": {\n    \"message_id\": 128,\n    \"rating\": \"PUAS\",\n    \"note\": \"Jawabannya jelas dan cepat\"\n  }\n}"
+            },
+            {
+              "name": "400 — message_id tidak valid",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"message_id tidak valid\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — Rating harus PUAS atau TIDAK_PUAS",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Rating harus PUAS atau TIDAK_PUAS\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — Hanya jawaban asisten yang boleh dinilai",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Hanya jawaban asisten yang boleh dinilai\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "404 — Pesan tidak ditemukan",
+              "code": 404,
+              "status": "Not Found",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Pesan tidak ditemukan\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "500 — Gagal menyimpan feedback",
+              "code": 500,
+              "status": "Internal Server Error",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal menyimpan feedback\",\n  \"data\": []\n}"
+            }
+          ]
         }
       ]
     }

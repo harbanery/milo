@@ -7,17 +7,23 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// Response is the standard API envelope per SPEC section 3.
+// Response is the standard API envelope (api-mobile.md): {"status":
+// "success"|"error", "message", "data"}. Error payloads carry an empty
+// array in data, success payloads carry the endpoint payload (optionally
+// with an envelope-level meta for non-chat paginated endpoints).
 type Response struct {
-	Success bool   `json:"success"`
+	Status  string `json:"status"`
 	Message string `json:"message"`
 	Data    any    `json:"data"`
 	Meta    any    `json:"meta,omitempty"`
 }
 
+const statusSuccess = "success"
+const statusError = "error"
+
 func OK(c *fiber.Ctx, message string, data any) error {
 	return c.Status(fiber.StatusOK).JSON(Response{
-		Success: true,
+		Status:  statusSuccess,
 		Message: message,
 		Data:    data,
 	})
@@ -25,7 +31,7 @@ func OK(c *fiber.Ctx, message string, data any) error {
 
 func OKWithMeta(c *fiber.Ctx, message string, data any, meta any) error {
 	return c.Status(fiber.StatusOK).JSON(Response{
-		Success: true,
+		Status:  statusSuccess,
 		Message: message,
 		Data:    data,
 		Meta:    meta,
@@ -34,7 +40,7 @@ func OKWithMeta(c *fiber.Ctx, message string, data any, meta any) error {
 
 func Created(c *fiber.Ctx, message string, data any) error {
 	return c.Status(fiber.StatusCreated).JSON(Response{
-		Success: true,
+		Status:  statusSuccess,
 		Message: message,
 		Data:    data,
 	})
@@ -42,9 +48,10 @@ func Created(c *fiber.Ctx, message string, data any) error {
 
 func Fail(c *fiber.Ctx, code int, message string) error {
 	return c.Status(code).JSON(Response{
-		Success: false,
+		Status:  statusError,
 		Message: message,
-		Data:    nil,
+		// api-mobile.md error envelope: "data": [].
+		Data: []any{},
 	})
 }
 

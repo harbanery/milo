@@ -3,6 +3,7 @@ package helper
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -56,8 +57,12 @@ func TestDecodeMobileToken(t *testing.T) {
 
 	t.Run("missing nik rejected", func(t *testing.T) {
 		token := signLessToken(t, map[string]any{"fullname": "NO NIK", "email": "x@kci.id"})
-		if _, err := DecodeMobileToken(token); err == nil {
+		_, err := DecodeMobileToken(token)
+		if err == nil {
 			t.Fatal("expected error for missing nik")
+		}
+		if !errors.Is(err, ErrMobileTokenPayload) {
+			t.Fatalf("expected ErrMobileTokenPayload, got: %v", err)
 		}
 	})
 

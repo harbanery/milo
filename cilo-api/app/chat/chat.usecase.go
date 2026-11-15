@@ -1886,7 +1886,10 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		"total": total,
 		"items": len(items),
 	})).Info("")
-	return helper.OKWithMeta(c, "ok", items, helper.BuildMeta(page, pageSize, total))
+	return helper.OK(c, "Fetched conversations", ConversationHistoryResponse{
+		Conversations: items,
+		Meta:          helper.BuildMeta(page, pageSize, total),
+	})
 }
 
 // GetConversation handles GET /v1/chat/conversations/:id and
@@ -2054,10 +2057,11 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		"messages":        len(items),
 		"total":           total,
 	})).Info("")
-	return helper.OKWithMeta(c, "ok", ConversationDetailResponse{
+	return helper.OK(c, "Fetched conversation", ConversationDetailResponse{
 		Conversation: *conversation,
 		Messages:     items,
-	}, helper.BuildMeta(1, detailWindow, total))
+		Meta:         helper.BuildMeta(1, detailWindow, total),
+	})
 }
 
 // welcomeItem synthesizes the welcome turn (greeting + intro) that opened

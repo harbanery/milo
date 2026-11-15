@@ -183,7 +183,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       // DROID.md fix-list: replayed answers may already carry a stored
       // feedback rating — those must never prompt again.
       const rated: Record<string, FeedbackRating> = {};
-      for (const message of result.data.messages) {
+      for (const message of result.messages) {
         if (message.feedback) {
           rated[message.id] = message.feedback;
         }
@@ -191,7 +191,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       set({
         loadingConversation: false,
         conversationId: id,
-        messages: result.data.messages.map((message) => ({
+        messages: result.messages.map((message) => ({
           ...message,
           bubbles: message.bubbles ?? [],
           citations: message.citations ?? [],
@@ -201,8 +201,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
         // welcome (DROID.md conversations item 2) marks the transcript
         // start, so no older page can follow it.
         hasOlder:
-          !hasWelcome(result.data.messages) &&
-          result.data.messages.length >= DETAIL_PAGE_SIZE,
+          !hasWelcome(result.messages) &&
+          result.messages.length >= DETAIL_PAGE_SIZE,
         anchor: "bottom",
         feedbackPromptMessageId: null,
         feedbackGiven: rated,
@@ -234,14 +234,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     try {
       const result = await chatService.conversationDetail(conversationId, oldestId);
       const known = new Set(messages.map((message) => message.id));
-      const fetched = result.data.messages.filter((message) => !known.has(message.id));
+      const fetched = result.messages.filter((message) => !known.has(message.id));
       set((state) => ({
         loadingOlder: false,
         // A short cursor page means the top of the history is reached — and
         // so does the synthesized welcome (DROID.md conversations item 2).
         hasOlder:
-          !hasWelcome(result.data.messages) &&
-          result.data.messages.length >= DETAIL_PAGE_SIZE,
+          !hasWelcome(result.messages) &&
+          result.messages.length >= DETAIL_PAGE_SIZE,
         anchor: "preserve",
         messages: [
           ...fetched.map((message) => ({

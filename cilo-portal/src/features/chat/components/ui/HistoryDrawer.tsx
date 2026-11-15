@@ -46,11 +46,11 @@ function HistoryDrawerContent({ onClose }: { onClose: () => void }) {
 
   const loadPage = useCallback(async (targetPage: number) => {
     try {
-      const { data, meta } = await chatService.conversations(targetPage);
+      const { conversations, meta } = await chatService.conversations(targetPage);
       setItems((current) =>
         targetPage === 1
-          ? (data ?? [])
-          : [...current, ...(data ?? []).filter(
+          ? (conversations ?? [])
+          : [...current, ...(conversations ?? []).filter(
               (item) => !current.some((existing) => existing.id === item.id),
             )],
       );
@@ -71,7 +71,7 @@ function HistoryDrawerContent({ onClose }: { onClose: () => void }) {
       .conversations(1)
       .then((result) => {
         if (!active) return;
-        setItems(result.data ?? []);
+        setItems(result.conversations ?? []);
         setPage(1);
         setHasMore(1 < (result.meta?.total_pages ?? 1));
         setError(null);

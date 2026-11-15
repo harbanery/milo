@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
+	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
 // Bubble types of the ordered `bubbles` array (DROID.md: each part of a chat
@@ -177,9 +178,21 @@ type MessageItem struct {
 	Feedback string `json:"feedback,omitempty"`
 }
 
+// ConversationHistoryResponse is the GET /conversations data payload
+// (api-mobile.md item 4): the page rows plus the pagination meta nested
+// inside data — {"conversations": [...], "meta": {...}}.
+type ConversationHistoryResponse struct {
+	Conversations []ChatHistoryItem `json:"conversations"`
+	Meta          helper.Meta       `json:"meta"`
+}
+
 type ConversationDetailResponse struct {
 	Conversation entity.Conversation `json:"conversation"`
 	Messages     []MessageItem       `json:"messages"`
+	// Meta mirrors the list payload: the cursor window is not a numbered
+	// page, so page stays 1 and page_size carries the window size (10)
+	// while total reports the transcript size.
+	Meta helper.Meta `json:"meta"`
 }
 
 // FeedbackRequest is the POST /v1/chat/feedback payload (DROID.md fix-list:

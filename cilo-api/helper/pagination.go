@@ -6,7 +6,9 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// Meta is the standard pagination metadata per SPEC section 3.
+// Meta is the standard pagination metadata nested inside data on paginated
+// endpoints: {"page", "page_size", "total", "total_pages"} (DROID.md
+// fix-list: kembali ke penamaan semula).
 type Meta struct {
 	Page       int64 `json:"page"`
 	PageSize   int64 `json:"page_size"`

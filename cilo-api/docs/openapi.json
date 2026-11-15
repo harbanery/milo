@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Cilo API",
-    "description": "REST API chatbot HR berbasis RAG (Cilo / Tanya AI C-Office). Semua respons memakai envelope {success, message, data, meta?}. Autentikasi: Bearer JWT (role user). Skema database mengikuti 14 tabel DROID.md. Respons chat mengirim daftar `bubbles[]` agar klien merender setiap bagian sebagai gelembung terpisah. Fitur admin dijalankan langsung oleh aplikasi fullstack cilo-admin (akses PostgreSQL/Cloudinary/Redis), bukan oleh cilo-api. Dokumentasi Postman: cilo-api/docs/postman_collection.json.",
+    "description": "REST API chatbot HR berbasis RAG (Cilo / Tanya AI C-Office). Semua respons memakai envelope {status: \"success\"|\"error\", message, data} (api-mobile.md); error membawa \"data\": []. Endpoint terpaginasi menyarangkan meta DI DALAM data: {\"meta\": {page, page_size, total, total_pages}}. Setiap path /v1 juga dilayani dengan prefix /api/v1 (kontrak DROID.md, mis. POST /api/v1/chat/messages). Base URL mobile Flutter: /api/v1/mobile/chatbot — dikelompokkan pada tag \"Mobile (Campion)\" (alias legacy /v1/mobile tetap terdaftar di tag Mobile). Autentikasi: Bearer JWT (role user). Skema database mengikuti 14 tabel DROID.md. Respons chat mengirim daftar `bubbles[]` agar klien merender setiap bagian sebagai gelembung terpisah. Fitur admin dijalankan langsung oleh aplikasi fullstack cilo-admin (akses PostgreSQL/Cloudinary/Redis), bukan oleh cilo-api. Dokumentasi Postman: cilo-api/docs/postman_collection.json.",
     "version": "1.0.0"
   },
   "servers": [
@@ -28,6 +28,10 @@
     },
     {
       "name": "Mobile"
+    },
+    {
+      "name": "Mobile (Campion)",
+      "description": "Path kanonik /api/v1/mobile/chatbot untuk aplikasi mobile Flutter (api-mobile.md)"
     }
   ],
   "components": {
@@ -673,6 +677,96 @@
           }
         }
       },
+      "ErrorEnvelope": {
+        "type": "object",
+        "description": "Envelope error (api-mobile.md): {\"status\": \"error\", \"message\": <pesan>, \"data\": []}.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {}
+          }
+        }
+      },
+      "ChatHistoryItem": {
+        "type": "object",
+        "description": "Satu baris riwayat percakapan (api-mobile.md item 4).",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string",
+            "example": "CB-00001"
+          },
+          "title": {
+            "type": "string",
+            "description": "Kategori yang sedang dibahas (fix-list DROID.md) — kategori pengetahuan dari sitasi jawaban; fallback kategori quick chat pembuka / ringkasan pembahasan."
+          },
+          "message": {
+            "type": "string",
+            "description": "Pembahasan awal BUKAN nama kategori — label topik LLM-1 (conversations.topic); fallback pertanyaan quick chat pembuka / teks pengguna pertama."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "TERJAWAB",
+              "SEBAGIAN",
+              "TIDAK_TERJAWAB"
+            ]
+          },
+          "last_message_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "message_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "PaginationMeta": {
+        "type": "object",
+        "description": "Meta pagination bersarang di dalam data: {page, page_size, total, total_pages} (DROID.md fix-list: penamaan semula).",
+        "properties": {
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "total_pages": {
+            "type": "integer"
+          }
+        }
+      },
+      "ConversationHistory": {
+        "type": "object",
+        "description": "Payload GET /conversations (api-mobile.md): baris halaman + meta pagination di dalam data.",
+        "properties": {
+          "conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatHistoryItem"
+            }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginationMeta"
+          }
+        }
+      },
       "ConversationDetail": {
         "type": "object",
         "properties": {
@@ -684,6 +778,9 @@
             "items": {
               "$ref": "#/components/schemas/Message"
             }
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PaginationMeta"
           }
         }
       }
@@ -752,8 +849,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "success": {
-                      "type": "boolean"
+                    "status": {
+                      "type": "string",
+                      "example": "success"
                     },
                     "data": {
                       "$ref": "#/components/schemas/SsoResponse"
@@ -1083,7 +1181,7 @@
           "Portal"
         ],
         "summary": "Riwayat percakapan user login (terpaginasi untuk infinite scroll)",
-        "description": "Query `page` (1-based); page_size bukan param — dari system_settings via cache Redis (fix-list DROID.md). respons membawa `meta` {page, page_size, total, total_pages} (DROID.md). Tiap baris: {id, code, title, message, status, last_message_at, message_count} — fix-list riwayat: `title` = kategori yang sedang dibahas (kategori pengetahuan dari sitasi jawaban terakhir; fallback kategori quick chat pembuka), `message` = pembahasan awal BUKAN nama kategori (label topik LLM-1 di conversations.topic; fallback pertanyaan quick chat pembuka / teks pengguna pertama yang bukan pilihan kategori).",
+        "description": "Query `page` (1-based); page_size bukan param — dari system_settings via cache Redis (fix-list DROID.md). data = {\"conversations\": [...], \"meta\": {page, page_size, total, total_pages}}. Tiap baris: {id, code, title, message, status, last_message_at, message_count} — fix-list riwayat: `title` = kategori yang sedang dibahas (kategori pengetahuan dari sitasi jawaban terakhir; fallback kategori quick chat pembuka), `message` = pembahasan awal BUKAN nama kategori (label topik LLM-1 di conversations.topic; fallback pertanyaan quick chat pembuka / teks pengguna pertama yang bukan pilihan kategori).",
         "security": [
           {
             "userBearer": []
@@ -1096,7 +1194,30 @@
         ],
         "responses": {
           "200": {
-            "description": "ok + meta pagination"
+            "description": "ok — data.conversations + data.meta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Fetched conversations"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ConversationHistory"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Gagal memuat riwayat percakapan"
           }
         }
       }
@@ -1316,7 +1437,7 @@
           "Mobile"
         ],
         "summary": "Riwayat percakapan user (terpaginasi, identitas dari token mobile)",
-        "description": "Query `page` (1-based); page_size bukan param — dari system_settings via cache Redis (fix-list DROID.md). respons membawa `meta` (DROID.md infinite scroll). Baris sama dengan portal — fix-list riwayat: `title` = kategori yang sedang dibahas, `message` = pembahasan awal (label LLM-1 / pertanyaan pertama, bukan nama kategori).",
+        "description": "Base URL mobile (api-mobile.md): /api/v1/mobile/chatbot/conversations. Query `page` (1-based); page_size bukan param — dari system_settings via cache Redis (fix-list DROID.md). data = {\"conversations\": [...], \"meta\": {page, page_size, total, total_pages}}. Baris sama dengan portal — fix-list riwayat: `title` = kategori yang sedang dibahas, `message` = pembahasan awal (label LLM-1 / pertanyaan pertama, bukan nama kategori).",
         "security": [
           {
             "userBearer": []
@@ -1329,7 +1450,33 @@
         ],
         "responses": {
           "200": {
-            "description": "ok + meta pagination"
+            "description": "ok — data.conversations + data.meta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Fetched conversations"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ConversationHistory"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak ditemukan"
+          },
+          "500": {
+            "description": "Gagal memuat riwayat percakapan"
           }
         }
       }
@@ -1356,10 +1503,39 @@
         ],
         "responses": {
           "200": {
-            "description": "ok + meta pagination"
+            "description": "ok — data.conversation + data.messages + data.meta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Fetched conversation"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ConversationDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ID percakapan / last_message_id tidak valid, atau pesan acuan tidak ditemukan pada percakapan ini"
+          },
+          "401": {
+            "description": "Token tidak ditemukan"
           },
           "404": {
-            "description": "Tidak ditemukan"
+            "description": "Percakapan tidak ditemukan"
+          },
+          "500": {
+            "description": "Gagal memuat pesan / sitasi"
           }
         }
       },
@@ -1383,8 +1559,898 @@
           "200": {
             "description": "Percakapan berhasil dihapus"
           },
+          "400": {
+            "description": "ID percakapan tidak valid"
+          },
+          "401": {
+            "description": "Token tidak ditemukan"
+          },
           "404": {
-            "description": "Tidak ditemukan"
+            "description": "Percakapan tidak ditemukan"
+          },
+          "500": {
+            "description": "Gagal menghapus percakapan"
+          }
+        }
+      }
+    },
+    "/api/v1/mobile/chatbot/welcome": {
+      "get": {
+        "tags": [
+          "Mobile (Campion)"
+        ],
+        "summary": "Base URL mobile kanonik (api-mobile.md) — endpoint pertama percakapan baru",
+        "description": "Path kanonik aplikasi Flutter (api-mobile.md: Base URL /api/v1/mobile/chatbot). Perilaku, token, dan respons sama persis dengan GET /v1/mobile/welcome (alias legacy): token eksternal C-Office {fullname, email, nik, userRole} atau token internal user; nama depan title-case dari fullname (\"ARIF RACHMAN\" → \"Halo, Arif! 👋\"). Urutan tampil klien: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9).",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok — data {greeting, intro, quick_chats, quick_chat_groups}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "ok"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/WelcomeData"
+                    }
+                  }
+                },
+                "examples": {
+                  "success": {
+                    "summary": "Percakapan baru dibuka",
+                    "value": {
+                      "status": "success",
+                      "message": "ok",
+                      "data": {
+                        "greeting": "Halo, Arif! 👋",
+                        "intro": "Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊",
+                        "quick_chats": [],
+                        "quick_chat_groups": []
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error autentikasi dari middleware (api-mobile.md)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "missing header": {
+                    "value": {
+                      "status": "error",
+                      "message": "Missing Authorization header",
+                      "data": []
+                    }
+                  },
+                  "invalid header": {
+                    "value": {
+                      "status": "error",
+                      "message": "Invalid Authorization headerExpected 'Bearer <token>'",
+                      "data": []
+                    }
+                  },
+                  "invalid format": {
+                    "value": {
+                      "status": "error",
+                      "message": "Invalid token formatinvalid token format",
+                      "data": []
+                    }
+                  },
+                  "missing nik": {
+                    "value": {
+                      "status": "error",
+                      "message": "Invalid token payloadMissing or empty nik in token",
+                      "data": []
+                    }
+                  },
+                  "token tidak ditemukan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Token tidak ditemukan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mobile/chatbot/chat": {
+      "post": {
+        "tags": [
+          "Mobile (Campion)"
+        ],
+        "summary": "Kirim pesan dari aplikasi mobile (path kanonik api-mobile.md)",
+        "description": "Perilaku sama persis dengan POST /v1/mobile/chat: JSON teks {conversation_id?, message} atau multipart/form-data {conversation_id?, message?, image} (jpg/png/webp maks 5MB). Respons: data {conversation_id, message_id, sender, answer, text, answered, unanswered, source, confidence, bubbles[], citations[], contact_card, created_at}.",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "conversation_id": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "image": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "image"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Jawaban + bubbles + sitasi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Jawaban berhasil dibuat"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ChatResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body tidak valid / pesan kosong / gambar tidak sesuai / conversation_id tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "pesan kosong": {
+                    "value": {
+                      "status": "error",
+                      "message": "Pesan tidak boleh kosong",
+                      "data": []
+                    }
+                  },
+                  "body tidak valid": {
+                    "value": {
+                      "status": "error",
+                      "message": "Body permintaan tidak valid",
+                      "data": []
+                    }
+                  },
+                  "gambar terlalu besar": {
+                    "value": {
+                      "status": "error",
+                      "message": "Ukuran gambar maksimal 5MB",
+                      "data": []
+                    }
+                  },
+                  "format gambar": {
+                    "value": {
+                      "status": "error",
+                      "message": "Format gambar tidak didukung (jpg, png, webp)",
+                      "data": []
+                    }
+                  },
+                  "file kosong": {
+                    "value": {
+                      "status": "error",
+                      "message": "File gambar kosong",
+                      "data": []
+                    }
+                  },
+                  "conversation id": {
+                    "value": {
+                      "status": "error",
+                      "message": "conversation_id tidak valid",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak ditemukan / tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "token tidak ditemukan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Token tidak ditemukan",
+                      "data": []
+                    }
+                  },
+                  "missing header": {
+                    "value": {
+                      "status": "error",
+                      "message": "Missing Authorization header",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Percakapan tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "not found": {
+                    "value": {
+                      "status": "error",
+                      "message": "Percakapan tidak ditemukan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Gagal menyimpan pesan/jawaban",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "simpan pesan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal menyimpan pesan",
+                      "data": []
+                    }
+                  },
+                  "simpan jawaban": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal menyimpan jawaban",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Unggah gambar / pembuatan jawaban gagal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "unggah gambar": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal mengunggah gambar, silakan coba lagi",
+                      "data": []
+                    }
+                  },
+                  "jawaban gagal": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal menghasilkan jawaban, silakan coba lagi",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Penyimpanan gambar / AI belum dikonfigurasi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "storage": {
+                    "value": {
+                      "status": "error",
+                      "message": "Penyimpanan gambar belum dikonfigurasi",
+                      "data": []
+                    }
+                  },
+                  "ai": {
+                    "value": {
+                      "status": "error",
+                      "message": "AI belum dikonfigurasi",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mobile/chatbot/feedback": {
+      "post": {
+        "tags": [
+          "Mobile (Campion)"
+        ],
+        "summary": "Nilai jawaban BOT (path kanonik api-mobile.md)",
+        "description": "Body & aturan sama dengan POST /v1/chat/feedback (upsert per message_id; rating PUAS | TIDAK_PUAS).",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Feedback tersimpan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Feedback berhasil disimpan"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FeedbackData"
+                    }
+                  }
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "success",
+                      "message": "Feedback berhasil disimpan",
+                      "data": {
+                        "message_id": "128",
+                        "rating": "PUAS",
+                        "note": "Jawabannya jelas dan cepat"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body tidak valid / message_id tidak valid / rating salah / bukan jawaban asisten",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "body tidak valid": {
+                    "value": {
+                      "status": "error",
+                      "message": "Body permintaan tidak valid",
+                      "data": []
+                    }
+                  },
+                  "message id": {
+                    "value": {
+                      "status": "error",
+                      "message": "message_id tidak valid",
+                      "data": []
+                    }
+                  },
+                  "rating": {
+                    "value": {
+                      "status": "error",
+                      "message": "Rating harus PUAS atau TIDAK_PUAS",
+                      "data": []
+                    }
+                  },
+                  "bukan jawaban asisten": {
+                    "value": {
+                      "status": "error",
+                      "message": "Hanya jawaban asisten yang boleh dinilai",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "token tidak ditemukan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Token tidak ditemukan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesan / percakapan tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "pesan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Pesan tidak ditemukan",
+                      "data": []
+                    }
+                  },
+                  "percakapan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Percakapan tidak ditemukan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Gagal menyimpan feedback",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "simpan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal menyimpan feedback",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mobile/chatbot/conversations": {
+      "get": {
+        "tags": [
+          "Mobile (Campion)"
+        ],
+        "summary": "Riwayat percakapan (path kanonik api-mobile.md)",
+        "description": "Sama dengan GET /v1/mobile/conversations. Query `page` (1-based); page_size dari system_settings. data = {\"conversations\": [...], \"meta\": {page, page_size, total, total_pages}}.",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok — data.conversations + data.meta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Fetched conversations"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ConversationHistory"
+                    }
+                  }
+                },
+                "examples": {
+                  "success": {
+                    "summary": "Satu halaman riwayat",
+                    "value": {
+                      "status": "success",
+                      "message": "Fetched conversations",
+                      "data": {
+                        "conversations": [
+                          {
+                            "id": "42",
+                            "code": "CHAT-20260115-0001",
+                            "title": "Cuti",
+                            "message": "Berapa sisa cuti saya tahun ini?",
+                            "status": "TERJAWAB",
+                            "last_message_at": "2026-11-15T09:30:00Z",
+                            "message_count": 4
+                          }
+                        ],
+                        "meta": {
+                          "page": 1,
+                          "page_size": 10,
+                          "total": 25,
+                          "total_pages": 3
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "token tidak ditemukan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Token tidak ditemukan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Gagal memuat riwayat percakapan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "gagal memuat": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal memuat riwayat percakapan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mobile/chatbot/conversations/{id}": {
+      "get": {
+        "tags": [
+          "Mobile (Campion)"
+        ],
+        "summary": "Detail percakapan (path kanonik api-mobile.md)",
+        "description": "Sama dengan GET /v1/mobile/conversations/{id}: kursor last_message_id opsional, window 10 pesan urut naik, welcome sintetis saat window menjangkau pesan pertama. data = {conversation, messages, meta}.",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          },
+          {
+            "$ref": "#/components/parameters/last_message_id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok — data.conversation + data.messages + data.meta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "example": "success"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Fetched conversation"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ConversationDetail"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ID percakapan / last_message_id tidak valid, atau pesan acuan tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "id tidak valid": {
+                    "value": {
+                      "status": "error",
+                      "message": "ID percakapan tidak valid",
+                      "data": []
+                    }
+                  },
+                  "kursor tidak valid": {
+                    "value": {
+                      "status": "error",
+                      "message": "last_message_id tidak valid",
+                      "data": []
+                    }
+                  },
+                  "pesan acuan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Pesan acuan last_message_id tidak ditemukan pada percakapan ini",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "token tidak ditemukan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Token tidak ditemukan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Percakapan tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "not found": {
+                    "value": {
+                      "status": "error",
+                      "message": "Percakapan tidak ditemukan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Gagal memuat pesan / sitasi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "pesan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal memuat pesan",
+                      "data": []
+                    }
+                  },
+                  "sitasi": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal memuat sitasi",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Mobile (Campion)"
+        ],
+        "summary": "Hapus percakapan (path kanonik api-mobile.md)",
+        "description": "Cascade menghapus pesan + sitasi; hanya pemilik.",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Percakapan berhasil dihapus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "status": "success",
+                      "message": "Percakapan berhasil dihapus",
+                      "data": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ID percakapan tidak valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "id tidak valid": {
+                    "value": {
+                      "status": "error",
+                      "message": "ID percakapan tidak valid",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "token tidak ditemukan": {
+                    "value": {
+                      "status": "error",
+                      "message": "Token tidak ditemukan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Percakapan tidak ditemukan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "not found": {
+                    "value": {
+                      "status": "error",
+                      "message": "Percakapan tidak ditemukan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Gagal menghapus percakapan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "gagal menghapus": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal menghapus percakapan",
+                      "data": []
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

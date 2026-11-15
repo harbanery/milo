@@ -2,14 +2,17 @@
  * Shared types mirroring the cilo-api REST contract (DROID.md schema).
  */
 
-/** Standard API envelope returned by every cilo-api endpoint. */
+/** Standard API envelope returned by every cilo-api endpoint (api-mobile.md):
+ *  {"status": "success"|"error", "message", "data"}. */
 export interface ApiEnvelope<T> {
-  success: boolean;
+  status: "success" | "error";
   message: string;
   data: T;
   meta?: PaginationMeta | null;
 }
 
+/** Pagination meta nested inside data on list endpoints (DROID.md fix-list:
+ *  kembali ke penamaan page/page_size/total/total_pages). */
 export interface PaginationMeta {
   page: number;
   page_size: number;
@@ -149,10 +152,18 @@ export interface ConversationSummary {
   message_count: number;
 }
 
-/** GET /v1/chat/conversations/:id response. */
+/** GET /v1/chat/conversations response (api-mobile.md): the page rows plus
+ *  the pagination meta nested inside data. */
+export interface ConversationHistory {
+  conversations: ConversationSummary[];
+  meta: PaginationMeta;
+}
+
+/** GET /v1/chat/conversations/:id response (api-mobile.md). */
 export interface ConversationDetail {
   conversation: Conversation;
   messages: ChatMessage[];
+  meta: PaginationMeta;
 }
 
 /** POST /v1/chat and POST /v1/mobile/chat response. */

@@ -1,6 +1,6 @@
 import axios, { AxiosError } from "axios";
 import { useSession } from "@/features/web/hooks/useSession";
-import type { ApiEnvelope, PaginationMeta } from "@/types";
+import type { ApiEnvelope } from "@/types";
 import { API_URL } from "@/utils/config/variables";
 import { logClientAccess } from "@/lib/clientLogger";
 
@@ -16,7 +16,7 @@ declare module "axios" {
  * Axios instance for the cilo-api REST API.
  * - Request interceptor: attach Bearer token from the persisted session.
  * - Response interceptor: log the access line, then unwrap the envelope body
- *   ({success,message,data,meta}); on 401 clear the session and redirect.
+ *   ({status,message,data}); on 401 clear the session and redirect.
  */
 export const http = axios.create({
   baseURL: API_URL,
@@ -115,22 +115,13 @@ function networkHint(error: AxiosError<ApiEnvelope<unknown>>): string {
 
 /**
  * Await an axios call (already unwrapped to the envelope) and return its
- * `data` payload, matching the API envelope contract.
+ * `data` payload, matching the API envelope contract (api-mobile.md:
+ * {"status", "message", "data"}; paginated endpoints nest their meta
+ * inside data).
  */
 export async function unwrap<T>(request: Promise<ApiEnvelope<T>>): Promise<T> {
   const envelope = await request;
   return envelope.data;
-}
-
-/**
- * Await an axios call and return both the `data` payload and the pagination
- * `meta` — used by infinite-scroll lists (DROID.md paginated history).
- */
-export async function unwrapWithMeta<T>(
-  request: Promise<ApiEnvelope<T>>,
-): Promise<{ data: T; meta: PaginationMeta | null }> {
-  const envelope = await request;
-  return { data: envelope.data, meta: envelope.meta ?? null };
 }
 
 /** Extract a human-readable error message from an API/axios error. */

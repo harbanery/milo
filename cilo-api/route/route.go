@@ -85,20 +85,24 @@ func (c *RouteConfig) Portal(base fiber.Router) {
 	portalRoute.Get("/welcome", c.AuthMiddleware.UserAuth(), c.ChatHandler.Welcome)
 }
 
-// Mobile registers the /mobile path for the Flutter app (DROID.md). The
-// first endpoint of a new conversation is welcome (greeting + intro + quick
-// chats served by the backend, name taken from the external token body
+// Mobile registers the mobile path for the Flutter app (api-mobile.md:
+// Base URL /api/v1/mobile/chatbot). The first endpoint of a new
+// conversation is welcome (greeting + intro + quick chats served by the
+// backend, name taken from the external token body
 // {fullname, email, nik, userRole}); chat/conversations reuse the same
-// handlers behind MobileAuth.
+// handlers behind MobileAuth. The legacy /mobile prefix stays registered
+// as an alias so existing clients keep working.
 func (c *RouteConfig) Mobile(base fiber.Router) {
-	mobileRoute := base.Group("/mobile", c.AuthMiddleware.MobileAuth())
+	for _, prefix := range []string{"/mobile", "/mobile/chatbot"} {
+		mobileRoute := base.Group(prefix, c.AuthMiddleware.MobileAuth())
 
-	mobileRoute.Get("/welcome", c.ChatHandler.Welcome)
-	mobileRoute.Post("/chat", c.ChatHandler.SendMessage)
-	mobileRoute.Post("/feedback", c.ChatHandler.Feedback)
-	mobileRoute.Get("/conversations", c.ChatHandler.ListConversations)
-	mobileRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
-	mobileRoute.Delete("/conversations/:id", c.ChatHandler.DeleteConversation)
+		mobileRoute.Get("/welcome", c.ChatHandler.Welcome)
+		mobileRoute.Post("/chat", c.ChatHandler.SendMessage)
+		mobileRoute.Post("/feedback", c.ChatHandler.Feedback)
+		mobileRoute.Get("/conversations", c.ChatHandler.ListConversations)
+		mobileRoute.Get("/conversations/:id", c.ChatHandler.GetConversation)
+		mobileRoute.Delete("/conversations/:id", c.ChatHandler.DeleteConversation)
+	}
 }
 
 // Chat registers user chat endpoints behind UserAuth.

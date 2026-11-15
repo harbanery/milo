@@ -34,6 +34,11 @@ type MobileClaims struct {
 	UserRole int    `json:"userRole"`
 }
 
+// ErrMobileTokenPayload marks an external token whose decoded body lacks
+// the required nik — the middleware renders it as the api-mobile.md error
+// "Invalid token payloadMissing or empty nik in token".
+var ErrMobileTokenPayload = errors.New("Missing or empty nik in token")
+
 // DecodeMobileToken decodes the external token payload WITHOUT verification
 // (same contract as coffice-chatbot MobileAuthMiddleware: the mobile app
 // forwards the SSO-issued token and the backend trusts its body). A non-empty
@@ -82,7 +87,7 @@ func DecodeMobileToken(tokenString string) (*MobileClaims, error) {
 	}
 
 	if claims.NIK == "" {
-		return nil, errors.New("missing or empty nik in token")
+		return nil, ErrMobileTokenPayload
 	}
 	return claims, nil
 }

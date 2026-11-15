@@ -1,9 +1,9 @@
-import { http, unwrap, unwrapWithMeta } from "@/lib/http";
+import { http, unwrap } from "@/lib/http";
 import type {
   ApiEnvelope,
   ChatResponse,
   ConversationDetail,
-  ConversationSummary,
+  ConversationHistory,
   FeedbackPayload,
   FeedbackResult,
 } from "@/types";
@@ -46,11 +46,12 @@ export const chatService = {
   /**
    * GET /v1/chat/conversations — one page of the user's history
    * (DROID.md infinite scroll; page_size comes from system_settings, so
-   * only `page` is sent).
+   * only `page` is sent). The payload nests the pagination meta inside
+   * data (api-mobile.md): {"conversations": [...], "meta": {...}}.
    */
   conversations(page = 1) {
-    return unwrapWithMeta(
-      http.get<ConversationSummary[], ApiEnvelope<ConversationSummary[]>>(
+    return unwrap(
+      http.get<ConversationHistory, ApiEnvelope<ConversationHistory>>(
         "/chat/conversations",
         { params: { page } },
       ),
@@ -65,7 +66,7 @@ export const chatService = {
    * lastMessageId loads the 10 messages strictly older than it.
    */
   conversationDetail(id: string, lastMessageId?: string) {
-    return unwrapWithMeta(
+    return unwrap(
       http.get<ConversationDetail, ApiEnvelope<ConversationDetail>>(
         `/chat/conversations/${id}`,
         {

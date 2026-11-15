@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -39,34 +40,48 @@ func (m *authMiddleware) UserAuth() fiber.Handler {
 	return m.requireRole("user")
 }
 
-// MobileAuth guards the /v1/mobile routes (DROID.md: path for the Flutter
-// mobile app). It follows the coffice-chatbot smart-JWT pattern: the external
-// C-Office token (body holds fullname/email/nik/userRole) is decoded WITHOUT
-// verification first; when that fails it falls back to the internal verified
-// user token so the web portal can call the same endpoints.
+// MobileAuth guards the mobile routes (api-mobile.md: Base URL
+// /api/v1/mobile/chatbot). It follows the coffice-chatbot smart-JWT
+// pattern: the external C-Office token (body holds
+// fullname/email/nik/userRole) is decoded WITHOUT verification first; when
+// that fails it falls back to the internal verified user token so the web
+// portal can call the same endpoints. Error messages mirror the api-mobile
+// middleware contract verbatim ("Missing Authorization header",
+// "Invalid Authorization headerExpected 'Bearer <token>'",
+// "Invalid token format<detail>", "Invalid token payloadMissing or empty
+// nik in token").
 func (m *authMiddleware) MobileAuth() fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		header := c.Get("Authorization")
-		if header == "" || !strings.HasPrefix(header, "Bearer ") {
-			return fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
+		if header == "" {
+			return fiber.NewError(fiber.StatusUnauthorized, "Missing Authorization header")
+		}
+		if !strings.HasPrefix(header, "Bearer ") {
+			return fiber.NewError(fiber.StatusUnauthorized, "Invalid Authorization headerExpected 'Bearer <token>'")
 		}
 		token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
 
-		if mobileClaims, err := helper.DecodeMobileToken(token); err == nil {
+		mobileClaims, mobileErr := helper.DecodeMobileToken(token)
+		if mobileErr == nil {
 			c.Locals(mobileClaimsLocalKey, mobileClaims)
 			return c.Next()
 		}
 
 		claims, err := helper.ParseToken(m.Config.GetString("jwt_secret"), token)
-		if err != nil {
-			return fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid atau kedaluwarsa")
-		}
-		if claims.Role != "user" {
-			return fiber.NewError(fiber.StatusForbidden, "Akses ditolak untuk peran ini")
+		if err == nil {
+			if claims.Role != "user" {
+				return fiber.NewError(fiber.StatusForbidden, "Akses ditolak untuk peran ini")
+			}
+			c.Locals(claimsLocalKey, claims)
+			return c.Next()
 		}
 
-		c.Locals(claimsLocalKey, claims)
-		return c.Next()
+		// Neither token kind parsed — report the external-token failure per
+		// the api-mobile.md middleware contract.
+		if errors.Is(mobileErr, helper.ErrMobileTokenPayload) {
+			return fiber.NewError(fiber.StatusUnauthorized, "Invalid token payload"+mobileErr.Error())
+		}
+		return fiber.NewError(fiber.StatusUnauthorized, "Invalid token format"+mobileErr.Error())
 	}
 }
 
