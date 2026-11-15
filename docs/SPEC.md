@@ -66,7 +66,7 @@ NEXT_PUBLIC_CLIENT_LOGS=true       # kirim log request/response browser ke /api/
 PORT=3082
 ```
 
-`NEXT_PUBLIC_API_URL` di-inject saat build Docker (ARG) untuk cilo-admin; default `/api/v1` (origin-sendiri) via `src/utils/config/variables.ts`. cilo-portal tetap menunjuk `http://localhost:3081/v1` (klien cilo-api).
+`NEXT_PUBLIC_*` diambil dari **`.env` aplikasi** saat build (DROID.md fix-list): `next build` memuat `.env`/`.env.production` dari build context otomatis — Dokploy menulis environment UI ke `.env` proyek sebelum build, dan build-arg non-kosong menimpa `.env`. Default di `src/utils/config/variables.ts`: cilo-admin `/api/v1` (origin-sendiri), cilo-portal `http://localhost:3081/v1` (klien cilo-api).
 
 ---
 
@@ -320,10 +320,20 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-ARG NEXT_PUBLIC_API_URL=/api/v1
-ARG NEXT_PUBLIC_APP_NAME="Cilo Admin"
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME
-RUN npm run build
+# NEXT_PUBLIC_* dari .env aplikasi (DROID.md fix-list): next build memuat
+# .env/.env.production di build context otomatis (Dokploy menulis env UI ke
+# .env proyek sebelum build). ARG kosong + export bersyarat: build-arg
+# non-kosong MENIMPA .env; tanpa build-arg, .env yang dipakai. Pola lama
+# ARG<default>+ENV memaksa default menimpa nilai deployment (penyebab bundle
+# produksi tetap localhost:3081).
+ARG NEXT_PUBLIC_API_URL=""
+ARG NEXT_PUBLIC_APP_NAME=""
+ARG NEXT_PUBLIC_CLIENT_LOGS=""
+RUN set -eu; \
+    if [ -n "${NEXT_PUBLIC_API_URL:-}" ];    then export NEXT_PUBLIC_API_URL; fi; \
+    if [ -n "${NEXT_PUBLIC_APP_NAME:-}" ];    then export NEXT_PUBLIC_APP_NAME; fi; \
+    if [ -n "${NEXT_PUBLIC_CLIENT_LOGS:-}" ]; then export NEXT_PUBLIC_CLIENT_LOGS; fi; \
+    npm run build
 
 FROM node:22-alpine AS runner
 WORKDIR /app

@@ -188,11 +188,16 @@ LOG_LEVEL=info                                        # debug|info|warn|error|of
 NEXT_PUBLIC_CLIENT_LOGS=true                          # kirim log browser ke /api/v1/logs (build-time)
 ```
 
-> `NEXT_PUBLIC_*` di-inject saat proses `npm run build` di dalam Dockerfile —
-> isi nilainya **sebelum build pertama**; jika diubah setelahnya, klik
-> **Redeploy** (bukan hanya restart). Variabel server (`DATABASE_URL`,
-> `REDIS_URL`, `CLOUDINARY_URL`, `JWT_SECRET`, `ADMIN_EMAIL`) boleh diubah
-> kapan saja lewat Configuration → Environment Variables lalu restart.
+> **Sumber env build (DROID.md fix-list)**: `NEXT_PUBLIC_*` kini diambil dari
+> **`.env` aplikasi** — `next build` membaca `.env`/`.env.production` yang ada
+> di build context secara otomatis, dan Dokploy menulis environment variables
+> UI ke file `.env` di direktori proyek sebelum build, jadi nilai yang kamu
+> ubah di Dokploy ikut terpakai. Build-arg (`--build-arg NEXT_PUBLIC_API_URL=…`)
+> hanya menimpa bila diisi eksplisit non-kosong. Urutan lengkap:
+> **build-arg non-kosong > `.env` > default di `variables.ts`**.
+> Setelah mengubah `NEXT_PUBLIC_*` tetap wajib **Redeploy** (build ulang);
+> variabel server (`DATABASE_URL`, `REDIS_URL`, `CLOUDINARY_URL`, `JWT_SECRET`,
+> `ADMIN_EMAIL`) dibaca runtime — cukup ubah lalu restart.
 
 - Domain: mis. `admin.domainmu.com` → port 3080.
 - Pastikan `JWT_SECRET` dan `ADMIN_EMAIL` **identik** dengan cilo-api, dan
@@ -211,15 +216,18 @@ NEXT_PUBLIC_CLIENT_LOGS=true                      # kirim log browser ke /api/v1
 LOG_LEVEL=info                                    # runtime; level log stdout portal
 ```
 
-> ⚠️ **WAJIB sebelum build pertama**: isi `NEXT_PUBLIC_API_URL` dengan domain
-> publik cilo-api (mis. `https://cilo.nailoong.web.id/v1`), lakukan **Redeploy**
-> setiap mengubahnya. Jika terlanjur build dengan default `http://localhost:3081/v1`,
-> portal produksi memanggil `localhost` dari browser pengunjung dan Chrome
-> memblokirnya:
+> ⚠️ **WAJIB**: isi `NEXT_PUBLIC_API_URL` dengan domain publik cilo-api (mis.
+> `https://cilo.nailoong.web.id/v1`). Sama seperti §4, nilai `NEXT_PUBLIC_*`
+> kini dibaca dari **`.env` portal** saat build (Dokploy menulis environment
+> UI ke `.env` proyek sebelum build; build-arg non-kosong tetap menimpa) —
+> urutan: **build-arg > `.env` > default `variables.ts`**. Jika bundle ter-build
+> dengan `http://localhost:3081/v1`, portal produksi memanggil `localhost` dari
+> browser pengunjung dan Chrome memblokirnya:
 > `Access to XMLHttpRequest at 'http://localhost:3081/v1/portal/config' ... blocked
 > by CORS policy: Permission was denied for this request to access the loopback
-> address space` — nilai lama sudah terbakar di dalam bundle JS; **restart tidak
-> cukup, harus Redeploy (build ulang)**.
+> address space` — nilai lama tertanam di bundle JS; ubah env lalu **Redeploy**
+> (restart tidak cukup). Console portal kini juga menampilkan peringatan
+> konfigurasi ini secara otomatis bila terjadi.
 
 - Domain: mis. `portal.domainmu.com` → port 3082.
 - Setelah deploy, pastikan `CORS_ORIGINS` di cilo-api memuat kedua domain FE
