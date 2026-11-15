@@ -72,17 +72,19 @@ Admin awal di-seed dari `ADMIN_EMAIL` (default `admin@cilo.id`). Login admin
 **tanpa password** dan dilayani cilo-admin sendiri (`POST /api/v1/auth/admin/login`)
 — cukup email tersebut. Login portal memakai mode dev SSO (nama + email).
 
-## Log & Monitoring (cilo-admin)
+## Log & Monitoring (cilo-admin & cilo-portal)
 
-Setiap request/response API admin dicatat sebagai **satu baris JSON** ke stdout
-container — terlihat di tab **Logs** Dokploy (`docker logs` saat lokal):
+Aktivitas kedua FE dicatat sebagai **satu baris JSON** ke stdout container
+masing-masing — terlihat di tab **Logs** Dokploy (`docker logs` saat lokal):
 
-- `"source":"server"` — dari wrapper `guard()` di semua route `/api/v1/*`:
-  method, path, status, durasi, `request_id`, IP, email admin; respons membawa
-  header `x-request-id` yang sama.
-- `"source":"client"` — panggilan axios dari browser, dikirim berbatch ke
+- `"source":"client"` — panggilan axios dari browser (admin: `/api/v1/*`
+  origin-sendiri; portal: semua panggilan ke cilo-api), dikirim berbatch ke
   `POST /api/v1/logs` lalu dicetak ulang di stdout; durasinya memuat
-  round-trip jaringan sehingga bisa dibandingkan dengan baris server.
+  round-trip jaringan.
+- `"source":"server"` — cilo-admin: wrapper `guard()` di semua route `/api/v1/*`
+  (method, path, status, durasi, `request_id`, IP, email admin; respons membawa
+  header `x-request-id`). cilo-portal: hook `instrumentation.ts` →
+  `onRequestError` untuk error server tak tertangani.
 
 Kendali: `LOG_LEVEL` (`debug|info|warn|error|off`, default `info`, runtime) dan
 `NEXT_PUBLIC_CLIENT_LOGS` (default `true`, build-time). Detail:

@@ -61,6 +61,8 @@ PORT=3080
 ```
 NEXT_PUBLIC_API_URL=http://localhost:3081/v1
 NEXT_PUBLIC_APP_NAME=Cilo
+LOG_LEVEL=info                     # debug|info|warn|error|off — level log stdout portal (runtime)
+NEXT_PUBLIC_CLIENT_LOGS=true       # kirim log request/response browser ke /api/v1/logs portal (build-time)
 PORT=3082
 ```
 
@@ -360,6 +362,24 @@ Redis dan DEPLOY.md §7 untuk panduan monitoring):
 - **Kendali**: `LOG_LEVEL` (runtime) menyaring level tercetak;
   `NEXT_PUBLIC_CLIENT_LOGS=false` (build-time) mematikan pengiriman log browser
   (console browser tetap aktif).
+
+**cilo-portal** (logger client & server dengan format baris yang sama, DROID.md
+fix-list): portal adalah klien murni cilo-api — tidak ada route admin yang
+perlu dibungkus `guard()` — sehingga permintaan yang dilayani *origin portal*
+sendiri hanya endpoint ingest:
+
+- **Client** (`"source":"client"`): interceptor axios `lib/http.ts` (portal
+  mengembalikan envelope di interceptor, logging disisipkan sebelum unwrap)
+  mencatat tiap panggilan ke cilo-api — termasuk status 0 untuk gagal
+  jaringan/CORS — ke console browser dan berbatch (sendBeacon/keepalive,
+  ≤2 dtk, ≤50 event) ke `POST /api/v1/logs` di origin portal.
+- **Server** (`"source":"server"`): `src/instrumentation.ts` mengekspor
+  `onRequestError` (konvensi Next 16) — error tak tertangani dari render
+  halaman/route/server-action dicetak satu baris JSON dengan `route` +
+  pesan + digest sebagai `request_id`.
+- **Endpoint ingest** `app/api/v1/logs/route.ts` identik cilo-admin kecuali
+  kuota per-IP memakai counter **in-memory** (portal tidak punya dependensi
+  Redis) — selalu 204, tanpa auth, sanitasi + truncation sama.
 
 ## 9. Verifikasi (WAJIB sebelum selesai)
 

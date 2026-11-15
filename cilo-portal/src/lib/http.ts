@@ -2,12 +2,21 @@ import axios, { AxiosError } from "axios";
 import { useSession } from "@/features/web/hooks/useSession";
 import type { ApiEnvelope, PaginationMeta } from "@/types";
 import { API_URL } from "@/utils/config/variables";
+import { logClientAccess } from "@/lib/clientLogger";
+
+// Timestamp attached by the request interceptor so the response interceptor
+// can log one access line per call (client-side request/response logger).
+declare module "axios" {
+  export interface AxiosRequestConfig {
+    __startedAt?: number;
+  }
+}
 
 /**
  * Axios instance for the cilo-api REST API.
  * - Request interceptor: attach Bearer token from the persisted session.
- * - Response interceptor: unwrap the envelope body ({success,message,data,meta}).
- * - On 401: clear the session and redirect to /login.
+ * - Response interceptor: log the access line, then unwrap the envelope body
+ *   ({success,message,data,meta}); on 401 clear the session and redirect.
  */
 export const http = axios.create({
   baseURL: API_URL,
@@ -25,13 +34,41 @@ http.interceptors.request.use((config) => {
     // multipart/form-data boundary (chat image upload).
     config.headers.delete("Content-Type");
   }
+  config.__startedAt = Date.now();
   return config;
 });
 
 http.interceptors.response.use(
-  // Return the envelope body directly; services read `.data` from it.
-  (response) => response.data as unknown as typeof response,
+  // Log the access line, then return the envelope body directly; services
+  // read `.data` from it.
+  (response) => {
+    const header: unknown = response.headers?.["x-request-id"];
+    logClientAccess({
+      method: (response.config.method ?? "get").toUpperCase(),
+      path: requestPath(response.config),
+      status: response.status,
+      duration_ms: Date.now() - (response.config.__startedAt ?? Date.now()),
+      request_id: typeof header === "string" ? header : undefined,
+      message:
+        response.status >= 400
+          ? (response.data as ApiEnvelope<unknown> | undefined)?.message
+          : undefined,
+    });
+    return response.data as unknown as typeof response;
+  },
   (error: AxiosError<ApiEnvelope<unknown>>) => {
+    const config = error.config;
+    if (config) {
+      logClientAccess({
+        method: (config.method ?? "get").toUpperCase(),
+        path: requestPath(config),
+        status: error.response?.status ?? 0,
+        duration_ms: Date.now() - (config.__startedAt ?? Date.now()),
+        message:
+          error.response?.data?.message ??
+          (error.code ? `${error.code}: ${error.message}` : error.message),
+      });
+    }
     if (error.response?.status === 401) {
       useSession.getState().logout();
       if (
@@ -48,6 +85,16 @@ http.interceptors.response.use(
     return Promise.reject(error);
   },
 );
+
+/** Path only (no query, no credentials): "http://host/v1/portal/config?q=1" → "/v1/portal/config". */
+function requestPath(config: { url?: string; baseURL?: string }): string {
+  const full = `${config.baseURL ?? ""}${config.url ?? "/"}`;
+  try {
+    return new URL(full, "http://cilo.invalid").pathname;
+  } catch {
+    return full;
+  }
+}
 
 /**
  * Await an axios call (already unwrapped to the envelope) and return its

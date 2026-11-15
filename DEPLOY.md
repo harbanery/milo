@@ -202,12 +202,24 @@ NEXT_PUBLIC_CLIENT_LOGS=true                          # kirim log browser ke /ap
 ## 5. Deploy cilo-portal
 
 - Build Path: `cilo-portal`, Port `3082`, tipe Dockerfile.
-- Environment:
+- **Environment** (`NEXT_PUBLIC_*` di-inject **saat build**, bukan runtime):
 
 ```env
-NEXT_PUBLIC_API_URL=https://api.domainmu.com/v1
+NEXT_PUBLIC_API_URL=https://api.domainmu.com/v1   # domain publik cilo-api + /v1
 NEXT_PUBLIC_APP_NAME=Cilo
+NEXT_PUBLIC_CLIENT_LOGS=true                      # kirim log browser ke /api/v1/logs portal (opsional)
+LOG_LEVEL=info                                    # runtime; level log stdout portal
 ```
+
+> ⚠️ **WAJIB sebelum build pertama**: isi `NEXT_PUBLIC_API_URL` dengan domain
+> publik cilo-api (mis. `https://cilo.nailoong.web.id/v1`), lakukan **Redeploy**
+> setiap mengubahnya. Jika terlanjur build dengan default `http://localhost:3081/v1`,
+> portal produksi memanggil `localhost` dari browser pengunjung dan Chrome
+> memblokirnya:
+> `Access to XMLHttpRequest at 'http://localhost:3081/v1/portal/config' ... blocked
+> by CORS policy: Permission was denied for this request to access the loopback
+> address space` — nilai lama sudah terbakar di dalam bundle JS; **restart tidak
+> cukup, harus Redeploy (build ulang)**.
 
 - Domain: mis. `portal.domainmu.com` → port 3082.
 - Setelah deploy, pastikan `CORS_ORIGINS` di cilo-api memuat kedua domain FE
@@ -257,8 +269,10 @@ NEXT_PUBLIC_APP_NAME=Cilo
 
 ## 7. Melihat Log Aplikasi di Dokploy (Monitoring)
 
-cilo-admin mencatat **setiap request/response API** sebagai satu baris JSON di
-stdout container — buka aplikasi di Dokploy → tab **Logs**. Dua sumber log:
+cilo-admin **dan cilo-portal** mencatat aktivitas sebagai satu baris JSON di
+stdout container masing-masing — buka aplikasi di Dokploy → tab **Logs**.
+
+**cilo-admin** (setiap request/response API admin):
 
 - `"source":"server"` — dicetak wrapper `guard()` di semua route `/api/v1/*`:
   method, path, status, durasi, `request_id`, IP, dan email admin (dari token).
@@ -268,21 +282,32 @@ stdout container — buka aplikasi di Dokploy → tab **Logs**. Dua sumber log:
   stdout; durasinya memuat round-trip jaringan sehingga bisa dibandingkan
   dengan baris server untuk deteksi latensi jaringan.
 
+**cilo-portal** (logger client & server, gaya yang sama dengan cilo-admin):
+
+- `"source":"client"` — semua panggilan axios ke cilo-api (chat, config, quick
+  chat, login, dsb.) dicatat di console browser dan dikirim batch ke
+  `POST /api/v1/logs` di origin portal, lalu dicetak ulang di stdout portal.
+- `"source":"server"` — error server yang tak tertangani (render halaman /
+  route / server action) dicetak oleh hook `instrumentation.ts` →
+  `onRequestError` dengan `route` dan pesan errornya.
+
 Contoh baris:
 
 ```
 {"ts":"2026-11-15T05:34:19.411Z","level":"info","source":"server","method":"GET","path":"/api/v1/admin/notifications/unread-count","status":200,"duration_ms":28,"request_id":"884bb2ad-…","ip":"::1","user":"admin@cilo.id"}
+{"ts":"2026-11-15T06:27:49.535Z","level":"info","source":"client","method":"GET","path":"/v1/portal/quick-chats","status":200,"duration_ms":41.2,"page":"/login"}
 ```
 
-Level otomatis: 5xx → `error`, 4xx → `warn`, lainnya `info`. Filter yang
-praktis di kolom pencarian Logs: `"source":"server"` (semua request API),
+Level otomatis: 5xx → `error`, 4xx/status 0 → `warn`, lainnya `info`. Filter
+yang praktis di kolom pencarian Logs: `"source":"server"` / `"source":"client"`,
 `"level":"error"` (kegagalan), atau salin `request_id` dari `x-request-id`
-untuk menelusuri satu permintaan ujung-ke-ujung (baris server + client-nya).
+untuk menelusuri satu permintaan ujung-ke-ujung.
 
 **Kendali**: `LOG_LEVEL` (runtime: `debug|info|warn|error|off`, default `info`)
-mengatur seberapa banyak baris server/client dicetak; `NEXT_PUBLIC_CLIENT_LOGS=false`
-(build-time) mematikan pengiriman log browser. Endpoint `/api/v1/logs` dibatasi
-(≤50 event/request, ≤64 KB, ≤300 event/menit/IP) agar tidak banjir.
+mengatur seberapa banyak baris dicetak; `NEXT_PUBLIC_CLIENT_LOGS=false`
+(build-time, Dockerfile ARG — ubah lalu **Redeploy**) mematikan pengiriman log
+browser. Endpoint `/api/v1/logs` di kedua FE dibatasi (≤50 event/request,
+≤64 KB, ≤300 event/menit/IP) agar tidak banjir.
 
 ## 8. Troubleshooting
 
@@ -297,5 +322,8 @@ mengatur seberapa banyak baris server/client dicetak; `NEXT_PUBLIC_CLIENT_LOGS=f
 | Chat gagal: `gemini error 404 NOT_FOUND: This model ... is no longer available` | `GEMINI_MODEL` menunjuk model yang sudah dihentikan Google. Ganti ke alias `-latest` (mis. `gemini-flash-lite-latest`) di `.env` lalu restart cilo-api. |
 | Login admin selalu 401 | `ADMIN_EMAIL` di cilo-admin tidak sama dengan yang kamu ketik (login admin tanpa password, cukup email yang cocok); pastikan juga nilainya sama dengan cilo-api. |
 | FE gagal panggil API (CORS) | `CORS_ORIGINS` cilo-api belum memuat domain cilo-portal, atau portal masih memakai `localhost:3081` (perlu redeploy setelah ubah `NEXT_PUBLIC_API_URL` cilo-portal). cilo-admin TIDAK tergantung CORS ini lagi (API-nya same-origin `/api/v1`). |
+| Portal: `blocked by CORS policy: Permission was denied for this request to access the loopback address space` / `http://localhost:3081/v1/...` ERR_FAILED | Bundle portal ter-build dengan default `NEXT_PUBLIC_API_URL=http://localhost:3081/v1`, lalu browser pengunjung produksi (Chrome Private Network Access) memblokir akses situs publik → localhost. Set `NEXT_PUBLIC_API_URL=https://<domain-cilo-api>/v1` di environment portal lalu **Redeploy** (build ulang) — nilai lama tertanam di bundle JS, restart tidak menggantinya. Lihat §5. |
+| cilo-admin: `POST https://…/api/v1/logs 404 (Not Found)` di console browser | Deployment cilo-admin masih versi lama (endpoint log client ditambahkan belakangan). Klik **Redeploy** di Dokploy agar image di-build ulang dengan route `/api/v1/logs`. Log console client tetap muncul walau 404 (pengiriman best-effort). |
+| `GET https://static.cloudflareinsights.com/beacon.min.js … net::ERR_BLOCKED_BY_CLIENT` | Bukan error aplikasi: skrip analitik Cloudflare (injected otomatis oleh jaringan/CDN) diblokir ekstensi pemblokir iklan di browser Anda. Aman diabaikan; tidak memengaruhi cilo-admin/portal. |
 | Chat error 500 pada pertanyaan pertama | `GEMINI_API_KEY` salah/kadaluarsa (lihat log cilo-api). |
 | Upload dokumen gagal | `CLOUDINARY_URL` salah format `cloudinary://key:secret@name`. |

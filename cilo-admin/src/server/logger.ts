@@ -42,9 +42,10 @@ export interface AccessLogFields {
   page?: string;
 }
 
-/** Print one access line. 5xx → error, 4xx → warn, otherwise info. */
+/** Print one access line. 5xx → error, 4xx/status 0 (client: no response) → warn, else info. */
 export function logAccess(fields: AccessLogFields): void {
-  const level: Level = fields.status >= 500 ? "error" : fields.status >= 400 ? "warn" : "info";
+  const level: Level =
+    fields.status >= 500 ? "error" : fields.status >= 400 || fields.status === 0 ? "warn" : "info";
   if (LEVEL_WEIGHT[level] < threshold()) return;
 
   const line = JSON.stringify({
