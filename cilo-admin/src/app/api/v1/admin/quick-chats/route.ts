@@ -10,7 +10,7 @@ const UUID_RE = /^[0-9a-f-]{36}$/i;
 // GET /api/v1/admin/quick-chats — plain array (no pagination meta), the same
 // shape cilo-api served.
 export async function GET(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
 
@@ -22,7 +22,7 @@ export async function GET(req: Request): Promise<NextResponse> {
 // POST /api/v1/admin/quick-chats — create an instant-reply template; the
 // shortcut must start with "/" and be unique.
 export async function POST(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

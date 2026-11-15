@@ -10,7 +10,8 @@ Monorepo berisi 3 aplikasi (worker ingest berjalan di dalam cilo-api sebagai pro
 
 Dokumen penting:
 - **[docs/SPEC.md](docs/SPEC.md)** — spesifikasi teknis lengkap (skema 14 tabel, kontrak API, alur RAG/bubbles, struktur folder).
-- **[DEPLOY.md](DEPLOY.md)** — panduan deploy ke Dokploy.
+- **[docs/REDIS.md](docs/REDIS.md)** — penjelasan teks kegunaan Redis di project ini (cache, antrean, status worker, rate-limit) dan perilaku saat Redis tidak tersedia.
+- **[DEPLOY.md](DEPLOY.md)** — panduan deploy ke Dokploy (termasuk §7: melihat log aplikasi).
 - **API docs** — Swagger UI di `http://localhost:3081/swagger` (spec: `GET /swagger.json`), koleksi Postman siap pakai di [cilo-api/docs/postman_collection.json](cilo-api/docs/postman_collection.json).
 
 ## Arsitektur
@@ -70,6 +71,22 @@ cilo-admin (3080, fullstack Next.js)
 Admin awal di-seed dari `ADMIN_EMAIL` (default `admin@cilo.id`). Login admin
 **tanpa password** dan dilayani cilo-admin sendiri (`POST /api/v1/auth/admin/login`)
 — cukup email tersebut. Login portal memakai mode dev SSO (nama + email).
+
+## Log & Monitoring (cilo-admin)
+
+Setiap request/response API admin dicatat sebagai **satu baris JSON** ke stdout
+container — terlihat di tab **Logs** Dokploy (`docker logs` saat lokal):
+
+- `"source":"server"` — dari wrapper `guard()` di semua route `/api/v1/*`:
+  method, path, status, durasi, `request_id`, IP, email admin; respons membawa
+  header `x-request-id` yang sama.
+- `"source":"client"` — panggilan axios dari browser, dikirim berbatch ke
+  `POST /api/v1/logs` lalu dicetak ulang di stdout; durasinya memuat
+  round-trip jaringan sehingga bisa dibandingkan dengan baris server.
+
+Kendali: `LOG_LEVEL` (`debug|info|warn|error|off`, default `info`, runtime) dan
+`NEXT_PUBLIC_CLIENT_LOGS` (default `true`, build-time). Detail:
+[docs/SPEC.md §8](docs/SPEC.md) dan [DEPLOY.md §7](DEPLOY.md).
 
 ## Mengisi knowledge base
 

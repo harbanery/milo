@@ -9,7 +9,7 @@ import { buildMeta, created, getPagination, guard, ok, requestIP } from "@/serve
 
 // GET /api/v1/admin/faqs — paged FAQ list with category names.
 export async function GET(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
 
@@ -60,7 +60,7 @@ async function resolveCategory(raw: unknown): Promise<string | null | NextRespon
 // (fullstack split): a faq_embed job is pushed to queue:ingest and the
 // cilo-api worker fills faqs.embedding via LLM-2.
 export async function POST(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

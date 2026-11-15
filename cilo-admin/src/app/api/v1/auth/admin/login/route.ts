@@ -11,7 +11,7 @@ import { fail, guard, requestIP } from "@/server/http";
 // identity for audit entries.
 
 export async function POST(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const ip = requestIP(req);
 
     let body: { email?: unknown };

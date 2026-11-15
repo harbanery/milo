@@ -1,7 +1,16 @@
 import axios, { type AxiosError, type AxiosRequestConfig } from "axios";
 import { useSession } from "@/features/web/hooks/useSession";
 import { API_URL } from "@/utils/config/variables";
+import { logClientAccess } from "@/lib/clientLogger";
 import type { ApiEnvelope, PaginationMeta } from "@/types";
+
+// Timestamp attached by the request interceptor so the response interceptor
+// can log one access line per call (client-side request/response logger).
+declare module "axios" {
+  export interface AxiosRequestConfig {
+    __startedAt?: number;
+  }
+}
 
 // Single axios instance for the cilo-api backend.
 const http = axios.create({
@@ -9,19 +18,47 @@ const http = axios.create({
   timeout: 120000,
 });
 
-// Attach the Bearer token from the persisted session store.
+// Attach the Bearer token from the persisted session store + start the clock.
 http.interceptors.request.use((config) => {
   const token = useSession.getState().token;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  config.__startedAt = Date.now();
   return config;
 });
 
-// On 401 clear the session and force redirect to /login.
+// Log every response (2xx and failures) via the client logger, then clear the
+// session on 401 and force redirect to /login.
 http.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const header: unknown = response.headers?.["x-request-id"];
+    logClientAccess({
+      method: (response.config.method ?? "get").toUpperCase(),
+      path: requestPath(response.config),
+      status: response.status,
+      duration_ms: Date.now() - (response.config.__startedAt ?? Date.now()),
+      request_id: typeof header === "string" ? header : undefined,
+      message:
+        response.status >= 400
+          ? (response.data as ApiEnvelope<unknown> | undefined)?.message
+          : undefined,
+    });
+    return response;
+  },
   (error: AxiosError<ApiEnvelope<unknown>>) => {
+    const config = error.config;
+    if (config) {
+      logClientAccess({
+        method: (config.method ?? "get").toUpperCase(),
+        path: requestPath(config),
+        status: error.response?.status ?? 0,
+        duration_ms: Date.now() - (config.__startedAt ?? Date.now()),
+        message:
+          error.response?.data?.message ??
+          (error.code ? `${error.code}: ${error.message}` : error.message),
+      });
+    }
     if (error.response?.status === 401 && typeof window !== "undefined") {
       useSession.getState().logout();
       if (!window.location.pathname.startsWith("/login")) {
@@ -31,6 +68,16 @@ http.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+/** Path only (no query, no credentials): "http://host/api/v1/x?q=1" → "/api/v1/x". */
+function requestPath(config: { url?: string; baseURL?: string }): string {
+  const full = `${config.baseURL ?? ""}${config.url ?? "/"}`;
+  try {
+    return new URL(full, "http://cilo.invalid").pathname;
+  } catch {
+    return full;
+  }
+}
 
 export interface ApiListResult<T> {
   items: T[];

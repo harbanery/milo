@@ -8,7 +8,7 @@ const UUID_RE = /^[0-9a-f-]{36}$/i;
 
 // GET /api/v1/admin/conversations/:id — full transcript with citations.
 export async function GET(req: Request, ctx: RouteContext<"/api/v1/admin/conversations/[id]">): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
 

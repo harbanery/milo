@@ -8,7 +8,7 @@ import { created, guard, ok, buildMeta, getPagination, requestIP } from "@/serve
 
 // GET /api/v1/admin/documents — paged knowledge-base documents.
 export async function GET(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
 
@@ -40,7 +40,7 @@ const ALLOWED_EXTENSIONS = new Set(["pdf", "doc", "docx", "xls", "xlsx", "txt"])
 // starts as PERLU_DIPROSES and an ingest job is queued for the cilo-api
 // worker (which parses, chunks and embeds it).
 export async function POST(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

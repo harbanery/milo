@@ -11,7 +11,7 @@ const UUID_RE = /^[0-9a-f-]{36}$/i;
 // row PERLU_DIPROSES and queues a reindex job; the worker rebuilds the
 // embeddings and bumps kb_version (dropping cached answers) when done.
 export async function POST(req: Request, ctx: RouteContext<"/api/v1/admin/documents/[id]/reindex">): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

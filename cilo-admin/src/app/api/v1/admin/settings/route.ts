@@ -7,7 +7,7 @@ import { guard, ok, requestIP } from "@/server/http";
 
 // GET /api/v1/admin/settings — the single system_settings row.
 export async function GET(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     return ok(await settings.getSettings(), "ok");
@@ -18,7 +18,7 @@ export async function GET(req: Request): Promise<NextResponse> {
 // no-TTL cache:system_settings copy read by the cilo-api setting middleware
 // (DROID.md fix-list: cache hanya berubah ketika settings diubah lagi).
 export async function PUT(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

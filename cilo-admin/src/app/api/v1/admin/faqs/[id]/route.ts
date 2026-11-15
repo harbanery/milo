@@ -14,7 +14,7 @@ const UUID_RE = /^[0-9a-f-]{36}$/i;
 // a fresh faq_embed job (the worker owns every Gemini call) and bump
 // kb_version so cached answers are dropped.
 export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/faqs/[id]">): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;
@@ -113,7 +113,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/faqs/[i
 
 // DELETE /api/v1/admin/faqs/:id.
 export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/faqs/[id]">): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

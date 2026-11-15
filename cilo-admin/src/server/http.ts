@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { query } from "./pool";
 import { KEYS, redis } from "./redis";
+import { CLIENT_LOG_INGEST_PATH, logAccess } from "./logger";
 import type { PaginationMeta } from "@/types";
 
 // The {success, message, data, meta} envelope contract shared with cilo-api
@@ -30,13 +31,76 @@ export function fail(status: number, message: string): NextResponse {
   return NextResponse.json({ success: false, message }, { status });
 }
 
-/** Wrap a handler so unexpected errors become a 500 envelope, never HTML. */
-export async function guard(fn: () => Promise<NextResponse>): Promise<NextResponse> {
+/**
+ * Wrap a handler so every API request/response is logged as one JSON line on
+ * stdout (Dokploy → container Logs) and unexpected errors become a 500
+ * envelope, never HTML. The request id is echoed back as `x-request-id` so a
+ * browser-side failure can be correlated with its server line; the client
+ * log ingestion endpoint itself is exempt (it would log its own arrival).
+ */
+export async function guard(req: Request, fn: () => Promise<NextResponse>): Promise<NextResponse> {
+  const requestId = crypto.randomUUID();
+  const startedAt = Date.now();
+  let path = "";
   try {
-    return await fn();
+    path = new URL(req.url).pathname;
+  } catch {
+    path = req.url;
+  }
+
+  try {
+    const response = await fn();
+    response.headers.set("x-request-id", requestId);
+    if (path !== CLIENT_LOG_INGEST_PATH) {
+      logAccess({
+        source: "server",
+        method: req.method,
+        path,
+        status: response.status,
+        duration_ms: Date.now() - startedAt,
+        request_id: requestId,
+        ip: requestIP(req),
+        user: bearerLabel(req),
+      });
+    }
+    return response;
   } catch (err) {
     console.error("[api] unhandled:", err);
+    logAccess({
+      source: "server",
+      method: req.method,
+      path,
+      status: 500,
+      duration_ms: Date.now() - startedAt,
+      request_id: requestId,
+      ip: requestIP(req),
+      user: bearerLabel(req),
+      message: err instanceof Error ? err.message : String(err),
+    });
     return fail(500, "Terjadi kesalahan pada server");
+  }
+}
+
+/**
+ * Best-effort actor label for access logs: decode the Bearer JWT payload
+ * (no verification — authorization already happened in requireAdmin) and
+ * prefer email, then fullname, then nik. Returns undefined for anonymous
+ * requests (e.g. login) or malformed tokens.
+ */
+function bearerLabel(req: Request): string | undefined {
+  const header = req.headers.get("authorization") ?? "";
+  if (!header.toLowerCase().startsWith("bearer ")) return undefined;
+  const payload = header.slice(7).split(".")[1];
+  if (!payload) return undefined;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<
+      string,
+      unknown
+    >;
+    const label = claims.email ?? claims.fullname ?? claims.nik;
+    return typeof label === "string" && label.trim() ? label.trim() : undefined;
+  } catch {
+    return undefined;
   }
 }
 

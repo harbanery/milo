@@ -184,6 +184,8 @@ JWT_SECRET=<random-string-panjang>                   # WAJIB sama dengan cilo-ap
 JWT_TTL_HOURS=24
 NEXT_PUBLIC_API_URL=/api/v1                           # default origin-sendiri; opsional
 NEXT_PUBLIC_APP_NAME=Cilo Admin
+LOG_LEVEL=info                                        # debug|info|warn|error|off (log akses stdout)
+NEXT_PUBLIC_CLIENT_LOGS=true                          # kirim log browser ke /api/v1/logs (build-time)
 ```
 
 > `NEXT_PUBLIC_*` di-inject saat proses `npm run build` di dalam Dockerfile —
@@ -253,7 +255,36 @@ NEXT_PUBLIC_APP_NAME=Cilo
 8. (Opsional) Dokumentasi API: buka `https://api.domainmu.com/swagger`, atau impor
    `cilo-api/docs/postman_collection.json` ke Postman (set variabel `base_url`).
 
-## 7. Troubleshooting
+## 7. Melihat Log Aplikasi di Dokploy (Monitoring)
+
+cilo-admin mencatat **setiap request/response API** sebagai satu baris JSON di
+stdout container — buka aplikasi di Dokploy → tab **Logs**. Dua sumber log:
+
+- `"source":"server"` — dicetak wrapper `guard()` di semua route `/api/v1/*`:
+  method, path, status, durasi, `request_id`, IP, dan email admin (dari token).
+  Setiap respons juga membawa header `x-request-id` bernilai sama.
+- `"source":"client"` — request/response yang dilihat browser (axios), dikirim
+  batch oleh `lib/clientLogger.ts` ke `POST /api/v1/logs` lalu dicetak ulang di
+  stdout; durasinya memuat round-trip jaringan sehingga bisa dibandingkan
+  dengan baris server untuk deteksi latensi jaringan.
+
+Contoh baris:
+
+```
+{"ts":"2026-11-15T05:34:19.411Z","level":"info","source":"server","method":"GET","path":"/api/v1/admin/notifications/unread-count","status":200,"duration_ms":28,"request_id":"884bb2ad-…","ip":"::1","user":"admin@cilo.id"}
+```
+
+Level otomatis: 5xx → `error`, 4xx → `warn`, lainnya `info`. Filter yang
+praktis di kolom pencarian Logs: `"source":"server"` (semua request API),
+`"level":"error"` (kegagalan), atau salin `request_id` dari `x-request-id`
+untuk menelusuri satu permintaan ujung-ke-ujung (baris server + client-nya).
+
+**Kendali**: `LOG_LEVEL` (runtime: `debug|info|warn|error|off`, default `info`)
+mengatur seberapa banyak baris server/client dicetak; `NEXT_PUBLIC_CLIENT_LOGS=false`
+(build-time) mematikan pengiriman log browser. Endpoint `/api/v1/logs` dibatasi
+(≤50 event/request, ≤64 KB, ≤300 event/menit/IP) agar tidak banjir.
+
+## 8. Troubleshooting
 
 | Gejala | Penyebab umum |
 |---|---|

@@ -6,7 +6,7 @@ import { guard, ok } from "@/server/http";
 
 // PUT /api/v1/admin/notifications/read-all.
 export async function PUT(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
 

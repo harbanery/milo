@@ -52,6 +52,8 @@ JWT_SECRET=change-me               # HARUS sama dengan cilo-api (HS256)
 JWT_TTL_HOURS=24
 NEXT_PUBLIC_API_URL=/api/v1        # default origin-sendiri; isi bila API di-host terpisah
 NEXT_PUBLIC_APP_NAME=Cilo Admin
+LOG_LEVEL=info                     # debug|info|warn|error|off — level log akses stdout (runtime)
+NEXT_PUBLIC_CLIENT_LOGS=true       # kirim log request/response browser ke /api/v1/logs (build-time)
 PORT=3080
 ```
 
@@ -334,7 +336,32 @@ CMD ["node", "server.js"]
 
 ---
 
-## 8. Verifikasi (WAJIB sebelum selesai)
+## 8. Observability — Log Request/Response cilo-admin (DROID.md)
+
+Semua log akses dicetak sebagai **satu baris JSON per request** ke stdout
+container (terlihat di tab Logs Dokploy; lihat [REDIS.md](REDIS.md) untuk peran
+Redis dan DEPLOY.md §7 untuk panduan monitoring):
+
+- **Server** (`"source":"server"`): wrapper `guard(req, fn)` di `server/http.ts`
+  membungkus seluruh route `/api/v1/*` cilo-admin — mencatat `method`, `path`,
+  `status`, `duration_ms`, `request_id`, `ip`, dan `user` (email/identitas dari
+  payload Bearer JWT, best-effort tanpa verifikasi karena otorisasi sudah
+  dilakukan `requireAdmin`). Respons menerima header `x-request-id` dengan nilai
+  yang sama untuk korelasi lintas sisi. Level: 5xx `error`, 4xx `warn`, else
+  `info`; exception tak tertangani tetap menjadi envelope 500 + baris `error`.
+- **Client** (`"source":"client"`): interceptor axios di `lib/http.ts` mencatat
+  tiap panggilan (termasuk status 0 untuk gagal jaringan/timeout) ke console
+  browser dan mengirimnya berbatch (≤2 detik, ≤50 event/beacon, sendBeacon /
+  keepalive fetch) ke `POST /api/v1/logs`. Endpoint ini — tanpa auth beacon,
+  tanpa `guard()` agar tidak mencatat kedatangannya sendiri — memvalidasi &
+  memotong string, menerapkan kuota per-IP `clientlog:<ip>` (≤300
+  event/menit, fail-open) lalu mencetak ulang tiap event ber-label
+  `source:"client"`; selalu menjawab 204 dan tidak pernah gagal.
+- **Kendali**: `LOG_LEVEL` (runtime) menyaring level tercetak;
+  `NEXT_PUBLIC_CLIENT_LOGS=false` (build-time) mematikan pengiriman log browser
+  (console browser tetap aktif).
+
+## 9. Verifikasi (WAJIB sebelum selesai)
 
 - cilo-api: `go build ./...`, `go vet ./...`, dan `go test ./...` lolos tanpa error.
 - cilo-admin & cilo-portal: `npm run build` lolos tanpa error (TypeScript & ESLast strict).

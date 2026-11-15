@@ -8,7 +8,7 @@ import { buildMeta, getPagination, guard, ok } from "@/server/http";
 // and a start/end window (YYYY-MM-DD or RFC3339; an end date covers the
 // whole day).
 export async function GET(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
 

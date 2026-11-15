@@ -7,7 +7,7 @@ import { created, guard, ok, requestIP } from "@/server/http";
 
 // GET /api/v1/admin/quick-chat-categories — tag groups ordered by sort_order.
 export async function GET(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     return ok(await quickchats.findAllCategories(), "ok");
@@ -16,7 +16,7 @@ export async function GET(req: Request): Promise<NextResponse> {
 
 // POST /api/v1/admin/quick-chat-categories — {name, sort_order}.
 export async function POST(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

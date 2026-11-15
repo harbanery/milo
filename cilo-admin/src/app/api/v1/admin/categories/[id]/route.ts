@@ -10,7 +10,7 @@ const UUID_RE = /^[0-9a-f-]{36}$/i;
 
 // PUT /api/v1/admin/categories/:id — partial update.
 export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/categories/[id]">): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;
@@ -85,7 +85,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/categor
 // DELETE /api/v1/admin/categories/:id — 409 while documents or FAQs still
 // reference the category.
 export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/categories/[id]">): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

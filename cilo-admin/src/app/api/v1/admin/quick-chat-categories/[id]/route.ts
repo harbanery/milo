@@ -12,7 +12,7 @@ export async function PUT(
   req: Request,
   ctx: RouteContext<"/api/v1/admin/quick-chat-categories/[id]">
 ): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;
@@ -70,7 +70,7 @@ export async function DELETE(
   req: Request,
   ctx: RouteContext<"/api/v1/admin/quick-chat-categories/[id]">
 ): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

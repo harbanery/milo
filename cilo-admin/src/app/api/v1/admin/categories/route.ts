@@ -7,7 +7,7 @@ import { buildMeta, created, getPagination, guard, ok, requestIP } from "@/serve
 
 // GET /api/v1/admin/categories — paged list ordered by name.
 export async function GET(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
 
@@ -19,7 +19,7 @@ export async function GET(req: Request): Promise<NextResponse> {
 
 // POST /api/v1/admin/categories — create; code auto KAT-### when omitted.
 export async function POST(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;

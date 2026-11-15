@@ -7,7 +7,7 @@ import { buildMeta, getPagination, guard, ok } from "@/server/http";
 // GET /api/v1/admin/conversations — paged transcript index (search on user
 // name, NIK or conversation code).
 export async function GET(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
 

@@ -6,7 +6,7 @@ import { buildMeta, getPagination, guard, ok } from "@/server/http";
 
 // GET /api/v1/admin/notifications?unread=1 — paged system notices.
 export async function GET(req: Request): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
 

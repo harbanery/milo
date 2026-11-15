@@ -10,7 +10,7 @@ const UUID_RE = /^[0-9a-f-]{36}$/i;
 
 // PUT /api/v1/admin/quick-chats/:id — partial update.
 export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/quick-chats/[id]">): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;
@@ -113,7 +113,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/quick-c
 
 // DELETE /api/v1/admin/quick-chats/:id.
 export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/quick-chats/[id]">): Promise<NextResponse> {
-  return guard(async () => {
+  return guard(req, async () => {
     const auth = requireAdmin(req);
     if (auth.response) return auth.response;
     const claims = auth.claims;
