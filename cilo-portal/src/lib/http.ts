@@ -64,9 +64,7 @@ http.interceptors.response.use(
         path: requestPath(config),
         status: error.response?.status ?? 0,
         duration_ms: Date.now() - (config.__startedAt ?? Date.now()),
-        message:
-          error.response?.data?.message ??
-          (error.code ? `${error.code}: ${error.message}` : error.message),
+        message: `${baseErrorMessage(error)}${networkHint(error)}`,
       });
     }
     if (error.response?.status === 401) {
@@ -94,6 +92,25 @@ function requestPath(config: { url?: string; baseURL?: string }): string {
   } catch {
     return full;
   }
+}
+
+/** Envelope message, axios code, or plain message — whichever exists first. */
+function baseErrorMessage(error: AxiosError<ApiEnvelope<unknown>>): string {
+  return (
+    error.response?.data?.message ??
+    (error.code ? `${error.code}: ${error.message}` : error.message)
+  );
+}
+
+/**
+ * Actionable suffix when the backend URL points at localhost and nothing is
+ * listening there (ERR_CONNECTION_REFUSED/ERR_NETWORK, no response object):
+ * in local dev that means cilo-api is simply not running yet.
+ */
+function networkHint(error: AxiosError<ApiEnvelope<unknown>>): string {
+  if (error.response || !API_URL.includes("localhost")) return "";
+  return " — cilo-api lokal tidak berjalan di " + API_URL +
+    "; jalankan `docker compose up -d` lalu `go run .` di cilo-api, atau set NEXT_PUBLIC_API_URL ke API remote";
 }
 
 /**

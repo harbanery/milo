@@ -5,6 +5,8 @@
 // request (including the network round trip) is visible in the Dokploy log
 // viewer of the cilo-portal container.
 
+import { warnIfApiMisconfigured } from "@/utils/config/variables";
+
 export interface ClientAccessEvent {
   method: string;
   path: string;
@@ -95,8 +97,11 @@ function reschedule(): void {
   }
 }
 
-// Flush what is left when the tab goes away so the last requests are logged.
+// Flush what is left when the tab goes away so the last requests are logged,
+// and surface a loud warning when the bundle's API URL cannot be right for
+// this origin (localhost baked into a public deployment).
 if (typeof window !== "undefined") {
+  void warnIfApiMisconfigured();
   window.addEventListener("pagehide", flushClientLogs);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flushClientLogs();
