@@ -138,10 +138,11 @@ type WelcomeResponse struct {
 	QuickChatGroups []QuickChatGroup   `json:"quick_chat_groups"`
 }
 
-// ChatHistoryItem is one row of the history list (DROID.md item 11): Title is
-// the quick-chat CATEGORY of the conversation; Message carries the previous
-// title value — the opening message text, or the quick-chat NAME when the
-// conversation started from a shortcut pick.
+// ChatHistoryItem is one row of the history list. Title is the discussed
+// knowledge CATEGORY of the conversation (conversations.category_id,
+// DROID.md fix-list) — or the plain "Umum" when the conversation stayed
+// outside the knowledge context. Message carries the opening discussion
+// (LLM topic label / quick-chat question / first user text).
 type ChatHistoryItem struct {
 	ID            uuid.UUID  `json:"id"`
 	Code          string     `json:"code"`
@@ -172,10 +173,10 @@ type MessageItem struct {
 	IsWelcome bool           `json:"is_welcome"`
 	Bubbles   []Bubble       `json:"bubbles"`
 	Citations []CitationData `json:"citations"`
-	// Feedback carries the stored helpful/not-helpful rating of a BOT
-	// message, when the user already voted (DROID.md fix-list: the feedback
-	// prompt must not re-appear for a rated answer).
-	Feedback string `json:"feedback,omitempty"`
+	// Feedback carries the stored puas/tidak-puas rating (boolean, DROID.md
+	// fix-list) of a BOT message, when the user already voted — the feedback
+	// prompt must not re-appear for a rated answer (false included).
+	Feedback *bool `json:"feedback,omitempty"`
 }
 
 // ConversationHistoryResponse is the GET /conversations data payload
@@ -196,17 +197,17 @@ type ConversationDetailResponse struct {
 }
 
 // FeedbackRequest is the POST /v1/chat/feedback payload (DROID.md fix-list:
-// rating puas / tidak puas). message_id references the
-// rated BOT answer; rating is PUAS or TIDAK_PUAS.
+// rating puas / tidak puas as a BOOLEAN). message_id references the rated
+// BOT answer; rating true = puas, false = tidak puas.
 type FeedbackRequest struct {
 	MessageID string `json:"message_id" validate:"required"`
-	Rating    string `json:"rating" validate:"required"`
+	Rating    *bool  `json:"rating" validate:"required"`
 	Note      string `json:"note"`
 }
 
 // FeedbackData is the stored feedback echoed back after a vote.
 type FeedbackData struct {
 	MessageID uuid.UUID `json:"message_id"`
-	Rating    string    `json:"rating"`
+	Rating    bool      `json:"rating"`
 	Note      string    `json:"note"`
 }

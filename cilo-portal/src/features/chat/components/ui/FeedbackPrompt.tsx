@@ -4,10 +4,11 @@ import { ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { useChatStore } from "@/features/chat/store";
 
 /**
- * DROID.md fix-list: rating puas/tidak puas. The prompt only renders when
- * the store armed it — an ANSWERED reply that sat without any user response
- * for over 2 minutes. Voting posts POST /v1/chat/feedback; the aggregated
- * kepuasan/ketidakpuasan shows on the admin dashboard.
+ * DROID.md fix-list: rating puas/tidak puas sebagai BOOLEAN (true/false).
+ * The prompt only renders when the store armed it — an ANSWERED reply that
+ * sat without any user response for over 2 minutes. Voting posts POST
+ * /v1/chat/feedback; the aggregated kepuasan/ketidakpuasan shows on the
+ * admin dashboard.
  */
 export function FeedbackPrompt() {
   const promptMessageId = useChatStore((state) => state.feedbackPromptMessageId);
@@ -31,7 +32,7 @@ export function FeedbackPrompt() {
           <button
             type="button"
             disabled={submitting}
-            onClick={() => void submitFeedback(promptMessageId, "PUAS")}
+            onClick={() => void submitFeedback(promptMessageId, true)}
             className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-medium text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <ThumbsUp className="size-3.5" aria-hidden />
@@ -40,7 +41,7 @@ export function FeedbackPrompt() {
           <button
             type="button"
             disabled={submitting}
-            onClick={() => void submitFeedback(promptMessageId, "TIDAK_PUAS")}
+            onClick={() => void submitFeedback(promptMessageId, false)}
             className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <ThumbsDown className="size-3.5" aria-hidden />

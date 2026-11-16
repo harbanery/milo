@@ -340,7 +340,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations?page=1",
-            "description": "Terpaginasi untuk infinite scroll (api-mobile.md): param page (per_page kini dari system_settings, cache Redis), data = {conversations: [...], meta: {total, per_page, page, last_page}}. Fix-list riwayat: title = kategori yang sedang dibahas (kategori sitasi terakhir), message = pembahasan awal — label LLM-1 / pertanyaan pertama, bukan nama kategori."
+            "description": "Terpaginasi untuk infinite scroll (api-mobile.md): param page (per_page kini dari system_settings, cache Redis), data = {conversations: [...], meta: {total, per_page, page, last_page}}. Fix-list riwayat: title = kategori yang sedang dibahas (kategori sitasi terakhir; di luar konteks → \"Umum\"), message = pembahasan awal — label LLM-1 / pertanyaan pertama, bukan nama kategori."
           }
         },
         {
@@ -396,10 +396,10 @@
             "header": [],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-kirim-pesan>\",\n  \"rating\": \"PUAS\",\n  \"note\": \"\"\n}"
+              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-kirim-pesan>\",\n  \"rating\": true,\n  \"note\": \"\"\n}"
             },
             "url": "{{base_url}}/v1/chat/feedback",
-            "description": "Fix-list DROID.md: feedback puas/tidak puas. rating = PUAS | TIDAK_PUAS; note opsional. message_id harus jawaban BOT dari percakapan milik user login; vote kedua memperbarui rating (upsert per message_id). Agregat kepuasan tampil di dashboard admin."
+            "description": "Fix-list DROID.md: feedback puas/tidak puas sebagai BOOLEAN. rating = true (puas) | false (tidak puas); note opsional. message_id harus jawaban BOT dari percakapan milik user login; vote kedua memperbarui rating (upsert per message_id). Agregat kepuasan tampil di dashboard admin."
           }
         }
       ]
@@ -553,10 +553,10 @@
             "header": [],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-chat>\",\n  \"rating\": \"TIDAK_PUAS\",\n  \"note\": \"Jawaban kurang lengkap\"\n}"
+              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-chat>\",\n  \"rating\": false,\n  \"note\": \"Jawaban kurang lengkap\"\n}"
             },
             "url": "{{base_url}}/v1/mobile/feedback",
-            "description": "Fix-list DROID.md: feedback puas/tidak puas untuk Flutter. Aturan sama dengan POST /v1/chat/feedback (rating PUAS | TIDAK_PUAS, upsert per message_id)."
+            "description": "Fix-list DROID.md: feedback puas/tidak puas untuk Flutter. Aturan sama dengan POST /v1/chat/feedback (rating boolean — true = puas, false = tidak puas, upsert per message_id)."
           }
         }
       ]
@@ -972,10 +972,10 @@
             "header": [],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"message_id\": \"128\",\n  \"rating\": \"PUAS\",\n  \"note\": \"Jawabannya jelas dan cepat\"\n}"
+              "raw": "{\n  \"message_id\": \"128\",\n  \"rating\": true,\n  \"note\": \"Jawabannya jelas dan cepat\"\n}"
             },
             "url": "{{base_url}}/api/v1/mobile/chatbot/feedback",
-            "description": "Beri rating PUAS / TIDAK_PUAS pada jawaban asisten (api-mobile.md §3). Hanya jawaban asisten (BOT) yang terjawab boleh dinilai; vote kedua memperbarui rating (upsert per message_id)."
+            "description": "Beri rating puas/tidak puas (boolean true/false) pada jawaban asisten (api-mobile.md §3). Hanya jawaban asisten (BOT) yang terjawab boleh dinilai; vote kedua memperbarui rating (upsert per message_id)."
           },
           "response": [
             {
@@ -983,7 +983,7 @@
               "code": 200,
               "status": "OK",
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Feedback berhasil disimpan\",\n  \"data\": {\n    \"message_id\": 128,\n    \"rating\": \"PUAS\",\n    \"note\": \"Jawabannya jelas dan cepat\"\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Feedback berhasil disimpan\",\n  \"data\": {\n    \"message_id\": 128,\n    \"rating\": true,\n    \"note\": \"Jawabannya jelas dan cepat\"\n  }\n}"
             },
             {
               "name": "400 — message_id tidak valid",
@@ -993,11 +993,11 @@
               "body": "{\n  \"status\": \"error\",\n  \"message\": \"message_id tidak valid\",\n  \"data\": []\n}"
             },
             {
-              "name": "400 — Rating harus PUAS atau TIDAK_PUAS",
+              "name": "400 — Rating wajib boolean (true = puas, false = tidak puas)",
               "code": 400,
               "status": "Bad Request",
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Rating harus PUAS atau TIDAK_PUAS\",\n  \"data\": []\n}"
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Rating wajib boolean: true (puas) atau false (tidak puas)\",\n  \"data\": []\n}"
             },
             {
               "name": "400 — Hanya jawaban asisten yang boleh dinilai",

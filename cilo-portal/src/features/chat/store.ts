@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { getApiErrorMessage } from "@/lib/http";
 import { chatService } from "@/services/chat";
-import type { ChatMessage, FeedbackRating } from "@/types";
+import type { ChatMessage } from "@/types";
 import { generateId } from "@/utils/helpers";
 
 /**
@@ -61,14 +61,15 @@ interface ChatState {
    * stays silent for FEEDBACK_DELAY_MS.
    */
   feedbackPromptMessageId: string | null;
-  /** Already-submitted ratings (messageId -> rating), incl. from history. */
-  feedbackGiven: Record<string, FeedbackRating>;
+  /** Already-submitted ratings (messageId -> rating boolean, DROID.md
+   *  fix-list: true = puas, false = tidak puas), incl. from history. */
+  feedbackGiven: Record<string, boolean>;
   feedbackSubmitting: boolean;
   sendMessage: (question: string, image?: File | null) => Promise<void>;
   loadConversation: (id: string) => Promise<void>;
   loadOlderMessages: () => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
-  submitFeedback: (messageId: string, rating: FeedbackRating) => Promise<void>;
+  submitFeedback: (messageId: string, rating: boolean) => Promise<void>;
   dismissFeedback: () => void;
   resetConversation: () => void;
   clearError: () => void;
@@ -125,7 +126,9 @@ export const useChatStore = create<ChatState>()((set, get) => ({
             conversation_id: get().conversationId ?? undefined,
             message: text,
           });
-      const alreadyRated = get().feedbackGiven[reply.message_id];
+      // Boolean rating (DROID.md fix-list): false is a REAL vote — check
+      // for presence, not truthiness.
+      const alreadyRated = get().feedbackGiven[reply.message_id] !== undefined;
       set((state) => ({
         sending: false,
         conversationId: reply.conversation_id,
@@ -155,7 +158,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           // Skip when the state moved on (new conversation, deleted, rated).
           const current = get();
           if (
-            current.feedbackGiven[messageId] ||
+            current.feedbackGiven[messageId] !== undefined ||
             current.messages.every((message) => message.id !== messageId)
           ) {
             return;
@@ -181,10 +184,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       const result = await chatService.conversationDetail(id);
       clearFeedbackTimer();
       // DROID.md fix-list: replayed answers may already carry a stored
-      // feedback rating — those must never prompt again.
-      const rated: Record<string, FeedbackRating> = {};
+      // feedback rating — those must never prompt again (false counts).
+      const rated: Record<string, boolean> = {};
       for (const message of result.messages) {
-        if (message.feedback) {
+        if (message.feedback != null) {
           rated[message.id] = message.feedback;
         }
       }

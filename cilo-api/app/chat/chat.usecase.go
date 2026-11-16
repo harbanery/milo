@@ -9,6 +9,8 @@ import (
 	"io"
 	"math"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -32,15 +34,18 @@ const (
 	vectorSearchLimit = 6
 	faqSearchLimit    = 3
 	// contextChunkLimit caps how many above-threshold document chunks feed
-	// LLM-1's context (DROID.md fix-list: citation dokumen akurat). The
-	// response still carries exactly ONE citation â€” the best chunk
-	// (DROID.md chat items 1-2).
+	// LLM-1's context and become document citations (DROID.md fix-list:
+	// multi-source citations — the reply may cite several documents and
+	// FAQs at once; see selectRetrieval/buildCitations).
 	contextChunkLimit = 4
 	// keywordChunkScore is the nominal similarity of a keyword-rescued
 	// chunk that did not surface in the vector results (see
 	// keywordChunkMatch).
 	keywordChunkScore = 0.5
-	historyLimit      = 100
+	historyLimit = 100
+	// historyDefaultTitle is the history-list title of conversations outside
+	// the knowledge context (DROID.md fix-list: "Umum").
+	historyDefaultTitle = "Umum"
 	// detailWindow is the fixed message window of the cursor-paginated
 	// conversation detail (DROID.md item 2: 10 messages per load; the
 	// page/page_size params are taken out in favor of last_message_id).
@@ -854,43 +859,29 @@ func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer c
 	}
 }
 
-// selectRetrieval picks the retrieval result for an answer (DROID.md chat
-// items 1-2): the response carries exactly ONE citation â€” the best FAQ OR
-// the best document chunk, whichever scores higher. FAQ status drives
-// eligibility (item 1): AKTIF and PERLU_TINJAUAN FAQs are searched, so the
-// winning FAQ may be either status; NONAKTIF FAQs are never searched, which
-// leaves the citations coming fully from documents.
-//
-// DROID.md fix-list (citation dokumen akurat): on the document path LLM-1
-// receives up to contextChunkLimit above-threshold chunks as context â€” the
-// caller keeps only the best chunk as the citation. When the FAQ wins, its
-// answer is self-contained and the chunks stay out of the context.
+// selectRetrieval picks EVERY candidate that clears the threshold
+// (DROID.md fix-list: multi-source citations — FAQs and document chunks are
+// cited TOGETHER, no longer either/or): up to faqSearchLimit FAQs
+// (AKTIF/PERLU_TINJAUAN, NONAKTIF never searched) plus up to
+// contextChunkLimit document chunks, both best-first as ranked by the
+// searches. buildCitations then merges same-document chunks that share one
+// paragraph into a single citation.
 func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold float64) ([]VectorResult, []FaqVectorResult) {
-	var bestFAQ *FaqVectorResult
+	selectedFaqs := []FaqVectorResult{}
 	for i := range faqs {
+		if len(selectedFaqs) >= faqSearchLimit {
+			break
+		}
 		if faqs[i].Score*100 < threshold {
 			continue
 		}
 		if faqs[i].Status != entity.FaqActive && faqs[i].Status != entity.FaqNeedsReview {
 			continue
 		}
-		bestFAQ = &faqs[i]
-		break
-	}
-	var bestChunk *VectorResult
-	for i := range chunks {
-		if chunks[i].Score*100 >= threshold {
-			bestChunk = &chunks[i]
-			break
-		}
+		selectedFaqs = append(selectedFaqs, faqs[i])
 	}
 
-	selectedFaqs := []FaqVectorResult{}
 	selectedChunks := []VectorResult{}
-	if bestFAQ != nil && (bestChunk == nil || bestFAQ.Score >= bestChunk.Score) {
-		selectedFaqs = append(selectedFaqs, *bestFAQ)
-		return selectedChunks, selectedFaqs
-	}
 	for i := range chunks {
 		if len(selectedChunks) >= contextChunkLimit {
 			break
@@ -1026,9 +1017,8 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		}
 	}
 
-	// DROID.md chat items 1-2: exactly ONE citation â€” the best-scoring FAQ
-	// (AKTIF/PERLU_TINJAUAN) or the best document chunk; see
-	// selectRetrieval.
+	// DROID.md fix-list (multi-source citations): every FAQ and document
+	// chunk above the threshold is cited together; see selectRetrieval.
 	matchedChunks, matchedFaqs := selectRetrieval(chunks, faqs, threshold)
 
 	// DROID.md fix-list (citation dokumen belum akurat): bila kemiripan
@@ -1067,35 +1057,16 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		return u.buildRefusedAnswer(gen.Text, confidence, gen.TokensIn, gen.TokensOut), nil
 	}
 
-	// Exactly ONE citation even though the context may hold several chunks
-	// (DROID.md chat items 1-2): the best chunk plus the winning FAQ (at
-	// most one of them).
-	citations := make([]CitationData, 0, 2)
-	if len(matchedChunks) > 0 {
-		chunk := matchedChunks[0]
-		citations = append(citations, CitationData{
-			SourceType:      "document",
-			SourceID:        chunk.ID.String(),
-			DocumentTitle:   chunk.DocumentTitle,
-			DocumentVersion: chunk.DocumentVersion,
-			PageNumber:      chunk.PageNumber,
-			Bab:             chunk.Bab,
-			Pasal:           chunk.Pasal,
-			Title:           chunk.DocumentTitle,
-			Snippet:         helper.Truncate(chunk.Content, 300),
-			URL:             chunk.DocumentURL,
-			Score:           chunk.Score,
-		})
-	}
-	for _, faq := range matchedFaqs {
-		citations = append(citations, CitationData{
-			SourceType: "faq",
-			SourceID:   faq.ID.String(),
-			Title:      faq.Question,
-			Snippet:    helper.Truncate(faq.Answer, 300),
-			Score:      faq.Score,
-		})
-	}
+	// DROID.md fix-list (multi-source citations): the reply cites FAQs and
+	// document chunks together; same-document chunks of one paragraph merge
+	// into a single citation, and FAQs of a different category than the
+	// discussed context stay hidden (buildCitations).
+	discussedCategory := firstCategoryID(matchedChunks, matchedFaqs)
+	citations, sourceMap := buildCitations(matchedChunks, matchedFaqs, discussedCategory)
+	// DROID.md fix-list (nomor sitasi): the [n] markers LLM-1 copied from
+	// the prompt sources must match the FINAL citation list — merges and
+	// hidden FAQs renumber them (a single citation never shows "[1, 2, 4]").
+	gen.Text = renumberCitationMarkers(gen.Text, sourceMap, len(matchedChunks)+len(matchedFaqs))
 
 	source := entity.SourceFAQ
 	if len(matchedChunks) > 0 {
@@ -1118,8 +1089,9 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		Bubbles:    bubbles,
 		Citations:  citations,
 		// Discussed category of the cited context (DROID.md fix-list:
-		// history title = kategori yang sedang dibahas).
-		CategoryID: firstCategoryID(matchedChunks, matchedFaqs),
+		// history title = kategori yang sedang dibahas) — also the anchor
+		// that filters cross-category FAQ citations.
+		CategoryID: discussedCategory,
 		// Token usage of this LLM-1 call (DROID.md chat flow step 5).
 		TokensIn:  gen.TokensIn,
 		TokensOut: gen.TokensOut,
@@ -1165,8 +1137,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 			} else {
 				faqs = results
 			}
-			// Same selection rules as the text path (DROID.md chat items
-			// 1-2: exactly ONE citation â€” the best FAQ or the best chunk).
+			// Same multi-source selection rules as the text path (DROID.md
+			// fix-list: FAQs and chunks above the threshold are cited
+			// together).
 			matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
 			// DROID.md fix-list (citation dokumen belum akurat): the
 			// keyword rescue applies to the image path too.
@@ -1201,35 +1174,15 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		return u.buildRefusedAnswer(gen.Text, bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
 	}
 
-	// Exactly ONE citation even though the context may hold several chunks
-	// (DROID.md chat items 1-2): the best chunk plus the winning FAQ (at
-	// most one of them).
-	citations := make([]CitationData, 0, 2)
-	if len(matchedChunks) > 0 {
-		chunk := matchedChunks[0]
-		citations = append(citations, CitationData{
-			SourceType:      "document",
-			SourceID:        chunk.ID.String(),
-			DocumentTitle:   chunk.DocumentTitle,
-			DocumentVersion: chunk.DocumentVersion,
-			PageNumber:      chunk.PageNumber,
-			Bab:             chunk.Bab,
-			Pasal:           chunk.Pasal,
-			Title:           chunk.DocumentTitle,
-			Snippet:         helper.Truncate(chunk.Content, 300),
-			URL:             chunk.DocumentURL,
-			Score:           chunk.Score,
-		})
-	}
-	for _, faq := range matchedFaqs {
-		citations = append(citations, CitationData{
-			SourceType: "faq",
-			SourceID:   faq.ID.String(),
-			Title:      faq.Question,
-			Snippet:    helper.Truncate(faq.Answer, 300),
-			Score:      faq.Score,
-		})
-	}
+	// DROID.md fix-list (multi-source citations): the reply cites FAQs and
+	// document chunks together; same-document chunks of one paragraph merge
+	// into a single citation, and FAQs of a different category than the
+	// discussed context stay hidden (buildCitations).
+	discussedCategory := firstCategoryID(matchedChunks, matchedFaqs)
+	citations, sourceMap := buildCitations(matchedChunks, matchedFaqs, discussedCategory)
+	// DROID.md fix-list (nomor sitasi): keep the [n] markers in sync with
+	// the final citation list, exactly like the text path.
+	gen.Text = renumberCitationMarkers(gen.Text, sourceMap, len(matchedChunks)+len(matchedFaqs))
 
 	source := entity.SourceRAG
 	if len(matchedFaqs) > 0 && len(matchedChunks) == 0 {
@@ -1249,8 +1202,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		Bubbles:    bubbles,
 		Citations:  citations,
 		// Discussed category of the cited context (DROID.md fix-list:
-		// history title = kategori yang sedang dibahas).
-		CategoryID: firstCategoryID(matchedChunks, matchedFaqs),
+		// history title = kategori yang sedang dibahas) — also the anchor
+		// that filters cross-category FAQ citations.
+		CategoryID: discussedCategory,
 		// Token usage of this multimodal LLM-1 call (DROID.md chat flow
 		// step 5).
 		TokensIn:  gen.TokensIn,
@@ -1661,6 +1615,183 @@ func bestConfidence(chunks []VectorResult, faqs []FaqVectorResult) float64 {
 	return math.Round(best*100) / 100
 }
 
+// paragraphKey identifies the paragraph a chunk belongs to inside its
+// document (merge key of buildCitations): same page/bab/pasal = one
+// paragraph, a different page/bab/pasal = a different paragraph.
+type paragraphKey struct {
+	documentID uuid.UUID
+	pageNumber int
+	bab        string
+	pasal      string
+}
+
+// buildCitations assembles the answer citations (DROID.md fix-list:
+// multi-source citations — a reply may cite FAQs AND document chunks at
+// once). Chunks of the SAME document merge into ONE citation while they
+// share one paragraph (same page/bab/pasal) and split into SEPARATE
+// citations once they come from different paragraphs; each matched FAQ is
+// its own citation. Document citations come first (mirroring the
+// [Sumber n] numbering of buildPrompt), FAQs after.
+//
+// DROID.md fix-list: an FAQ from a DIFFERENT category than the discussed
+// context (anchorCategory = category of the best matched chunk/FAQ) is NOT
+// displayed — out-of-context FAQs are already gone via the threshold, this
+// drops the cross-category ones from the citation chips.
+//
+// The second return value maps every PROMPT source number (buildPrompt
+// numbers chunks 1..len(chunks) then FAQs after) to its FINAL citation
+// position (1-based; 0 = the source produced no displayed citation, e.g. a
+// merged duplicate chunk or a hidden FAQ). renumberCitationMarkers uses it
+// so the [n] markers inside the answer text always match the citation list.
+func buildCitations(chunks []VectorResult, faqs []FaqVectorResult, anchorCategory *uuid.UUID) ([]CitationData, map[int]int) {
+	type documentCitation struct {
+		first    VectorResult // title/version/url/page/bab/pasal template
+		contents []string     // raw contents of the merged chunks
+		score    float64      // best similarity within the paragraph
+	}
+
+	order := []paragraphKey{}
+	merged := map[paragraphKey]*documentCitation{}
+	position := map[paragraphKey]int{} // paragraph -> 1-based citation index
+	sourceMap := map[int]int{}
+	for _, chunk := range chunks {
+		key := paragraphKey{chunk.DocumentID, chunk.PageNumber, chunk.Bab, chunk.Pasal}
+		if existing, seen := merged[key]; seen {
+			existing.contents = append(existing.contents, strings.TrimSpace(chunk.Content))
+			if chunk.Score > existing.score {
+				existing.score = chunk.Score
+			}
+			sourceMap[len(sourceMap)+1] = position[key]
+			continue
+		}
+		merged[key] = &documentCitation{
+			first:    chunk,
+			contents: []string{strings.TrimSpace(chunk.Content)},
+			score:    chunk.Score,
+		}
+		order = append(order, key)
+		position[key] = len(order)
+		sourceMap[len(sourceMap)+1] = len(order)
+	}
+
+	citations := make([]CitationData, 0, len(order)+len(faqs))
+	for _, key := range order {
+		group := merged[key]
+		citations = append(citations, CitationData{
+			SourceType:      "document",
+			SourceID:        group.first.ID.String(),
+			DocumentTitle:   group.first.DocumentTitle,
+			DocumentVersion: group.first.DocumentVersion,
+			PageNumber:      group.first.PageNumber,
+			Bab:             group.first.Bab,
+			Pasal:           group.first.Pasal,
+			Title:           group.first.DocumentTitle,
+			Snippet:         helper.Truncate(strings.Join(group.contents, " "), 300),
+			URL:             group.first.DocumentURL,
+			Score:           group.score,
+		})
+	}
+	faqCitations := 0
+	for _, faq := range faqs {
+		// DROID.md fix-list: an FAQ of a different category than the
+		// discussed context is NOT displayed. Uncategorised FAQs (nil) and
+		// a missing anchor cannot be "beda kategori", so they stay.
+		if anchorCategory != nil && faq.CategoryID != nil && *faq.CategoryID != *anchorCategory {
+			sourceMap[len(sourceMap)+1] = 0
+			continue
+		}
+		faqCitations++
+		citations = append(citations, CitationData{
+			SourceType: "faq",
+			SourceID:   faq.ID.String(),
+			Title:      faq.Question,
+			Snippet:    helper.Truncate(faq.Answer, 300),
+			Score:      faq.Score,
+		})
+		sourceMap[len(sourceMap)+1] = len(order) + faqCitations
+	}
+	return citations, sourceMap
+}
+
+// citationMarkerRegex matches an optional leading space plus a bracketed
+// list of digits/commas/dashes — the shape of the [Sumber n] markers LLM-1
+// is told to use ("[1]", "[1, 2]", "[1-3]"). renumberCitationMarkers
+// validates the numbers before touching anything, so unrelated brackets
+// (dates, legal cites) survive.
+var citationMarkerRegex = regexp.MustCompile(` ?\[[0-9][0-9,\- ]*\]`)
+
+// renumberCitationMarkers rewrites the LLM answer's source markers so they
+// match the FINAL citation list (DROID.md fix-list: "nomor sitasi disesuaikan
+// dari jumlah sitasinya"): merging same-paragraph chunks into one citation
+// and hiding cross-category FAQs shrink the list, and a reply with a single
+// citation must not carry "[1, 2, 4]". sourceMap comes from buildCitations;
+// maxSource is the prompt's source count (len(chunks)+len(faqs)). Markers
+// whose numbers fall outside 1..maxSource are left untouched (e.g. a year
+// like "[2026]"), and a marker whose every source was dropped is removed
+// together with its leading space.
+func renumberCitationMarkers(text string, sourceMap map[int]int, maxSource int) string {
+	if len(sourceMap) == 0 || !strings.Contains(text, "[") {
+		return text
+	}
+	return citationMarkerRegex.ReplaceAllStringFunc(text, func(match string) string {
+		prefix := ""
+		body := match
+		if body[0] == ' ' {
+			prefix, body = " ", body[1:]
+		}
+		numbers := []int{}
+		for _, part := range strings.Split(strings.TrimSpace(body[1:len(body)-1]), ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				return match
+			}
+			from, to := 0, 0
+			if dash := strings.Index(part, "-"); dash > 0 {
+				lo, loErr := strconv.Atoi(strings.TrimSpace(part[:dash]))
+				hi, hiErr := strconv.Atoi(strings.TrimSpace(part[dash+1:]))
+				if loErr != nil || hiErr != nil {
+					return match
+				}
+				from, to = lo, hi
+			} else {
+				n, err := strconv.Atoi(part)
+				if err != nil {
+					return match
+				}
+				from, to = n, n
+			}
+			// Anything outside the prompt's source range is not a citation
+			// marker — keep it verbatim.
+			if from < 1 || to < from || to > maxSource {
+				return match
+			}
+			for n := from; n <= to; n++ {
+				numbers = append(numbers, n)
+			}
+		}
+
+		mapped := []int{}
+		seen := map[int]bool{}
+		for _, n := range numbers {
+			target, known := sourceMap[n]
+			if !known || target == 0 || seen[target] {
+				continue
+			}
+			seen[target] = true
+			mapped = append(mapped, target)
+		}
+		if len(mapped) == 0 {
+			return "" // every referenced source is invisible — drop the marker
+		}
+		sort.Ints(mapped)
+		labels := make([]string, len(mapped))
+		for i, target := range mapped {
+			labels[i] = strconv.Itoa(target)
+		}
+		return prefix + "[" + strings.Join(labels, ", ") + "]"
+	})
+}
+
 // toCitations converts the answer citations into message_citations rows
 // (DROID.md: chunk_id for documents, faq_id for FAQs, position for ordering).
 func (u *chatUseCase) toCitations(messageID uuid.UUID, answer cachedAnswer) []entity.MessageCitation {
@@ -1844,8 +1975,13 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		if conversation.CategoryID != nil {
 			title = categoryNameByID(*conversation.CategoryID)
 		}
-		if title == "" && opening.QuickChatCategoryName != nil {
-			title = *opening.QuickChatCategoryName
+		// DROID.md fix-list: the history title is the discussed knowledge
+		// category (conversations.category_id, set by the latest cited
+		// answer). A conversation outside the knowledge context (fallbacks,
+		// unanswered, or a bare category-chip pick without any cited reply)
+		// is simply titled "Umum" — no quick-chat tag or question echo.
+		if title == "" {
+			title = historyDefaultTitle
 		}
 
 		message := strings.TrimSpace(conversation.Topic)
@@ -1861,14 +1997,12 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		if message == "" {
 			// Nothing substantive yet (e.g. the user only picked a category
 			// chip): describe the discussion without echoing the category.
-			if title != "" {
+			// An "Umum" title must not produce "Pembahasan umum seputar Umum".
+			if title != historyDefaultTitle {
 				message = "Pembahasan umum seputar " + title
 			} else {
 				message = "Percakapan layanan kepegawaian"
 			}
-		}
-		if title == "" {
-			title = helper.Truncate(message, 60)
 		}
 
 		items = append(items, ChatHistoryItem{
@@ -2016,9 +2150,11 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		if message.Sender == entity.SenderBot && message.Unanswered {
 			messageCitations = []CitationData{}
 		}
-		messageFeedback := ""
+		// DROID.md fix-list: rating is a boolean (true = puas); the pointer
+		// stays nil for unrated answers so the prompt may still appear.
+		var messageFeedback *bool
 		if feedback, rated := feedbacks[message.ID]; rated {
-			messageFeedback = feedback.Rating
+			messageFeedback = &feedback.Rating
 		}
 		items = append(items, MessageItem{
 			ID:         message.ID,
@@ -2152,11 +2288,14 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
 	}
-	rating := strings.ToUpper(strings.TrimSpace(request.Rating))
-	if !entity.IsValidFeedbackRating(rating) {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Rating harus PUAS atau TIDAK_PUAS"))).Warn("")
-		return fiber.NewError(fiber.StatusBadRequest, "Rating harus PUAS atau TIDAK_PUAS")
+	// DROID.md fix-list: rating is a BOOLEAN — true = puas, false = tidak
+	// puas (never a string enum). The required validator already rejects a
+	// missing field; this keeps the error copy explicit.
+	if request.Rating == nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Rating wajib boolean: true (puas) atau false (tidak puas)"))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "Rating wajib boolean: true (puas) atau false (tidak puas)")
 	}
+	rating := *request.Rating
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
 		"user_id":    user.ID,
 		"message_id": request.MessageID,

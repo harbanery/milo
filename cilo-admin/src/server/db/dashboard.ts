@@ -65,14 +65,16 @@ export async function getMetrics(): Promise<DashboardData> {
     if (row.status === "AKTIF") metrics.active_faqs = Number(row.total);
   }
 
-  // Feedback satisfaction (DROID.md fix-list).
-  const feedbackRows = await query<{ rating: string; total: string }>(
-    `SELECT rating, COUNT(*) AS total FROM cilo.feedbacks GROUP BY rating`
+  // Feedback satisfaction (DROID.md fix-list: rating is a BOOLEAN —
+  // true = puas, false = tidak puas).
+  const feedbackRows = await query<{ helpful: string; not_helpful: string; total: string }>(
+    `SELECT COUNT(*) FILTER (WHERE rating) AS helpful, COUNT(*) FILTER (WHERE NOT rating) AS not_helpful, COUNT(*) AS total FROM cilo.feedbacks`
   );
-  for (const row of feedbackRows.rows) {
-    metrics.feedback_total += Number(row.total);
-    if (row.rating === "PUAS") metrics.feedback_helpful += Number(row.total);
-    else metrics.feedback_not_helpful += Number(row.total);
+  const feedbackRow = feedbackRows.rows[0];
+  if (feedbackRow) {
+    metrics.feedback_helpful = Number(feedbackRow.helpful);
+    metrics.feedback_not_helpful = Number(feedbackRow.not_helpful);
+    metrics.feedback_total = Number(feedbackRow.total);
   }
   if (metrics.feedback_total > 0) {
     metrics.feedback_rate = (metrics.feedback_helpful / metrics.feedback_total) * 100;

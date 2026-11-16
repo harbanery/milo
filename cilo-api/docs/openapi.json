@@ -476,7 +476,7 @@
       },
       "FeedbackRequest": {
         "type": "object",
-        "description": "Nilai jawaban BOT puas/tidak puas (fix-list DROID.md). Hanya pesan BOT milik percakapan requester yang boleh dinilai; vote kedua mengubah rating (upsert per message_id).",
+        "description": "Nilai jawaban BOT puas/tidak puas sebagai BOOLEAN (fix-list DROID.md: true = puas, false = tidak puas — bukan string enum). Hanya pesan BOT milik percakapan requester yang boleh dinilai; vote kedua mengubah rating (upsert per message_id).",
         "required": [
           "message_id",
           "rating"
@@ -488,11 +488,8 @@
             "description": "id jawaban BOT yang dinilai"
           },
           "rating": {
-            "type": "string",
-            "enum": [
-              "PUAS",
-              "TIDAK_PUAS"
-            ]
+            "type": "boolean",
+            "description": "true = puas, false = tidak puas"
           },
           "note": {
             "type": "string",
@@ -508,11 +505,8 @@
             "format": "uuid"
           },
           "rating": {
-            "type": "string",
-            "enum": [
-              "PUAS",
-              "TIDAK_PUAS"
-            ]
+            "type": "boolean",
+            "description": "true = puas, false = tidak puas"
           },
           "note": {
             "type": "string"
@@ -1133,7 +1127,7 @@
         "tags": [
           "Portal"
         ],
-        "summary": "Nilai jawaban BOT puas/tidak puas (PUAS | TIDAK_PUAS)",
+        "summary": "Nilai jawaban BOT puas/tidak puas (boolean: true | false)",
         "description": "Fix-list DROID.md: fitur feedback. Satu baris per pesan BOT — vote kedua memperbarui rating (upsert). Agregat kepuasan tampil di dashboard admin. Hanya jawaban asisten DARI PERCAKAPAN MILIK REQUESTER yang boleh dinilai, dan hanya jawaban yang TERJAWAB (flag LLM yes / unanswered=false) — jawaban fallback/penolakan ditolak 400.",
         "security": [
           {
@@ -1167,7 +1161,7 @@
             }
           },
           "400": {
-            "description": "Rating harus PUAS/TIDAK_PUAS, message_id tidak valid, atau pesan bukan jawaban BOT"
+            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, atau pesan bukan jawaban BOT"
           },
           "404": {
             "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"
@@ -1181,7 +1175,7 @@
           "Portal"
         ],
         "summary": "Riwayat percakapan user login (terpaginasi untuk infinite scroll)",
-        "description": "Query `page` (1-based); page_size bukan param — dari system_settings via cache Redis (fix-list DROID.md). data = {\"conversations\": [...], \"meta\": {page, page_size, total, total_pages}}. Tiap baris: {id, code, title, message, status, last_message_at, message_count} — fix-list riwayat: `title` = kategori yang sedang dibahas (kategori pengetahuan dari sitasi jawaban terakhir; fallback kategori quick chat pembuka), `message` = pembahasan awal BUKAN nama kategori (label topik LLM-1 di conversations.topic; fallback pertanyaan quick chat pembuka / teks pengguna pertama yang bukan pilihan kategori).",
+        "description": "Query `page` (1-based); page_size bukan param — dari system_settings via cache Redis (fix-list DROID.md). data = {\"conversations\": [...], \"meta\": {page, page_size, total, total_pages}}. Tiap baris: {id, code, title, message, status, last_message_at, message_count} — fix-list riwayat: `title` = kategori yang sedang dibahas (kategori pengetahuan dari sitasi jawaban terakhir; di luar konteks → \"Umum\"), `message` = pembahasan awal BUKAN nama kategori (label topik LLM-1 di conversations.topic; fallback pertanyaan quick chat pembuka / teks pengguna pertama yang bukan pilihan kategori).",
         "security": [
           {
             "userBearer": []
@@ -1423,7 +1417,7 @@
             }
           },
           "400": {
-            "description": "Rating harus PUAS/TIDAK_PUAS, message_id tidak valid, atau pesan bukan jawaban BOT"
+            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, atau pesan bukan jawaban BOT"
           },
           "404": {
             "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"
@@ -1927,7 +1921,7 @@
           "Mobile (Campion)"
         ],
         "summary": "Nilai jawaban BOT (path kanonik api-mobile.md)",
-        "description": "Body & aturan sama dengan POST /v1/chat/feedback (upsert per message_id; rating PUAS | TIDAK_PUAS).",
+        "description": "Body & aturan sama dengan POST /v1/chat/feedback (upsert per message_id; rating boolean — true = puas, false = tidak puas).",
         "security": [
           {
             "userBearer": []
@@ -1971,7 +1965,7 @@
                       "message": "Feedback berhasil disimpan",
                       "data": {
                         "message_id": "128",
-                        "rating": "PUAS",
+                        "rating": true,
                         "note": "Jawabannya jelas dan cepat"
                       }
                     }
@@ -2005,7 +1999,7 @@
                   "rating": {
                     "value": {
                       "status": "error",
-                      "message": "Rating harus PUAS atau TIDAK_PUAS",
+                      "message": "Rating wajib boolean: true (puas) atau false (tidak puas)",
                       "data": []
                     }
                   },

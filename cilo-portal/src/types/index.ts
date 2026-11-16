@@ -49,20 +49,18 @@ export interface SsoDevPayload {
 export type MessageSender = "USER" | "BOT";
 
 /**
- * DROID.md fix-list: feedback rating of a bot answer — bermanfaat
- * (PUAS) atau tidak puas (TIDAK_PUAS).
+ * DROID.md fix-list: feedback rating of a bot answer is a BOOLEAN —
+ * true = puas, false = tidak puas (bukan string enum).
  */
-export type FeedbackRating = "PUAS" | "TIDAK_PUAS";
-
 export interface FeedbackPayload {
   message_id: string;
-  rating: FeedbackRating;
+  rating: boolean;
   note?: string;
 }
 
 export interface FeedbackResult {
   message_id: string;
-  rating: FeedbackRating;
+  rating: boolean;
   note?: string;
 }
 
@@ -122,8 +120,9 @@ export interface ChatMessage {
    *  conversations item 2); its id is the nil UUID. */
   is_welcome?: boolean;
   /** Stored feedback rating of this BOT answer (DROID.md fix-list) — set
-   *  means already voted, so the prompt must not re-appear. */
-  feedback?: FeedbackRating | null;
+   *  (true ATAU false) means already voted, so the prompt must not
+   *  re-appear. */
+  feedback?: boolean | null;
   bubbles?: Bubble[];
   citations?: Citation[];
   created_at?: string;

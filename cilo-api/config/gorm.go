@@ -127,6 +127,26 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 	}
 
 	targets := knownTables()
+
+	// Feedback rating became a boolean (DROID.md fix-list: puas = true,
+	// tidak puas = false; older dev rows stored the varchar PUAS/TIDAK_PUAS,
+	// even older BERGUNA/TIDAK_BERGUNA). Postgres cannot cast varchar to
+	// boolean automatically and AutoMigrate never supplies a USING clause,
+	// so convert the column BEFORE AutoMigrate while it is still text.
+	if db.Migrator().HasTable("cilo.feedbacks") {
+		var ratingType string
+		if err := db.Raw(`SELECT data_type FROM information_schema.columns
+			WHERE table_schema = 'cilo' AND table_name = 'feedbacks' AND column_name = 'rating'`).
+			Scan(&ratingType).Error; err != nil {
+			fmt.Printf("could not inspect feedbacks.rating type: %v\n", err)
+		} else if ratingType == "character varying" || ratingType == "varchar" || ratingType == "text" {
+			if err := db.Exec(`ALTER TABLE cilo.feedbacks ALTER COLUMN rating TYPE boolean
+				USING CASE UPPER(btrim(rating)) WHEN 'PUAS' THEN true WHEN 'BERGUNA' THEN true ELSE false END`).Error; err != nil {
+				fmt.Printf("could not convert feedbacks.rating to boolean: %v\n", err)
+			}
+		}
+	}
+
 	if err := db.AutoMigrate(targets...); err != nil {
 		log.Fatalf("failed to migrate database: %v", err)
 	}
@@ -142,16 +162,8 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		fmt.Printf("could not create faqs hnsw index: %v\n", err)
 	}
 
-	// Feedback rating values were renamed (DROID.md fix-list: rating puas /
-	// tidak puas): normalize rows still stored with the old wording.
-	for _, normalize := range []string{
-		`UPDATE cilo.feedbacks SET rating = 'PUAS' WHERE rating = 'BERGUNA'`,
-		`UPDATE cilo.feedbacks SET rating = 'TIDAK_PUAS' WHERE rating = 'TIDAK_BERGUNA'`,
-	} {
-		if err := db.Exec(normalize).Error; err != nil {
-			fmt.Printf("could not normalize feedback rating values: %v\n", err)
-		}
-	}
+	// (Legacy feedback wordings BERGUNA/TIDAK_BERGUNA and the varchar
+	// PUAS/TIDAK_PUAS enum are normalized by the boolean conversion above.)
 	// Legacy full unique indexes created by earlier AutoMigrate runs (entity
 	// tags) include empty strings, so two rows with nik=''/code='' collide
 	// (SSO dev users have no NIK). Uniqueness is enforced by the partial

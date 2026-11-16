@@ -86,9 +86,9 @@ export const chatService = {
   },
 
   /**
-   * POST /v1/chat/feedback — rate a bot answer bermanfaat/tidak bermanfaat
-   * (DROID.md fix-list: the aggregated kepuasan shows on the admin
-   * dashboard).
+   * POST /v1/chat/feedback — rate a bot answer puas/tidak puas
+   * (DROID.md fix-list: boolean rating — true = puas, false = tidak
+   * puas; the aggregated kepuasan shows on the admin dashboard).
    */
   sendFeedback(payload: FeedbackPayload) {
     return unwrap(
