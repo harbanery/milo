@@ -33,7 +33,7 @@ func TestBuildCitationsMergesSameParagraphChunks(t *testing.T) {
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Batas pengajuan adalah 14 hari kerja.", 0.79),
 	}
 
-	citations, sourceMap := buildCitations(chunks, nil, nil)
+	citations, sourceMap := buildCitations(chunks, nil)
 
 	if len(citations) != 1 {
 		t.Fatalf("same-paragraph chunks must merge into 1 citation, got %d", len(citations))
@@ -66,7 +66,7 @@ func TestBuildCitationsSplitsDifferentParagraphs(t *testing.T) {
 		chunkResult(documentID, 15, "Bab V", "Pasal 2", "Cuti tahunan diberikan 12 hari.", 0.77),
 	}
 
-	citations, _ := buildCitations(chunks, nil, nil)
+	citations, _ := buildCitations(chunks, nil)
 
 	if len(citations) != 2 {
 		t.Fatalf("different-paragraph chunks must stay separate, got %d citations", len(citations))
@@ -80,64 +80,31 @@ func TestBuildCitationsSplitsDifferentParagraphs(t *testing.T) {
 	}
 }
 
-// DROID.md fix-list: multi-source citations — FAQs and document chunks are
-// cited together; each FAQ stays its own citation after the documents.
+// DROID.md fix-list: FAQ knowledge stays OUT of the citations — an FAQ
+// shows up in the chat text bubble only; the citation list carries
+// DOCUMENT citations alone.
 func TestBuildCitationsMixesFAQAndDocuments(t *testing.T) {
 	documentID := uuid.New()
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Klaim kesehatan wajib menyertakan kuitansi asli.", 0.82),
 	}
 	faqs := []FaqVectorResult{
-		{Faq: entity.Faq{Question: "Bagaimana prosedur klaim?", Answer: "Serahkan kuitansi ke HR."}, Score: 0.91},
-		{Faq: entity.Faq{Question: "Berapa batas pengajuan?", Answer: "14 hari kerja."}, Score: 0.74},
+		{Faq: entity.Faq{Question: "Bagaimana prosedur klaim?", Answer: "Serahkan kuitansi ke HR.", Status: entity.FaqActive}, Score: 0.91},
+		{Faq: entity.Faq{Question: "Berapa batas pengajuan?", Answer: "14 hari kerja.", Status: entity.FaqNeedsReview}, Score: 0.74},
 	}
 
-	// No anchor category: uncategorised FAQs stay visible.
-	citations, _ := buildCitations(chunks, faqs, nil)
+	citations, _ := buildCitations(chunks, nil)
 
-	if len(citations) != 3 {
-		t.Fatalf("expected 1 document + 2 FAQ citations, got %d", len(citations))
+	if len(citations) != 1 {
+		t.Fatalf("expected the 1 document citation only, got %d", len(citations))
 	}
 	if citations[0].SourceType != "document" {
-		t.Fatalf("document citation must come first, got %q", citations[0].SourceType)
+		t.Fatalf("citations must be documents only, got %q", citations[0].SourceType)
 	}
-	if citations[1].SourceType != "faq" || citations[2].SourceType != "faq" {
-		t.Fatalf("FAQ citations must follow the documents, got %q and %q",
-			citations[1].SourceType, citations[2].SourceType)
-	}
-	if citations[1].Title != "Bagaimana prosedur klaim?" {
-		t.Fatalf("FAQ citation title must be the question, got %q", citations[1].Title)
-	}
-}
-
-// DROID.md fix-list: an FAQ from a DIFFERENT category than the discussed
-// context must NOT be displayed; same-category and uncategorised FAQs stay.
-func TestBuildCitationsHidesCrossCategoryFAQs(t *testing.T) {
-	anchor := uuid.New()
-	other := uuid.New()
-	categoryOf := func(id uuid.UUID) *uuid.UUID { return &id }
-	chunks := []VectorResult{
-		{CategoryID: categoryOf(anchor), Score: 0.82},
-	}
-	faqs := []FaqVectorResult{
-		{Faq: entity.Faq{Question: "FAQ satu kategori", Answer: "a", CategoryID: categoryOf(anchor)}, Score: 0.88},
-		{Faq: entity.Faq{Question: "FAQ beda kategori", Answer: "b", CategoryID: categoryOf(other)}, Score: 0.85},
-		{Faq: entity.Faq{Question: "FAQ tanpa kategori", Answer: "c"}, Score: 0.80},
-	}
-
-	citations, _ := buildCitations(chunks, faqs, categoryOf(anchor))
-
-	if len(citations) != 3 {
-		t.Fatalf("expected 1 document + 2 FAQ citations (cross-category hidden), got %d", len(citations))
-	}
-	for _, citation := range citations {
-		if citation.Title == "FAQ beda kategori" {
-			t.Fatal("cross-category FAQ citation must not be displayed")
+	for _, faq := range faqs {
+		if citations[0].Title == faq.Question {
+			t.Fatal("FAQ must never reach a citation")
 		}
-	}
-	if citations[1].Title != "FAQ satu kategori" || citations[2].Title != "FAQ tanpa kategori" {
-		t.Fatalf("same-category and uncategorised FAQs must stay, got %q and %q",
-			citations[1].Title, citations[2].Title)
 	}
 }
 
@@ -166,27 +133,33 @@ func TestSelectRetrievalKeepsFAQsAndChunksTogether(t *testing.T) {
 }
 
 // DROID.md fix-list: the [n] markers in the answer text must match the FINAL
-// citation count - merges and hidden FAQs renumber the prompt sources, so a
-// single-citation reply must not carry "[1, 2, 4]".
+// document citation count - merges and hidden chunks renumber the prompt
+// sources, so a single-citation reply must not carry "[1, 2, 4]".
 func TestRenumberCitationMarkersSingleCitation(t *testing.T) {
 	documentID := uuid.New()
+	anchor := uuid.New()
+	other := uuid.New()
+	categoryOf := func(id uuid.UUID) *uuid.UUID { return &id }
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "a", 0.82),
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "b", 0.79),
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "c", 0.77),
 	}
-	anchor := uuid.New()
-	other := uuid.New()
-	faqs := []FaqVectorResult{
-		{Faq: entity.Faq{Question: "FAQ beda kategori", Answer: "x", CategoryID: &other}, Score: 0.9},
+	for i := range chunks {
+		chunks[i].CategoryID = categoryOf(anchor)
 	}
+	// The 4th prompt source is a cross-category chunk: hidden from the
+	// citations.
+	offTopic := chunkResult(uuid.New(), 3, "Bab I", "Pasal 1", "d", 0.76)
+	offTopic.CategoryID = categoryOf(other)
+	chunks = append(chunks, offTopic)
 
-	citations, sourceMap := buildCitations(chunks, faqs, &anchor)
+	citations, sourceMap := buildCitations(chunks, categoryOf(anchor))
 	if len(citations) != 1 {
 		t.Fatalf("expected the merged paragraph as the only citation, got %d", len(citations))
 	}
 
-	got := renumberCitationMarkers("Jawaban [1, 2, 4] dan [3] serta tahun [2026] tetap.", sourceMap, len(chunks)+len(faqs))
+	got := renumberCitationMarkers("Jawaban [1, 2, 4] dan [3] serta tahun [2026] tetap.", sourceMap, len(chunks))
 	want := "Jawaban [1] dan [1] serta tahun [2026] tetap."
 	if got != want {
 		t.Fatalf("renumbered text mismatch:\n got %q\nwant %q", got, want)
@@ -197,33 +170,131 @@ func TestRenumberCitationMarkersSingleCitation(t *testing.T) {
 // out-of-range brackets (legal cites, years) stay verbatim.
 func TestRenumberCitationMarkersMixedSources(t *testing.T) {
 	documentID := uuid.New()
+	anchor := uuid.New()
+	other := uuid.New()
+	categoryOf := func(id uuid.UUID) *uuid.UUID { return &id }
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "a", 0.82),
 		chunkResult(documentID, 15, "Bab V", "Pasal 2", "b", 0.77),
 	}
-	anchor := uuid.New()
-	other := uuid.New()
-	faqs := []FaqVectorResult{
-		{Faq: entity.Faq{Question: "FAQ satu kategori", Answer: "x", CategoryID: &anchor}, Score: 0.9},
-		{Faq: entity.Faq{Question: "FAQ beda kategori", Answer: "y", CategoryID: &other}, Score: 0.85},
+	for i := range chunks {
+		chunks[i].CategoryID = categoryOf(anchor)
 	}
+	// The 3rd prompt source is a cross-category chunk: hidden.
+	offTopic := chunkResult(uuid.New(), 3, "Bab I", "Pasal 1", "c", 0.76)
+	offTopic.CategoryID = categoryOf(other)
+	chunks = append(chunks, offTopic)
 
-	citations, sourceMap := buildCitations(chunks, faqs, &anchor)
-	if len(citations) != 3 {
-		t.Fatalf("expected 2 documents + 1 FAQ citation, got %d", len(citations))
+	citations, sourceMap := buildCitations(chunks, categoryOf(anchor))
+	if len(citations) != 2 {
+		t.Fatalf("expected 2 document citations (cross-category hidden), got %d", len(citations))
 	}
-	maxSource := len(chunks) + len(faqs)
+	maxSource := len(chunks)
+	// Prompt numbering: chunk a=1, chunk b=2, cross-category chunk=3 (hidden).
+	if sourceMap[1] != 1 || sourceMap[2] != 2 || sourceMap[3] != 0 {
+		t.Fatalf("unexpected source map: %v", sourceMap)
+	}
 
 	cases := map[string]string{
-		"Rincian [2, 4] ada.":  "Rincian [2] ada.",
-		"Lihat [1-3] ya.":      "Lihat [1, 2, 3] ya.",
-		"Sumber [4] tersembunyi.": "Sumber tersembunyi.",
-		"Pasal [8] tetap.":     "Pasal [8] tetap.",
-		"Tanpa penanda.":       "Tanpa penanda.",
+		"Rincian [2, 3] ada.":     "Rincian [2] ada.",
+		"Lihat [1-3] ya.":         "Lihat [1, 2] ya.",
+		"Sumber [3] tersembunyi.": "Sumber tersembunyi.",
+		"Pasal [8] tetap.":        "Pasal [8] tetap.",
+		"Tanpa penanda.":          "Tanpa penanda.",
 	}
 	for input, want := range cases {
 		if got := renumberCitationMarkers(input, sourceMap, maxSource); got != want {
 			t.Fatalf("renumber(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+// DROID.md fix-list: FAQs are supporting CONTEXT TEXT, never numbered
+// sources — the prompt labels them "[FAQ]" while only documents carry the
+// numbered "[Sumber n]" labels the answer may cite. AKTIF FAQs lead
+// (paling utama), PERLU_TINJAUAN FAQs close, NONAKTIF never appear.
+func TestBuildPromptNumbersDocumentsOnly(t *testing.T) {
+	documentID := uuid.New()
+	chunks := []VectorResult{
+		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "isi dokumen", 0.82),
+	}
+	faqs := []FaqVectorResult{
+		{Faq: entity.Faq{Question: "FAQ tinjauan", Answer: "r", Status: entity.FaqNeedsReview}, Score: 0.93},
+		{Faq: entity.Faq{Question: "FAQ nonaktif", Answer: "n", Status: entity.FaqInactive}, Score: 0.99},
+		{Faq: entity.Faq{Question: "FAQ aktif", Answer: "a", Status: entity.FaqActive}, Score: 0.88},
+	}
+
+	prompt := buildPrompt("pertanyaan?", chunks, faqs)
+
+	if !strings.Contains(prompt, "[FAQ] FAQ aktif") {
+		t.Fatalf("AKTIF FAQ must lead the context as unnumbered text, got %q", prompt)
+	}
+	if !strings.Contains(prompt, "[1] Panduan Cuti") {
+		t.Fatalf("the document must carry the plain [n] source label, got %q", prompt)
+	}
+	if strings.Contains(prompt, "[Sumber ") {
+		t.Fatalf("the verbose [Sumber n] label must be gone (fix-list: nomor sitasi [n]), got %q", prompt)
+	}
+	if strings.Contains(prompt, "[2]") {
+		t.Fatalf("no second numbered source may exist (FAQs are unnumbered), got %q", prompt)
+	}
+	reviewAt := strings.Index(prompt, "[FAQ] FAQ tinjauan")
+	docAt := strings.Index(prompt, "[1] Panduan Cuti")
+	if reviewAt == -1 || docAt == -1 || reviewAt < docAt {
+		t.Fatalf("PERLU_TINJAUAN FAQ must follow the documents, got %q", prompt)
+	}
+	if strings.Contains(prompt, "FAQ nonaktif") {
+		t.Fatalf("NONAKTIF FAQ must never reach the prompt, got %q", prompt)
+	}
+}
+
+// DROID.md fix-list (status PERLU_TINJAUAN): a review FAQ needs the
+// document citations as its cross-check — "kalau tidak ada, tidak perlu
+// ditampilkan". Without a surviving chunk it is dropped; AKTIF FAQs may
+// still answer on their own.
+func TestSelectRetrievalReviewFaqNeedsDocument(t *testing.T) {
+	faqs := []FaqVectorResult{
+		{Faq: entity.Faq{Question: "FAQ aktif", Answer: "a", Status: entity.FaqActive}, Score: 0.90},
+		{Faq: entity.Faq{Question: "FAQ tinjauan", Answer: "r", Status: entity.FaqNeedsReview}, Score: 0.95},
+	}
+
+	// No document chunk survives the threshold: the review FAQ disappears.
+	selectedChunks, selectedFaqs := selectRetrieval(nil, faqs, 50)
+	if len(selectedChunks) != 0 || len(selectedFaqs) != 1 || selectedFaqs[0].Question != "FAQ aktif" {
+		t.Fatalf("review FAQ must be dropped without a document, got chunks=%d faqs=%v",
+			len(selectedChunks), selectedFaqs)
+	}
+
+	// With a document chunk both FAQs stay (the FAQ knowledge rides along
+	// the document citations).
+	chunks := []VectorResult{chunkResult(uuid.New(), 12, "Bab IV", "Pasal 8", "dokumen", 0.82)}
+	selectedChunks, selectedFaqs = selectRetrieval(chunks, faqs, 50)
+	if len(selectedChunks) != 1 || len(selectedFaqs) != 2 {
+		t.Fatalf("review FAQ may stay alongside a document, got chunks=%d faqs=%d",
+			len(selectedChunks), len(selectedFaqs))
+	}
+}
+
+// DROID.md fix-list (aturan status FAQ): AKTIF FAQs are "lebih utama &
+// paling dicari" — they fill the FAQ slots first even when a
+// PERLU_TINJAUAN FAQ scores higher.
+func TestSelectRetrievalPrioritizesActiveFaqs(t *testing.T) {
+	faqs := []FaqVectorResult{
+		{Faq: entity.Faq{Question: "tinjauan atas", Status: entity.FaqNeedsReview}, Score: 0.95},
+		{Faq: entity.Faq{Question: "aktif b", Status: entity.FaqActive}, Score: 0.72},
+		{Faq: entity.Faq{Question: "aktif c", Status: entity.FaqActive}, Score: 0.71},
+		{Faq: entity.Faq{Question: "aktif a", Status: entity.FaqActive}, Score: 0.90},
+	}
+
+	// faqSearchLimit is 3: the three AKTIF FAQs take all slots.
+	_, selectedFaqs := selectRetrieval(nil, faqs, 50)
+
+	if len(selectedFaqs) != 3 {
+		t.Fatalf("expected the 3 AKTIF FAQs to fill the slots, got %d", len(selectedFaqs))
+	}
+	for _, faq := range selectedFaqs {
+		if faq.Status != entity.FaqActive {
+			t.Fatalf("PERLU_TINJAUAN FAQ must not displace an AKTIF one, got %q", faq.Question)
 		}
 	}
 }
@@ -246,7 +317,7 @@ func TestBuildCitationsHidesCrossCategoryChunks(t *testing.T) {
 	uncategorised := chunkResult(uuid.New(), 5, "Bab II", "Pasal 2", "c", 0.76)
 	chunks = append(chunks, uncategorised)
 
-	citations, sourceMap := buildCitations(chunks, nil, categoryOf(anchor))
+	citations, sourceMap := buildCitations(chunks, categoryOf(anchor))
 
 	if len(citations) != 2 {
 		t.Fatalf("expected on-category + uncategorised chunk citations only, got %d", len(citations))
@@ -311,5 +382,28 @@ func TestStripCitationMarkersOnRefusedAnswer(t *testing.T) {
 	}
 	if !strings.Contains(stripped, "[2026]") {
 		t.Fatalf("the year bracket must survive, got %q", stripped)
+	}
+}
+
+// DROID.md fix-list ("nomor sitasi jadi [n] dan bukan [Sumber n]"): a
+// verbose "[Sumber n]" spelling LLM-1 copied from an older prompt style is
+// normalized to the plain "[n]" form — both when renumbering and when
+// stripping the markers.
+func TestSumberLabelNormalizedToPlainMarker(t *testing.T) {
+	if got := normalizeSumberLabels("Lihat [Sumber 2] dan [Sumber 1, 3] ya."); got != "Lihat [2] dan [1, 3] ya." {
+		t.Fatalf("normalizeSumberLabels() = %q", got)
+	}
+
+	chunks := []VectorResult{
+		chunkResult(uuid.New(), 12, "Bab IV", "Pasal 8", "a", 0.82),
+		chunkResult(uuid.New(), 15, "Bab V", "Pasal 2", "b", 0.77),
+	}
+	_, sourceMap := buildCitations(chunks, nil)
+
+	if got := renumberCitationMarkers("Lihat [Sumber 1-2] ya.", sourceMap, 2); got != "Lihat [1, 2] ya." {
+		t.Fatalf("renumber must normalize [Sumber n] first, got %q", got)
+	}
+	if got := stripCitationMarkers("Cek [Sumber 2] ya.", 2); got != "Cek ya." {
+		t.Fatalf("strip must normalize [Sumber n] first, got %q", got)
 	}
 }
