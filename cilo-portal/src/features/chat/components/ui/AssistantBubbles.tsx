@@ -106,7 +106,7 @@ export function AssistantBubbles({
             >
               {bubble.quick_chats && bubble.quick_chats.length > 0 ? (
                 <HintWithLinks
-                  template={bubble.text ?? ""}
+                  text={bubble.text ?? ""}
                   chats={bubble.quick_chats}
                   onPickPrompt={onPickPrompt}
                 />
@@ -163,39 +163,74 @@ function QuickChatBlock({
 }
 
 /**
- * Render a hint template with the {quick_chats} placeholder replaced by the
- * actual quick-chat labels as inline links spanning their own bubbles.
+ * Render the quick-chat hint bubble (DROID.md fix-list: the server sends the
+ * RENDERED hint text — the {quick_chats} placeholder never leaves the API
+ * because mobile clients cannot translate it). Each quick-chat title found
+ * in the text becomes an inline link; the surrounding plain segments
+ * (prefix, separators, suffix) render as-is.
  */
 function HintWithLinks({
-  template,
+  text,
   chats,
   onPickPrompt,
 }: {
-  template: string;
+  text: string;
   chats: QuickChat[];
   onPickPrompt: (prompt: string) => void;
 }) {
-  const [prefix, suffix] = template.split("{quick_chats}");
-  if (suffix === undefined) {
-    return <AnswerText content={template} />;
+  type Segment =
+    | { kind: "text"; value: string }
+    | { kind: "chat"; chat: QuickChat };
+
+  // Split the rendered text into plain segments and chat-title occurrences,
+  // earliest title position first (titles render in text order).
+  const segments: Segment[] = [];
+  let rest = text;
+  const pending = [...chats];
+  while (pending.length > 0) {
+    let foundIndex = -1;
+    let foundPos = -1;
+    let foundLen = 0;
+    for (let i = 0; i < pending.length; i += 1) {
+      const title = pending[i].title ?? "";
+      if (!title) continue;
+      const at = rest.indexOf(title);
+      if (at >= 0 && (foundPos === -1 || at < foundPos)) {
+        foundPos = at;
+        foundIndex = i;
+        foundLen = title.length;
+      }
+    }
+    if (foundIndex === -1) break;
+    if (foundPos > 0) {
+      segments.push({ kind: "text", value: rest.slice(0, foundPos) });
+    }
+    segments.push({ kind: "chat", chat: pending[foundIndex] });
+    rest = rest.slice(foundPos + foundLen);
+    pending.splice(foundIndex, 1);
+  }
+  segments.push({ kind: "text", value: rest });
+
+  if (segments.length === 1) {
+    return <AnswerText content={text} />;
   }
 
   return (
     <p className="text-sm leading-relaxed text-slate-700">
-      {prefix?.trimEnd()}{" "}
-      {chats.map((chat, index) => (
-        <span key={chat.id}>
+      {segments.map((segment, index) =>
+        segment.kind === "chat" ? (
           <button
+            key={`${segment.chat.id}-${index}`}
             type="button"
-            onClick={() => onPickPrompt(chat.title)}
+            onClick={() => onPickPrompt(segment.chat.title)}
             className="font-semibold text-indigo-600 underline decoration-indigo-300 underline-offset-2 transition-colors hover:text-indigo-700"
           >
-            {chat.title}
+            {segment.chat.title}
           </button>
-          {index < chats.length - 1 ? ", " : ""}
-        </span>
-      ))}{" "}
-      {suffix?.trimStart()}
+        ) : (
+          <span key={`text-${index}`}>{segment.value}</span>
+        ),
+      )}
     </p>
   );
 }

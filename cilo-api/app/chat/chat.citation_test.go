@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -224,5 +225,91 @@ func TestRenumberCitationMarkersMixedSources(t *testing.T) {
 		if got := renumberCitationMarkers(input, sourceMap, maxSource); got != want {
 			t.Fatalf("renumber(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+// DROID.md fix-list: DOCUMENT chunks of a different category than the
+// discussed context must NOT be displayed; same-category and uncategorised
+// chunks stay.
+func TestBuildCitationsHidesCrossCategoryChunks(t *testing.T) {
+	anchor := uuid.New()
+	other := uuid.New()
+	categoryOf := func(id uuid.UUID) *uuid.UUID { return &id }
+	documentID := uuid.New()
+	chunks := []VectorResult{
+		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "a", 0.82),
+	}
+	chunks[0].CategoryID = categoryOf(anchor)
+	offTopic := chunkResult(uuid.New(), 3, "Bab I", "Pasal 1", "b", 0.77)
+	offTopic.CategoryID = categoryOf(other)
+	chunks = append(chunks, offTopic)
+	uncategorised := chunkResult(uuid.New(), 5, "Bab II", "Pasal 2", "c", 0.76)
+	chunks = append(chunks, uncategorised)
+
+	citations, sourceMap := buildCitations(chunks, nil, categoryOf(anchor))
+
+	if len(citations) != 2 {
+		t.Fatalf("expected on-category + uncategorised chunk citations only, got %d", len(citations))
+	}
+	for _, citation := range citations {
+		if citation.Snippet == "b" {
+			t.Fatal("cross-category document citation must not be displayed")
+		}
+	}
+	if sourceMap[1] != 1 || sourceMap[2] != 0 || sourceMap[3] != 2 {
+		t.Fatalf("source map must hide the cross-category chunk, got %v", sourceMap)
+	}
+}
+
+// DROID.md fix-list ("pembahasan CTOD tapi dapat sitasi Peraturan
+// Perusahaan"): selectRetrieval drops cross-category chunks AND FAQs before
+// they reach the prompt, so the answer context and its citations never mix
+// categories. Uncategorised candidates stay.
+func TestSelectRetrievalDropsCrossCategoryCandidates(t *testing.T) {
+	ctod := uuid.New()
+	peraturan := uuid.New()
+	categoryOf := func(id uuid.UUID) *uuid.UUID { return &id }
+
+	onTopic := chunkResult(uuid.New(), 12, "Bab IV", "Pasal 8", "a", 0.90)
+	onTopic.CategoryID = categoryOf(ctod)
+	offTopic := chunkResult(uuid.New(), 3, "Bab I", "Pasal 1", "b", 0.85)
+	offTopic.CategoryID = categoryOf(peraturan)
+	uncategorised := chunkResult(uuid.New(), 5, "Bab II", "Pasal 2", "c", 0.84)
+	chunks := []VectorResult{onTopic, offTopic, uncategorised}
+
+	faqs := []FaqVectorResult{
+		{Faq: entity.Faq{Question: "FAQ CTOD", Answer: "a", CategoryID: categoryOf(ctod), Status: entity.FaqActive}, Score: 0.88},
+		{Faq: entity.Faq{Question: "FAQ Peraturan", Answer: "b", CategoryID: categoryOf(peraturan), Status: entity.FaqActive}, Score: 0.86},
+	}
+
+	selectedChunks, selectedFaqs := selectRetrieval(chunks, faqs, 80)
+
+	if len(selectedChunks) != 2 {
+		t.Fatalf("expected on-category + uncategorised chunks, got %d", len(selectedChunks))
+	}
+	for _, chunk := range selectedChunks {
+		if chunk.Content == "b" {
+			t.Fatal("cross-category chunk must be dropped before the prompt")
+		}
+	}
+	if len(selectedFaqs) != 1 || selectedFaqs[0].Question != "FAQ CTOD" {
+		t.Fatalf("cross-category FAQ must be dropped, got %v", selectedFaqs)
+	}
+}
+
+// DROID.md fix-list: a REFUSED answer ([[FLAG: no]]) carries no citations,
+// so every [n] marker LLM-1 copied from the prompt is removed from the
+// displayed text; unrelated brackets (a year) stay verbatim.
+func TestStripCitationMarkersOnRefusedAnswer(t *testing.T) {
+	refusal := "Maaf, informasi itu tidak ada di dokumen [1].\nCoba tanya bagian SDM [2, 3] atau cek [1-2].\nTahun berlaku: [2026]."
+
+	stripped := stripCitationMarkers(refusal, 3)
+
+	want := "Maaf, informasi itu tidak ada di dokumen.\nCoba tanya bagian SDM atau cek.\nTahun berlaku: [2026]."
+	if stripped != want {
+		t.Fatalf("stripCitationMarkers() = %q, want %q", stripped, want)
+	}
+	if !strings.Contains(stripped, "[2026]") {
+		t.Fatalf("the year bracket must survive, got %q", stripped)
 	}
 }

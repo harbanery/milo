@@ -42,7 +42,7 @@ const (
 	// chunk that did not surface in the vector results (see
 	// keywordChunkMatch).
 	keywordChunkScore = 0.5
-	historyLimit = 100
+	historyLimit      = 100
 	// historyDefaultTitle is the history-list title of conversations outside
 	// the knowledge context (DROID.md fix-list: "Umum").
 	historyDefaultTitle = "Umum"
@@ -866,6 +866,13 @@ func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer c
 // contextChunkLimit document chunks, both best-first as ranked by the
 // searches. buildCitations then merges same-document chunks that share one
 // paragraph into a single citation.
+//
+// DROID.md fix-list: document/FAQ candidates must match the DISCUSSED
+// category — cross-category chunks and FAQs (category of the best match,
+// see firstCategoryID) are dropped here, BEFORE they reach the prompt, so
+// the answer and its citations never mix categories ("pembahasan CTOD
+// tapi dapat sitasi Peraturan Perusahaan"). Uncategorised candidates (nil
+// CategoryID) stay, mirroring buildCitations' hidden-FAQ rule.
 func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold float64) ([]VectorResult, []FaqVectorResult) {
 	selectedFaqs := []FaqVectorResult{}
 	for i := range faqs {
@@ -889,6 +896,28 @@ func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold fl
 		if chunks[i].Score*100 >= threshold {
 			selectedChunks = append(selectedChunks, chunks[i])
 		}
+	}
+
+	// DROID.md fix-list (sitasi sesuai kategori): drop candidates from a
+	// different category than the discussed one. The anchor itself always
+	// survives its own filter, so the selection can never end up empty.
+	if anchor := firstCategoryID(selectedChunks, selectedFaqs); anchor != nil {
+		onCategory := func(id *uuid.UUID) bool {
+			return id == nil || *id == *anchor
+		}
+		keptChunks := make([]VectorResult, 0, len(selectedChunks))
+		for _, chunk := range selectedChunks {
+			if onCategory(chunk.CategoryID) {
+				keptChunks = append(keptChunks, chunk)
+			}
+		}
+		keptFaqs := make([]FaqVectorResult, 0, len(selectedFaqs))
+		for _, faq := range selectedFaqs {
+			if onCategory(faq.CategoryID) {
+				keptFaqs = append(keptFaqs, faq)
+			}
+		}
+		selectedChunks, selectedFaqs = keptChunks, keptFaqs
 	}
 	return selectedChunks, selectedFaqs
 }
@@ -1054,13 +1083,18 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	answerText, answered := extractAnswerFlag(gen.Text)
 	gen.Text = answerText
 	if !answered {
-		return u.buildRefusedAnswer(gen.Text, confidence, gen.TokensIn, gen.TokensOut), nil
+		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
+		// any [n] source markers LLM-1 copied from the prompt are stripped
+		// before the text is displayed.
+		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks)+len(matchedFaqs))
+		return u.buildRefusedAnswer(refusalText, confidence, gen.TokensIn, gen.TokensOut), nil
 	}
 
 	// DROID.md fix-list (multi-source citations): the reply cites FAQs and
 	// document chunks together; same-document chunks of one paragraph merge
-	// into a single citation, and FAQs of a different category than the
-	// discussed context stay hidden (buildCitations).
+	// into a single citation, and candidates of a different category than
+	// the discussed context never make it here (selectRetrieval drops them
+	// before the prompt; buildCitations hides any that slip through).
 	discussedCategory := firstCategoryID(matchedChunks, matchedFaqs)
 	citations, sourceMap := buildCitations(matchedChunks, matchedFaqs, discussedCategory)
 	// DROID.md fix-list (nomor sitasi): the [n] markers LLM-1 copied from
@@ -1171,13 +1205,17 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	answerText, answered := extractAnswerFlag(gen.Text)
 	gen.Text = answerText
 	if !answered {
-		return u.buildRefusedAnswer(gen.Text, bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
+		// DROID.md fix-list: refused answers carry no citations — strip the
+		// copied [n] markers, exactly like the text path.
+		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks)+len(matchedFaqs))
+		return u.buildRefusedAnswer(refusalText, bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
 	}
 
 	// DROID.md fix-list (multi-source citations): the reply cites FAQs and
 	// document chunks together; same-document chunks of one paragraph merge
-	// into a single citation, and FAQs of a different category than the
-	// discussed context stay hidden (buildCitations).
+	// into a single citation, and candidates of a different category than
+	// the discussed context never make it here (selectRetrieval drops them
+	// before the prompt; buildCitations hides any that slip through).
 	discussedCategory := firstCategoryID(matchedChunks, matchedFaqs)
 	citations, sourceMap := buildCitations(matchedChunks, matchedFaqs, discussedCategory)
 	// DROID.md fix-list (nomor sitasi): keep the [n] markers in sync with
@@ -1290,16 +1328,43 @@ const (
 // paragraph (labels already substituted) by this prefix.
 var quickChatHintPrefix = fallbackQuickChatHint[:strings.Index(fallbackQuickChatHint, "{quick_chats}")]
 
-// renderQuickChatHint replaces {quick_chats} with the actual quick-chat labels.
-func renderQuickChatHint(template string, quickChats []entity.QuickChat) string {
-	if len(quickChats) == 0 {
-		return strings.ReplaceAll(template, "{quick_chats}", "Quick Chat")
-	}
+// renderQuickChatHint substitutes the quick-chat keywords SERVER-SIDE
+// (DROID.md fix-list: mobile clients cannot translate them): {quick_chats}
+// becomes the actual quick-chat labels and {quick_chat_groups} the
+// quick-chat category names — neither placeholder ever leaves the API.
+func renderQuickChatHint(template string, quickChats []entity.QuickChat, groups []QuickChatGroup) string {
+	rendered := renderKeywordList(template, "{quick_chats}", quickChatLabels(quickChats))
+	return renderKeywordList(rendered, "{quick_chat_groups}", quickChatGroupLabels(groups))
+}
+
+// quickChatLabels collects the display labels of the quick chats.
+func quickChatLabels(quickChats []entity.QuickChat) []string {
 	labels := make([]string, 0, len(quickChats))
 	for _, quickChat := range quickChats {
 		labels = append(labels, quickChat.Title)
 	}
-	return strings.ReplaceAll(template, "{quick_chats}", strings.Join(labels, ", "))
+	return labels
+}
+
+// quickChatGroupLabels collects the category names of the quick chat groups.
+func quickChatGroupLabels(groups []QuickChatGroup) []string {
+	labels := make([]string, 0, len(groups))
+	for _, group := range groups {
+		labels = append(labels, group.Name)
+	}
+	return labels
+}
+
+// renderKeywordList replaces one quick-chat keyword with a comma-joined
+// label list; an empty list falls back to the words "Quick Chat".
+func renderKeywordList(template string, keyword string, labels []string) string {
+	if !strings.Contains(template, keyword) {
+		return template
+	}
+	if len(labels) == 0 {
+		return strings.ReplaceAll(template, keyword, "Quick Chat")
+	}
+	return strings.ReplaceAll(template, keyword, strings.Join(labels, ", "))
 }
 
 // buildFallbackAnswer composes the unanswered reply (DROID.md flowchart step
@@ -1513,12 +1578,21 @@ func (u *chatUseCase) buildFallbackWithApology(apology string) (cachedAnswer, er
 		u.Log.Warnf("failed to list quick chats for fallback: %v", err)
 	}
 
+	// DROID.md fix-list: the {quick_chats}/{quick_chat_groups} placeholders
+	// are substituted SERVER-SIDE — the rendered hint (actual labels) goes
+	// into the bubble text too, because mobile clients cannot translate the
+	// keywords and would show the literal placeholder. The hint bubble also
+	// carries the quick-chat AND group/category data directly (DROID.md
+	// fix-list: quick chats / quick chat group tampil langsung di respons),
+	// so any client can render the chips from the reply itself.
+	groups := u.groupQuickChats(quickChats)
+	chatHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 	bubbles := []Bubble{
 		{Type: BubbleText, Text: apology},
-		{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats},
+		{Type: BubbleText, Text: chatHint, QuickChats: quickChats, QuickChatGroups: groups},
 	}
 	// Two-level quick chat (item 9): categories first, chats on click.
-	if groups := u.groupQuickChats(quickChats); len(groups) > 0 {
+	if len(groups) > 0 {
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
 
@@ -1536,7 +1610,7 @@ func (u *chatUseCase) buildFallbackWithApology(apology string) (cachedAnswer, er
 	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: contactHint, Contact: contactCard})
 
 	answer := cachedAnswer{
-		Answer:      apology + "\n\n" + renderQuickChatHint(fallbackQuickChatHint, quickChats) + "\n\n" + contactHint,
+		Answer:      apology + "\n\n" + chatHint + "\n\n" + contactHint,
 		Answered:    false,
 		Source:      entity.SourceFallback,
 		Confidence:  0,
@@ -1565,14 +1639,21 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, confidence float64,
 		u.Log.Warnf("failed to list quick chats for refused answer: %v", err)
 	}
 
+	// Rendered hint in the bubble too (DROID.md fix-list: no placeholder
+	// ever leaves the API — mobile cannot translate it), and the hint
+	// bubble carries the quick-chat AND group/category data directly
+	// (DROID.md fix-list: quick chats / quick chat group tampil langsung di
+	// respons).
+	groups := u.groupQuickChats(quickChats)
+	chatHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 	bubbles := textBubbles(refusalText)
-	bubbles = append(bubbles, Bubble{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats})
-	if groups := u.groupQuickChats(quickChats); len(groups) > 0 {
+	bubbles = append(bubbles, Bubble{Type: BubbleText, Text: chatHint, QuickChats: quickChats, QuickChatGroups: groups})
+	if len(groups) > 0 {
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
 
 	return cachedAnswer{
-		Answer:     refusalText + "\n\n" + renderQuickChatHint(fallbackQuickChatHint, quickChats),
+		Answer:     refusalText + "\n\n" + chatHint,
 		Answered:   false,
 		Source:     entity.SourceFallback,
 		Confidence: confidence,
@@ -1633,10 +1714,13 @@ type paragraphKey struct {
 // its own citation. Document citations come first (mirroring the
 // [Sumber n] numbering of buildPrompt), FAQs after.
 //
-// DROID.md fix-list: an FAQ from a DIFFERENT category than the discussed
-// context (anchorCategory = category of the best matched chunk/FAQ) is NOT
-// displayed — out-of-context FAQs are already gone via the threshold, this
-// drops the cross-category ones from the citation chips.
+// DROID.md fix-list: citations from a DIFFERENT category than the discussed
+// context (anchorCategory = category of the best matched chunk/FAQ) are NOT
+// displayed — this covers DOCUMENT chunks (a chunk of another category maps
+// to no citation) and FAQs (out-of-context FAQs are already gone via the
+// threshold, this drops the cross-category ones from the citation chips).
+// selectRetrieval drops them even earlier, before they reach the prompt;
+// the skip here keeps buildCitations self-consistent for any caller.
 //
 // The second return value maps every PROMPT source number (buildPrompt
 // numbers chunks 1..len(chunks) then FAQs after) to its FINAL citation
@@ -1655,6 +1739,13 @@ func buildCitations(chunks []VectorResult, faqs []FaqVectorResult, anchorCategor
 	position := map[paragraphKey]int{} // paragraph -> 1-based citation index
 	sourceMap := map[int]int{}
 	for _, chunk := range chunks {
+		// DROID.md fix-list: a document chunk of a different category than
+		// the discussed context is NOT displayed. Uncategorised chunks (nil)
+		// and a missing anchor cannot be "beda kategori", so they stay.
+		if anchorCategory != nil && chunk.CategoryID != nil && *chunk.CategoryID != *anchorCategory {
+			sourceMap[len(sourceMap)+1] = 0
+			continue
+		}
 		key := paragraphKey{chunk.DocumentID, chunk.PageNumber, chunk.Bab, chunk.Pasal}
 		if existing, seen := merged[key]; seen {
 			existing.contents = append(existing.contents, strings.TrimSpace(chunk.Content))
@@ -1789,6 +1880,51 @@ func renumberCitationMarkers(text string, sourceMap map[int]int, maxSource int) 
 			labels[i] = strconv.Itoa(target)
 		}
 		return prefix + "[" + strings.Join(labels, ", ") + "]"
+	})
+}
+
+// stripCitationMarkers removes the [n] source markers from a REFUSED answer
+// (DROID.md fix-list: flag "no" ships without citations, so markers LLM-1
+// copied from the prompt must not survive into the displayed text —
+// "jika tidak ada sitasi (karena no) maka format nomor sitasi dihilangkan").
+// Only markers whose every number is a real prompt source (1..maxSource)
+// are removed; unrelated brackets (a year like "[2026]") stay verbatim.
+func stripCitationMarkers(text string, maxSource int) string {
+	if maxSource <= 0 || !strings.Contains(text, "[") {
+		return text
+	}
+	return citationMarkerRegex.ReplaceAllStringFunc(text, func(match string) string {
+		body := match
+		if body[0] == ' ' {
+			body = body[1:]
+		}
+		for _, part := range strings.Split(strings.TrimSpace(body[1:len(body)-1]), ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				return match
+			}
+			from, to := 0, 0
+			if dash := strings.Index(part, "-"); dash > 0 {
+				lo, loErr := strconv.Atoi(strings.TrimSpace(part[:dash]))
+				hi, hiErr := strconv.Atoi(strings.TrimSpace(part[dash+1:]))
+				if loErr != nil || hiErr != nil {
+					return match
+				}
+				from, to = lo, hi
+			} else {
+				n, err := strconv.Atoi(part)
+				if err != nil {
+					return match
+				}
+				from, to = n, n
+			}
+			// Anything outside the prompt's source range is not a citation
+			// marker — keep it verbatim.
+			if from < 1 || to < from || to > maxSource {
+				return match
+			}
+		}
+		return "" // a pure citation marker on a citation-less reply — drop it
 	})
 }
 
@@ -1972,14 +2108,23 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		opening := openings[conversation.ID]
 
 		title := ""
-		if conversation.CategoryID != nil {
+		// DROID.md fix-list ("user pilih 'Time Management' tapi title 'Umum'
+		// atau 'Peraturan Perusahaan'"): a conversation that OPENED by
+		// picking a quick-chat CATEGORY chip is titled with the PICKED topic
+		// — the explicit user choice wins over both the empty category (the
+		// topic reply is a SHORTCUT, it never cites) and a later
+		// citation-derived category. Only the synthetic "Lainnya" bucket
+		// falls through to the normal chain ("Umum").
+		if isCategoryPick(opening.Text) && !strings.EqualFold(strings.TrimSpace(opening.Text), topicUncategorized) {
+			title = strings.TrimSpace(opening.Text)
+		} else if conversation.CategoryID != nil {
 			title = categoryNameByID(*conversation.CategoryID)
 		}
 		// DROID.md fix-list: the history title is the discussed knowledge
 		// category (conversations.category_id, set by the latest cited
 		// answer). A conversation outside the knowledge context (fallbacks,
-		// unanswered, or a bare category-chip pick without any cited reply)
-		// is simply titled "Umum" — no quick-chat tag or question echo.
+		// unanswered, or a bare "Lainnya" pick without any cited reply)
+		// is simply titled "Umum" — no question echo.
 		if title == "" {
 			title = historyDefaultTitle
 		}
@@ -2409,6 +2554,12 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		parts := splitParagraphs(message.Text)
 		hasContactHint := len(parts) >= 2 && parts[len(parts)-1] == fallbackContactHint
 		hasChatHint := len(parts) >= 1 && strings.HasPrefix(parts[len(parts)-1], quickChatHintPrefix)
+		// DROID.md fix-list: the replayed hint bubble carries the RENDERED
+		// hint (server-side {quick_chats}/{quick_chat_groups} substitution)
+		// like the live reply — no placeholder ever leaves the API — plus
+		// the quick-chat AND group/category data directly.
+		groups := u.groupQuickChats(quickChats)
+		replayedHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 
 		bubbles := make([]Bubble, 0, 5)
 		switch {
@@ -2418,7 +2569,7 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 			}
 			// The stored hint paragraph was rendered with live labels;
 			// replay the live hint bubble (labels as inline links) instead.
-			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats})
+			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: replayedHint, QuickChats: quickChats, QuickChatGroups: groups})
 		case hasChatHint:
 			// LLM-flagged refusal: no contact part was stored, so none is
 			// replayed — the AI text paragraphs + hint + quick-chat block
@@ -2426,7 +2577,7 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 			for _, part := range parts[:len(parts)-1] {
 				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: part})
 			}
-			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: fallbackQuickChatHint, QuickChats: quickChats})
+			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: replayedHint, QuickChats: quickChats, QuickChatGroups: groups})
 		default:
 			// Legacy/unknown shape: replay every paragraph as plain text.
 			if len(parts) == 0 {
@@ -2438,7 +2589,7 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 			}
 		}
 
-		if groups := u.groupQuickChats(quickChats); len(groups) > 0 {
+		if len(groups) > 0 {
 			bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 		}
 
