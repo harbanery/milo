@@ -1957,6 +1957,15 @@ func buildCitations(chunks []VectorResult, anchorCategory *uuid.UUID) ([]Citatio
 	citations := make([]CitationData, 0, len(order))
 	for _, key := range order {
 		group := merged[key]
+		// DROID.md fix-list ("snippet ... juga tolong diperbaiki"): the
+		// snippet joins the paragraph's chunk contents WITHOUT repeating the
+		// chunker's 150-rune overlap, and the 300-rune cut backs off to a
+		// word boundary with an ellipsis so the quote never stops mid-word.
+		snippet := helper.TruncateWords(
+			helper.JoinChunkContents(group.contents, helper.ChunkOverlapChars), 300)
+		if snippet == "" {
+			snippet = helper.TruncateWords(group.first.DocumentTitle, 300)
+		}
 		citations = append(citations, CitationData{
 			SourceType:      "document",
 			SourceID:        group.first.ID.String(),
@@ -1966,7 +1975,7 @@ func buildCitations(chunks []VectorResult, anchorCategory *uuid.UUID) ([]Citatio
 			Bab:             group.first.Bab,
 			Pasal:           group.first.Pasal,
 			Title:           group.first.DocumentTitle,
-			Snippet:         helper.Truncate(strings.Join(group.contents, " "), 300),
+			Snippet:         snippet,
 			URL:             group.first.DocumentURL,
 			Score:           group.score,
 		})
@@ -2144,9 +2153,15 @@ func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVecto
 
 // toCitations converts the answer citations into message_citations rows
 // (DROID.md: chunk_id for documents, faq_id for FAQs, position for ordering).
+// DROID.md fix-list ("position ... juga tolong diperbaiki"): position is the
+// display number of the citation — the SAME [n] inserted in the answer text —
+// so it must be a contiguous 1..N counter. It used to be the slice index,
+// which left gaps (2, 3, …) whenever an item was skipped (a legacy contact
+// citation), making the numbered chips mismatch the markers in the text.
 func (u *chatUseCase) toCitations(messageID uuid.UUID, answer cachedAnswer) []entity.MessageCitation {
 	citations := make([]entity.MessageCitation, 0, len(answer.Citations))
-	for index, item := range answer.Citations {
+	position := 0
+	for _, item := range answer.Citations {
 		row := entity.MessageCitation{
 			MessageID:       messageID,
 			DocumentTitle:   item.DocumentTitle,
@@ -2155,7 +2170,6 @@ func (u *chatUseCase) toCitations(messageID uuid.UUID, answer cachedAnswer) []en
 			Bab:             item.Bab,
 			Pasal:           item.Pasal,
 			Snippet:         item.Snippet,
-			Position:        int16(index + 1),
 		}
 		if item.SourceType == "faq" {
 			// DROID.md item 3: a FAQ citation has no document title, so the
@@ -2173,6 +2187,8 @@ func (u *chatUseCase) toCitations(messageID uuid.UUID, answer cachedAnswer) []en
 		} else {
 			continue // contact citations are not persisted
 		}
+		position++
+		row.Position = int16(position)
 		citations = append(citations, row)
 	}
 	return citations

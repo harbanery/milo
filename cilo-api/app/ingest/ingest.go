@@ -296,15 +296,23 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	text = helper.ReflowText(text)
 	s.log.Debugf("document=%s extracted %d chars of text", doc.ID, len(text))
 
-	// 3. Chunk (~1200 chars, 150 overlap).
-	chunks := helper.ChunkText(text)
+	// 3. Chunk (~1200 chars, 150 overlap). DROID.md fix-list: "untuk
+	// document chunking, dapatkan page number, bab, dan pasal karena untuk
+	// saat ini hanya content saja yang terisi" — the meta-aware chunker
+	// consumes the PDF "[page N]" markers into PageNumber (stripped from
+	// content) and carries the last BAB/Pasal heading forward per chunk.
+	chunks := helper.ChunkTextWithMeta(text)
 	if len(chunks) == 0 {
 		return errors.New("chunking produced no chunks")
+	}
+	contents := make([]string, len(chunks))
+	for i, chunk := range chunks {
+		contents[i] = chunk.Content
 	}
 	s.log.Infof("document=%s parsed %d chars into %d chunks", doc.ID, len(text), len(chunks))
 
 	// 4. Embed in batches of <=32 (768-dim float32 vectors, LLM-2).
-	embeddings, err := s.gemini.EmbedBatch(ctx, chunks)
+	embeddings, err := s.gemini.EmbedBatch(ctx, contents)
 	if err != nil {
 		return fmt.Errorf("embedding: %w", err)
 	}
@@ -323,13 +331,16 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 			return fmt.Errorf("clear old chunks: %w", err)
 		}
 		rows := make([]entity.DocumentChunk, len(chunks))
-		for i, content := range chunks {
+		for i, chunk := range chunks {
 			rows[i] = entity.DocumentChunk{
 				ID:         uuid.New(),
 				DocumentID: doc.ID,
 				ChunkIndex: i,
-				Content:    content,
-				TokenCount: estimateTokens(content),
+				PageNumber: chunk.PageNumber,
+				Bab:        chunk.Bab,
+				Pasal:      chunk.Pasal,
+				Content:    chunk.Content,
+				TokenCount: estimateTokens(chunk.Content),
 				Embedding:  pgvector.NewVector(embeddings[i]),
 			}
 		}

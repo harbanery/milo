@@ -1,0 +1,120 @@
+package helper
+
+import (
+	"strings"
+	"testing"
+)
+
+// DROID.md fix-list: "untuk document chunking, dapatkan page number, bab,
+// dan pasal karena untuk saat ini hanya content saja yang terisi" — the
+// meta-aware chunker must lift "[page N]" markers into PageNumber (stripped
+// from content) and carry the last BAB/Pasal heading into every chunk.
+func TestChunkTextWithMetaPageMarkers(t *testing.T) {
+	long := strings.Repeat("Ketentuan halaman ini ", 40) // ~880 runes
+	text := "[page 1]\n\nPendahuluan. " + long +
+		"\n\n[page 2]\n\n" + "Isi halaman dua. " + long
+
+	chunks := ChunkTextWithMeta(text)
+	if len(chunks) != 2 {
+		t.Fatalf("chunks = %d, want 2 (paragraphs big enough to flush each page)", len(chunks))
+	}
+
+	if chunks[0].PageNumber != 1 || chunks[1].PageNumber != 2 {
+		t.Errorf("PageNumber = %d, %d; want 1, 2", chunks[0].PageNumber, chunks[1].PageNumber)
+	}
+	for i, chunk := range chunks {
+		if strings.Contains(chunk.Content, "[page") {
+			t.Errorf("chunk %d still contains the page marker: %q", i, chunk.Content)
+		}
+	}
+	if !strings.Contains(chunks[0].Content, "Pendahuluan") {
+		t.Errorf("chunk 0 content = %q, want the page-1 paragraph", chunks[0].Content)
+	}
+}
+
+func TestChunkTextWithMetaBabPasalCarryForward(t *testing.T) {
+	// Each section is a heading paragraph plus a ~700-rune body, so the
+	// accumulator flushes per section and each chunk opens right after its
+	// heading.
+	body := func(marker string) string { return marker + " " + strings.Repeat("isi ", 175) }
+	text := "BAB I PENDAHULUAN\n\n" + body("ketentuan-bab-satu") +
+		"\n\nPasal 12\n\n" + body("ketentuan-pasal-12") +
+		"\n\nPASAL 13\n\n" + body("ketentuan-pasal-13") +
+		"\n\nBAB III\n\n" + body("ketentuan-bab-tiga")
+
+	chunks := ChunkTextWithMeta(text)
+	if len(chunks) < 4 {
+		t.Fatalf("chunks = %d, want >= 4 (one per section)", len(chunks))
+	}
+
+	find := func(marker string) ChunkMeta {
+		t.Helper()
+		for _, chunk := range chunks {
+			if strings.Contains(chunk.Content, marker) {
+				return chunk
+			}
+		}
+		t.Fatalf("no chunk contains %q", marker)
+		return ChunkMeta{}
+	}
+
+	if got := find("ketentuan-bab-satu"); got.Bab != "BAB I" || got.Pasal != "" {
+		t.Errorf("bab-satu chunk = Bab %q Pasal %q; want BAB I, empty", got.Bab, got.Pasal)
+	}
+	if got := find("ketentuan-pasal-12"); got.Bab != "BAB I" || got.Pasal != "Pasal 12" {
+		t.Errorf("pasal-12 chunk = Bab %q Pasal %q; want BAB I, Pasal 12", got.Bab, got.Pasal)
+	}
+	if got := find("ketentuan-pasal-13"); got.Pasal != "Pasal 13" {
+		t.Errorf("pasal-13 chunk Pasal = %q, want Pasal 13 (uppercase heading canonicalized)", got.Pasal)
+	}
+	if got := find("ketentuan-bab-tiga"); got.Bab != "BAB III" || got.Pasal != "Pasal 13" {
+		t.Errorf("bab-tiga chunk = Bab %q Pasal %q; want BAB III carrying Pasal 13", got.Bab, got.Pasal)
+	}
+}
+
+func TestChunkTextWithMetaDigitBabAndInlineReferenceIgnored(t *testing.T) {
+	text := "BAB 2\n\nKetentuan umum.\n\nSesuai Pasal 3 ayat (2), sisa cuti dibayar."
+
+	chunks := ChunkTextWithMeta(text)
+	if len(chunks) != 1 {
+		t.Fatalf("chunks = %d, want 1 (short text)", len(chunks))
+	}
+	if chunks[0].Bab != "BAB 2" {
+		t.Errorf("Bab = %q, want BAB 2 (digit heading canonicalized)", chunks[0].Bab)
+	}
+	if chunks[0].Pasal != "" {
+		t.Errorf("Pasal = %q, want empty — inline 'Pasal 3' must NOT flip the heading state", chunks[0].Pasal)
+	}
+}
+
+func TestChunkTextWithMetaNoMarkersUnknownPage(t *testing.T) {
+	chunks := ChunkTextWithMeta("Dokumen DOCX tanpa konsep halaman.\n\nTetap di-chunk normal.")
+	if len(chunks) != 1 {
+		t.Fatalf("chunks = %d, want 1", len(chunks))
+	}
+	if chunks[0].PageNumber != 0 || chunks[0].Bab != "" || chunks[0].Pasal != "" {
+		t.Errorf("meta = %+v; want zero values for marker-less text", chunks[0])
+	}
+}
+
+// ChunkText must keep returning exactly the chunker's contents so existing
+// callers keep their boundaries.
+func TestChunkTextMatchesMetaContents(t *testing.T) {
+	text := "Paragraf satu.\n\nParagraf dua.\n\nBAB IV\n\n" + strings.Repeat("x ", 700)
+	plain := ChunkText(text)
+	meta := ChunkTextWithMeta(text)
+	if len(plain) != len(meta) {
+		t.Fatalf("ChunkText = %d chunks, ChunkTextWithMeta = %d; want equal", len(plain), len(meta))
+	}
+	for i := range plain {
+		if plain[i] != meta[i].Content {
+			t.Errorf("chunk %d differs:\nplain %q\nmeta  %q", i, plain[i], meta[i].Content)
+		}
+	}
+}
+
+func TestChunkTextWithMetaMarkerOnlyTextYieldsNoChunks(t *testing.T) {
+	if got := ChunkTextWithMeta("[page 7]"); len(got) != 0 {
+		t.Fatalf("chunks = %d, want 0 for marker-only text", len(got))
+	}
+}
