@@ -205,6 +205,21 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		fmt.Printf("could not take EMPLOYEE rows out of cilo.users: %v\n", err)
 	}
 
+	// DROID.md fix-list ("untuk nik table users, not null dan unique"):
+	// remaining rows are admins only, so give every empty nik a stable
+	// unique value derived from the unique sso_id, then enforce NOT NULL.
+	// The partial users_nik_unique is swapped for a full unique index after
+	// AutoMigrate (see below) — order matters: backfill first, index later.
+	if schemaColumnExists(db, "cilo.users", "nik") {
+		if err := db.Exec(`UPDATE cilo.users SET nik = 'admin:' || sso_id
+			WHERE COALESCE(btrim(nik), '') = ''`).Error; err != nil {
+			fmt.Printf("could not backfill empty cilo.users.nik: %v\n", err)
+		}
+		if err := db.Exec(`ALTER TABLE cilo.users ALTER COLUMN nik SET NOT NULL`).Error; err != nil {
+			fmt.Printf("could not set cilo.users.nik NOT NULL: %v\n", err)
+		}
+	}
+
 	if err := db.AutoMigrate(targets...); err != nil {
 		log.Fatalf("failed to migrate database: %v", err)
 	}
@@ -243,8 +258,14 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		ON cilo.quick_chats (LOWER(shortcut)) WHERE shortcut <> ''`).Error; err != nil {
 		fmt.Printf("could not create quick_chats shortcut unique index: %v\n", err)
 	}
+	// users.nik is NOT NULL (backfilled above), so its uniqueness is a FULL
+	// unique index (DROID.md fix-list) — drop the old partial index first:
+	// CREATE ... IF NOT EXISTS would keep the partial one alive by name.
+	if err := db.Exec(`DROP INDEX IF EXISTS cilo.users_nik_unique`).Error; err != nil {
+		fmt.Printf("could not drop partial users_nik_unique: %v\n", err)
+	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_nik_unique
-		ON cilo.users (nik) WHERE nik <> ''`).Error; err != nil {
+		ON cilo.users (nik)`).Error; err != nil {
 		fmt.Printf("could not create users nik unique index: %v\n", err)
 	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS categories_code_unique
@@ -318,6 +339,7 @@ func ensureAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 
 	admin := entity.User{
 		SsoID:    email,
+		NIK:      "admin:" + email,
 		Name:     "Super Admin",
 		Role:     entity.RoleAdmin,
 		IsActive: true,

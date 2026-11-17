@@ -20,10 +20,11 @@ const (
 type User struct {
 	ID    uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
 	SsoID string    `gorm:"column:sso_id;type:varchar(255);uniqueIndex;not null" json:"sso_id"`
-	// NIK boleh kosong; keunikan nilai non-kosong dijamin partial index
-	// users_nik_unique di config/gorm.go, BUKAN tag uniqueIndex (index penuh
-	// akan menolak dua admin dengan nik='').
-	NIK       string    `gorm:"column:nik;type:varchar(64)" json:"nik"`
+	// NIK NOT NULL + UNIQUE (DROID.md fix-list "untuk nik table users, not
+	// null dan unique"). Keunikan dijamin index penuh users_nik_unique di
+	// config/gorm.go — bukan tag uniqueIndex (AutoMigrate bisa membuat
+	// index kembar dengan nama lain).
+	NIK       string    `gorm:"column:nik;type:varchar(64);not null" json:"nik"`
 	Name      string    `gorm:"column:name;type:varchar(255);not null" json:"name"`
 	Unit      string    `gorm:"column:unit;type:varchar(255)" json:"unit"`
 	Role      string    `gorm:"column:role;type:varchar(20);default:ADMIN" json:"role"`

@@ -21,14 +21,16 @@ export async function findAdminUser(ssoId: string): Promise<AdminUserRow | null>
   return rows.rows[0] ?? null;
 }
 
-/** Create the Super Admin row on first login (mirrors adminUser in Go). */
+/** Create the Super Admin row on first login (mirrors ensureAdminUser in Go:
+ * users.nik is NOT NULL + unique, so the fallback row gets the same
+ * "admin:<email>" value the Go bootstrap seeds). */
 export async function ensureAdminUser(ssoId: string): Promise<AdminUserRow> {
   const existing = await findAdminUser(ssoId);
   if (existing) return existing;
 
   const rows = await query<AdminUserRow>(
-    `INSERT INTO cilo.users (id, sso_id, name, role, is_active, created_at, updated_at)
-     VALUES (gen_random_uuid(), $1, 'Super Admin', 'ADMIN', TRUE, NOW(), NOW())
+    `INSERT INTO cilo.users (id, sso_id, nik, name, role, is_active, created_at, updated_at)
+     VALUES (gen_random_uuid(), $1, 'admin:' || $1, 'Super Admin', 'ADMIN', TRUE, NOW(), NOW())
      RETURNING id, sso_id, name, role`,
     [ssoId]
   );
