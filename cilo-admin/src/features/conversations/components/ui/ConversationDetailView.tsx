@@ -142,7 +142,7 @@ export function ConversationDetailView() {
             <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <Badge tone="indigo">
                 {detail.conversation.user_name ??
-                  detail.conversation.user_id ??
+                  detail.conversation.nik ??
                   "Pengguna"}
               </Badge>
               <StatusBadge status={detail.conversation.status} />
@@ -152,11 +152,6 @@ export function ConversationDetailView() {
               {detail.conversation.user_nik ? (
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
                   NIK {detail.conversation.user_nik}
-                </span>
-              ) : null}
-              {detail.conversation.user_unit ? (
-                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600">
-                  {detail.conversation.user_unit}
                 </span>
               ) : null}
               <span>

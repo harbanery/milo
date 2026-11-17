@@ -12,12 +12,16 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// JwtClaims holds the token payload per SPEC section 3 (sub/role/email/name/exp).
+// JwtClaims holds the token payload per SPEC section 3 (sub/role/email/name)
+// plus nik (DROID.md fix-list: users is ADMIN-only — the employee identity
+// {nik, email, fullname} rides the token itself, bypassing any users row;
+// sub carries the nik of the employee session).
 type JwtClaims struct {
 	Sub   string `json:"sub"`
 	Role  string `json:"role"`
 	Email string `json:"email"`
 	Name  string `json:"name"`
+	NIK   string `json:"nik"`
 	jwt.RegisteredClaims
 }
 
@@ -92,14 +96,16 @@ func DecodeMobileToken(tokenString string) (*MobileClaims, error) {
 	return claims, nil
 }
 
-// GenerateToken signs an HS256 JWT for the given identity.
-func GenerateToken(secret string, subject string, role string, email string, name string, ttlHours int) (string, error) {
+// GenerateToken signs an HS256 JWT for the given identity (subject is the
+// nik for employee sessions, DROID.md fix-list).
+func GenerateToken(secret string, subject string, role string, email string, name string, nik string, ttlHours int) (string, error) {
 	now := time.Now()
 	claims := JwtClaims{
 		Sub:   subject,
 		Role:  role,
 		Email: email,
 		Name:  name,
+		NIK:   nik,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   subject,
 			IssuedAt:  jwt.NewNumericDate(now),

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -104,6 +105,18 @@ var obsoleteTables = []string{
 	"cilo.admins",
 }
 
+// schemaColumnExists reports whether a column is present on a table of the
+// cilo schema (information_schema, safe against entity drift).
+func schemaColumnExists(db *gorm.DB, table string, column string) bool {
+	var count int
+	if err := db.Raw(`SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = 'cilo' AND table_name = $1 AND column_name = $2`,
+		strings.TrimPrefix(table, "cilo."), column).Scan(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
+}
+
 // migrateSchema brings the cilo schema to the DROID.md 14-table design.
 //
 // Earlier revisions used different column names (messages.role/content,
@@ -145,6 +158,51 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 				fmt.Printf("could not convert feedbacks.rating to boolean: %v\n", err)
 			}
 		}
+	}
+
+	// DROID.md fix-list (users ADMIN-only): employee identity is bypassed
+	// from the decoded JWT, so conversations.user_id and feedbacks.user_id
+	// were REPLACED by nik. Convert the columns BEFORE AutoMigrate (GORM
+	// never renames): add nik (+ the user_name display snapshot on
+	// conversations), backfill from the legacy users rows, drop user_id
+	// (its FK constraint goes with the column in Postgres), then take the
+	// EMPLOYEE rows out of users — admins stay.
+	for _, step := range []struct {
+		table string
+		ddl   []string
+	}{
+		{
+			table: "cilo.conversations",
+			ddl: []string{
+				`ALTER TABLE cilo.conversations ADD COLUMN nik varchar(64), ADD COLUMN user_name varchar(255)`,
+				`UPDATE cilo.conversations cv SET nik = COALESCE(NULLIF(u.nik, ''), 'sso:' || u.sso_id), user_name = u.name
+				 FROM cilo.users u WHERE u.id = cv.user_id`,
+				`ALTER TABLE cilo.conversations ALTER COLUMN nik SET NOT NULL`,
+				`ALTER TABLE cilo.conversations DROP COLUMN user_id`,
+			},
+		},
+		{
+			table: "cilo.feedbacks",
+			ddl: []string{
+				`ALTER TABLE cilo.feedbacks ADD COLUMN nik varchar(64)`,
+				`UPDATE cilo.feedbacks fb SET nik = COALESCE(NULLIF(u.nik, ''), 'sso:' || u.sso_id)
+				 FROM cilo.users u WHERE u.id = fb.user_id`,
+				`ALTER TABLE cilo.feedbacks ALTER COLUMN nik SET NOT NULL`,
+				`ALTER TABLE cilo.feedbacks DROP COLUMN user_id`,
+			},
+		},
+	} {
+		if schemaColumnExists(db, step.table, "user_id") && !schemaColumnExists(db, step.table, "nik") {
+			for _, statement := range step.ddl {
+				if err := db.Exec(statement).Error; err != nil {
+					fmt.Printf("could not convert %s user_id -> nik: %v\n", step.table, err)
+					break
+				}
+			}
+		}
+	}
+	if err := db.Exec(`DELETE FROM cilo.users WHERE role = 'EMPLOYEE'`).Error; err != nil {
+		fmt.Printf("could not take EMPLOYEE rows out of cilo.users: %v\n", err)
 	}
 
 	if err := db.AutoMigrate(targets...); err != nil {

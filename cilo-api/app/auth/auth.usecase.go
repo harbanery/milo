@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,13 +11,10 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
-	"gorm.io/gorm"
 
-	"github.com/cilo-chatbot/cilo-api/entity"
 	"github.com/cilo-chatbot/cilo-api/helper"
 	"github.com/cilo-chatbot/cilo-api/middleware"
 )
@@ -32,7 +28,6 @@ type authUseCase struct {
 	Log      *logrus.Logger
 	Validate *validator.Validate
 	Config   *viper.Viper
-	Repo     AuthRepository
 	Redis    *redis.Client
 }
 
@@ -40,14 +35,12 @@ func NewAuthUseCase(
 	log *logrus.Logger,
 	validate *validator.Validate,
 	config *viper.Viper,
-	repo AuthRepository,
 	redis *redis.Client,
 ) AuthUseCase {
 	return &authUseCase{
 		Log:      log,
 		Validate: validate,
 		Config:   config,
-		Repo:     repo,
 		Redis:    redis,
 	}
 }
@@ -82,6 +75,13 @@ func (u *authUseCase) SSO(c *fiber.Ctx) error {
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "Format email tidak valid")
 		}
+		// DROID.md fix-list: users is ADMIN-only — the employee identity
+		// (nik/email/fullname) is bypassed from the token, so the NIK is now
+		// required to key conversations and feedbacks.
+		if strings.TrimSpace(request.NIK) == "" {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "NIK wajib diisi pada mode dev"))).Warn("")
+			return fiber.NewError(fiber.StatusBadRequest, "NIK wajib diisi pada mode dev")
+		}
 		email = request.Email
 		name = strings.TrimSpace(request.Name)
 		ssoID = email
@@ -105,24 +105,22 @@ func (u *authUseCase) SSO(c *fiber.Ctx) error {
 		}
 		nik = strings.TrimSpace(profile.NIK)
 		unit = strings.TrimSpace(profile.Unit)
-		if ssoID == "" {
-			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Profil SSO tidak berisi identitas"))).Warn("")
-			return fiber.NewError(fiber.StatusUnauthorized, "Profil SSO tidak berisi identitas")
+		if nik == "" {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Profil SSO tidak berisi NIK"))).Warn("")
+			return fiber.NewError(fiber.StatusUnauthorized, "Profil SSO tidak berisi NIK")
 		}
 	}
 
-	user, err := u.upsertUser(ssoID, name, nik, unit)
-	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
-		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memproses login SSO")
-	}
-
+	// DROID.md fix-list: NO users row for employees — the identity lives in
+	// the minted token (sub = nik) and every chat endpoint resolves it
+	// straight from the decoded JWT.
 	token, err := helper.GenerateToken(
 		u.Config.GetString("jwt_secret"),
-		user.ID.String(),
+		nik,
 		"user",
-		user.SsoID,
-		user.Name,
+		email,
+		name,
+		nik,
 		u.Config.GetInt("jwt_ttl_hours"),
 	)
 	if err != nil {
@@ -130,10 +128,19 @@ func (u *authUseCase) SSO(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat token")
 	}
 
-	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"user_id": user.ID, "email": email})).Info("")
+	user := UserData{
+		SsoID: ssoID,
+		NIK:   nik,
+		Name:  name,
+		Email: email,
+		Unit:  unit,
+		Role:  "EMPLOYEE",
+	}
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"nik": nik, "email": email})).Info("")
 	return helper.OK(c, "Login SSO berhasil", SSOResponse{
 		Token: token,
-		User:  toUserData(user),
+		User:  user,
 	})
 }
 
@@ -188,46 +195,9 @@ func (u *authUseCase) validateSSOToken(token string) (*ssoProfile, error) {
 	return profile, nil
 }
 
-// upsertUser copies the SSO identity into users on first sight and refreshes
-// the mutable fields afterwards.
-func (u *authUseCase) upsertUser(ssoID string, name string, nik string, unit string) (*entity.User, error) {
-	user, err := u.Repo.FindUserBySsoID(ssoID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		user = &entity.User{
-			SsoID:    ssoID,
-			NIK:      strings.TrimSpace(nik),
-			Name:     name,
-			Unit:     strings.TrimSpace(unit),
-			Role:     entity.RoleEmployee,
-			IsActive: true,
-		}
-		if err := u.Repo.CreateUser(user); err != nil {
-			return nil, err
-		}
-		return user, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	if name != "" {
-		user.Name = name
-	}
-	if strings.TrimSpace(nik) != "" {
-		user.NIK = strings.TrimSpace(nik)
-	}
-	if strings.TrimSpace(unit) != "" {
-		user.Unit = strings.TrimSpace(unit)
-	}
-	user.IsActive = true
-
-	if err := u.Repo.SaveUser(user); err != nil {
-		return nil, err
-	}
-	return user, nil
-}
-
-// UserMe handles GET /v1/auth/me.
+// UserMe handles GET /v1/auth/me (DROID.md fix-list: users is ADMIN-only —
+// the employee profile is resolved straight from the verified token claims,
+// no users row is read).
 func (u *authUseCase) UserMe(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "USER ME"
@@ -235,37 +205,19 @@ func (u *authUseCase) UserMe(c *fiber.Ctx) error {
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
 
 	claims := middleware.GetClaims(c)
-	if claims == nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Token tidak ditemukan"))).Warn("")
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
+	if claims == nil || strings.TrimSpace(claims.NIK) == "" {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Token tidak valid atau kedaluwarsa"))).Warn("")
+		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid atau kedaluwarsa")
 	}
 
-	userID, err := uuid.Parse(claims.Sub)
-	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusUnauthorized, "Token tidak valid"))).Warn("")
-		return fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid")
+	user := UserData{
+		SsoID: claims.Email,
+		NIK:   claims.NIK,
+		Name:  claims.Name,
+		Email: claims.Email,
+		Role:  "EMPLOYEE",
 	}
 
-	user, err := u.Repo.FindUserByID(userID)
-	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
-		return fiber.NewError(fiber.StatusNotFound, "Pengguna tidak ditemukan")
-	}
-
-	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"user_id": user.ID})).Info("")
-	return helper.OK(c, "ok", fiber.Map{"user": toUserData(user)})
-}
-
-func toUserData(user *entity.User) UserData {
-	return UserData{
-		ID:        user.ID,
-		SsoID:     user.SsoID,
-		NIK:       user.NIK,
-		Name:      user.Name,
-		Unit:      user.Unit,
-		Role:      user.Role,
-		IsActive:  user.IsActive,
-		CreatedAt: user.CreatedAt,
-		UpdatedAt: user.UpdatedAt,
-	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"nik": user.NIK})).Info("")
+	return helper.OK(c, "ok", fiber.Map{"user": user})
 }

@@ -2,8 +2,10 @@ import { escapeLike } from "../http";
 import { query } from "../pool";
 import type { Citation, Conversation, ConversationDetail, Message } from "@/types";
 
-// Conversations module (read-only admin transcript viewer). Rows are joined
-// with users for name/NIK/unit; citations are grouped per BOT message.
+// Conversations module (read-only admin transcript viewer). DROID.md
+// fix-list: users is ADMIN-only — employee identity rides the JWT, so rows
+// carry nik + the user_name snapshot frozen at creation (no users join);
+// citations are grouped per BOT message.
 
 export async function findAll(filter: {
   search: string;
@@ -17,18 +19,17 @@ export async function findAll(filter: {
     const like = `%${escapeLike(filter.search)}%`;
     values.push(like, like, like);
     const [a, b, c] = [values.length - 2, values.length - 1, values.length].map((i) => `$${i}`);
-    conditions.push(`(u.name ILIKE ${a} OR u.nik ILIKE ${b} OR cv.code ILIKE ${c})`);
+    conditions.push(`(cv.user_name ILIKE ${a} OR cv.nik ILIKE ${b} OR cv.code ILIKE ${c})`);
   }
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
   const total = await query<{ total: string }>(
-    `SELECT COUNT(*) AS total FROM cilo.conversations cv LEFT JOIN cilo.users u ON u.id = cv.user_id ${where}`,
+    `SELECT COUNT(*) AS total FROM cilo.conversations cv ${where}`,
     values
   );
   const rows = await query<Conversation>(
-    `SELECT cv.*, u.name AS user_name, u.nik AS user_nik, u.unit AS user_unit
+    `SELECT cv.*, cv.nik AS user_nik
      FROM cilo.conversations cv
-     LEFT JOIN cilo.users u ON u.id = cv.user_id
      ${where}
      ORDER BY COALESCE(cv.started_at, cv.created_at) DESC
      LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
@@ -39,9 +40,8 @@ export async function findAll(filter: {
 
 export async function findByID(id: string): Promise<Conversation | null> {
   const rows = await query<Conversation>(
-    `SELECT cv.*, u.name AS user_name, u.nik AS user_nik, u.unit AS user_unit
+    `SELECT cv.*, cv.nik AS user_nik
      FROM cilo.conversations cv
-     LEFT JOIN cilo.users u ON u.id = cv.user_id
      WHERE cv.id = $1::uuid`,
     [id]
   );

@@ -82,7 +82,8 @@
     "schemas": {
       "SsoRequest": {
         "type": "object",
-        "description": "Mode dev (SSO_DEV_MODE=true): cukup name+email. Mode produksi: kirim sso_token.",
+        "description": "Mode dev (SSO_DEV_MODE=true): name+email+NIK (NIK wajib — identitas pegawai bypass dari token, tanpa baris users). Mode produksi: kirim sso_token.",
+        "required": ["name", "email", "nik"],
         "properties": {
           "sso_token": {
             "type": "string"
@@ -107,41 +108,30 @@
       },
       "User": {
         "type": "object",
-        "description": "users row (14 tabel DROID.md): identitas dari SSO, tanpa email/kolom password.",
+        "description": "Identitas token (fix-list DROID.md: users ADMIN-only — pegawai tanpa baris users; NIK, email, dan fullname dibypass dari decoded token JWT).",
         "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
           "sso_id": {
             "type": "string"
           },
           "nik": {
-            "type": "string"
+            "type": "string",
+            "example": "1990"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "example": "Budi Santoso"
+          },
+          "email": {
+            "type": "string",
+            "example": "budi@perusahaan.com"
           },
           "unit": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "role": {
             "type": "string",
-            "enum": [
-              "EMPLOYEE",
-              "ADMIN"
-            ]
-          },
-          "is_active": {
-            "type": "boolean"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
+            "example": "user"
           }
         }
       },
@@ -526,19 +516,24 @@
           },
           "user_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "deprecated": true,
+            "description": "Dihapus (fix-list DROID.md: user_id diganti nik)."
+          },
+          "nik": {
+            "type": "string",
+            "example": "1990",
+            "description": "NIK pegawai dari bypass token JWT (bukan dari tabel users)."
           },
           "user_name": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "Snapshot nama pegawai saat percakapan dibuat (tampilan admin & replay welcome)."
           },
           "user_nik": {
             "type": "string",
-            "nullable": true
-          },
-          "user_unit": {
-            "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "Alias nik untuk UI admin."
           },
           "category_id": {
             "type": "string",
@@ -569,14 +564,6 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
-          },
-          "user": {
-            "nullable": true,
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ConversationUser"
-              }
-            ]
           }
         }
       },

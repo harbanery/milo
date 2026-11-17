@@ -27,7 +27,9 @@ export async function getMetrics(): Promise<DashboardData> {
   };
 
   metrics.total_conversations = await scalar(`SELECT COUNT(*) AS v FROM cilo.conversations`);
-  metrics.total_users = await scalar(`SELECT COUNT(*) AS v FROM cilo.users`);
+  // DROID.md fix-list: users is ADMIN-only — "total pengguna" counts the
+  // DISTINCT employee NIKs seen in conversations (identity rides the JWT).
+  metrics.total_users = await scalar(`SELECT COUNT(DISTINCT nik) AS v FROM cilo.conversations WHERE nik <> ''`);
 
   // Answered/unanswered over USER messages.
   const answeredRows = await query<{ unanswered: boolean; total: string }>(

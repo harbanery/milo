@@ -109,8 +109,8 @@ type ChatRepository interface {
 	ListActiveQuickChatsByTagMatch(categoryName string) ([]entity.QuickChat, error)
 	FindCategoryByID(id uuid.UUID) (*entity.Category, error)
 
-	ListUserConversations(userID uuid.UUID, limit int, offset int) ([]entity.Conversation, error)
-	CountUserConversations(userID uuid.UUID) (int64, error)
+	ListUserConversations(nik string, limit int, offset int) ([]entity.Conversation, error)
+	CountUserConversations(nik string) (int64, error)
 	// DeleteConversation removes a conversation and its messages (cascade)
 	// so the user can clear their history (DROID.md).
 	DeleteConversation(id uuid.UUID) error
@@ -124,10 +124,6 @@ type ChatRepository interface {
 	// working "Buka dokumen" link (DROID.md item 3: the URL is not frozen in
 	// message_citations).
 	DocumentURLsByChunkIDs(chunkIDs []uuid.UUID) (map[uuid.UUID]string, error)
-
-	FindUserByID(id uuid.UUID) (*entity.User, error)
-	FindUserByNIK(nik string) (*entity.User, error)
-	SaveUser(user *entity.User) error
 }
 
 type chatRepository struct {
@@ -338,12 +334,12 @@ func (r *chatRepository) ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]en
 }
 
 // SaveFeedback upserts the rating of a BOT message: the unique index on
-// message_id turns a second vote into an update of (user_id, rating, note,
+// message_id turns a second vote into an update of (nik, rating, note,
 // updated_at).
 func (r *chatRepository) SaveFeedback(feedback *entity.Feedback) error {
 	return r.DB.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "message_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"user_id", "rating", "note", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"nik", "rating", "note", "updated_at"}),
 	}).Create(feedback).Error
 }
 
@@ -610,13 +606,13 @@ func (r *chatRepository) FindCategoryByID(id uuid.UUID) (*entity.Category, error
 	return category, nil
 }
 
-// ListUserConversations returns one newest-first page of the user's
-// conversation history (page query param; page_size from system_settings,
-// DROID.md).
-func (r *chatRepository) ListUserConversations(userID uuid.UUID, limit int, offset int) ([]entity.Conversation, error) {
+// ListUserConversations returns one newest-first page of the employee's
+// conversation history keyed on NIK (DROID.md fix-list: users is ADMIN-only,
+// conversations.user_id was replaced by nik).
+func (r *chatRepository) ListUserConversations(nik string, limit int, offset int) ([]entity.Conversation, error) {
 	conversations := []entity.Conversation{}
 	err := r.DB.
-		Where("user_id = ?", userID).
+		Where("nik = ?", nik).
 		Order("COALESCE(started_at, created_at) DESC, id DESC").
 		Limit(limit).
 		Offset(offset).
@@ -624,9 +620,9 @@ func (r *chatRepository) ListUserConversations(userID uuid.UUID, limit int, offs
 	return conversations, err
 }
 
-func (r *chatRepository) CountUserConversations(userID uuid.UUID) (int64, error) {
+func (r *chatRepository) CountUserConversations(nik string) (int64, error) {
 	var count int64
-	err := r.DB.Model(&entity.Conversation{}).Where("user_id = ?", userID).Count(&count).Error
+	err := r.DB.Model(&entity.Conversation{}).Where("nik = ?", nik).Count(&count).Error
 	return count, err
 }
 
@@ -725,24 +721,4 @@ func (r *chatRepository) DocumentURLsByChunkIDs(chunkIDs []uuid.UUID) (map[uuid.
 		result[row.ChunkID] = row.FileURL
 	}
 	return result, nil
-}
-
-func (r *chatRepository) FindUserByID(id uuid.UUID) (*entity.User, error) {
-	user := new(entity.User)
-	if err := r.DB.Where("id = ?", id).First(user).Error; err != nil {
-		return nil, err
-	}
-	return user, nil
-}
-
-func (r *chatRepository) FindUserByNIK(nik string) (*entity.User, error) {
-	user := new(entity.User)
-	if err := r.DB.Where("nik = ?", nik).First(user).Error; err != nil {
-		return nil, err
-	}
-	return user, nil
-}
-
-func (r *chatRepository) SaveUser(user *entity.User) error {
-	return r.DB.Save(user).Error
 }

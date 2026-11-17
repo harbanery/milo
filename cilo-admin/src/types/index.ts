@@ -109,16 +109,21 @@ export interface Conversation {
   id: string;
   /** Human readable code, format CB-00001. */
   code: string;
-  user_id: string;
+  /**
+   * DROID.md fix-list: users is ADMIN-only — employee identity rides the
+   * JWT, so conversations key on nik with a user_name display snapshot
+   * frozen at creation (no users row to join).
+   */
+  nik: string;
+  user_name?: string | null;
   category_id: string | null;
   status: ConversationStatus;
   total_messages: number;
   started_at: string | null;
   ended_at: string | null;
   created_at: string;
-  user_name?: string | null;
+  /** Alias of nik kept for the list/detail UI. */
   user_nik?: string | null;
-  user_unit?: string | null;
 }
 
 export type MessageSender = "USER" | "BOT";

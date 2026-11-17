@@ -89,8 +89,9 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	auditUseCase := audit.NewAuditUseCase(config.Log, auditRepository)
 
 	// AUTH MODULE (employee SSO; the admin login lives in cilo-admin).
-	authRepository := auth.NewAuthRepository(config.DB)
-	authUseCase := auth.NewAuthUseCase(config.Log, config.Validate, config.Config, authRepository, config.Redis)
+	// DROID.md fix-list: users is ADMIN-only — the employee identity rides
+	// the token, so the auth module needs no repository anymore.
+	authUseCase := auth.NewAuthUseCase(config.Log, config.Validate, config.Config, config.Redis)
 	authHandler := auth.NewAuthHandler(authUseCase)
 
 	// CATEGORY MODULE (portal contact cards).

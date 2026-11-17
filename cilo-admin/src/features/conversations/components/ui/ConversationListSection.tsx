@@ -122,7 +122,6 @@ export function ConversationListSection() {
                 columns={[
                   "Kode",
                   "Pengguna",
-                  "Unit",
                   "Mulai",
                   "Jumlah Pesan",
                   "Status",
@@ -142,9 +141,6 @@ export function ConversationListSection() {
                       <p className="text-xs font-normal text-slate-400">
                         {conversation.user_nik ?? "-"}
                       </p>
-                    </TableCell>
-                    <TableCell className="text-slate-500">
-                      {conversation.user_unit ?? "-"}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-slate-500">
                       {formatTanggal(

@@ -20,17 +20,18 @@ export interface PaginationMeta {
   total_pages: number;
 }
 
-/** cilo.users row as returned by /v1/auth/sso and /v1/auth/me. */
+/**
+ * Token identity as returned by /v1/auth/sso and /v1/auth/me (DROID.md
+ * fix-list: users is ADMIN-only — employees have no users row; nik, email,
+ * and fullname ride the decoded JWT, hence no id/timestamps).
+ */
 export interface User {
-  id: string;
   sso_id: string;
-  nik?: string | null;
+  nik: string;
   name: string;
+  email?: string;
   unit?: string | null;
   role?: string;
-  is_active?: boolean;
-  created_at?: string;
-  updated_at?: string;
 }
 
 export interface SessionPayload {
@@ -38,11 +39,11 @@ export interface SessionPayload {
   user: User;
 }
 
-/** Dev-mode SSO login payload (backend SSO_DEV_MODE=true). */
+/** Dev-mode SSO login payload (backend SSO_DEV_MODE=true; NIK required). */
 export interface SsoDevPayload {
   email: string;
   name: string;
-  nik?: string;
+  nik: string;
   unit?: string;
 }
 

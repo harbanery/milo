@@ -19,9 +19,14 @@ type Conversation struct {
 	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
 	// Code selalu berformat CB-00001; keunikan nilai non-kosong dijamin
 	// partial index conversations_code_unique di config/gorm.go.
-	Code       string     `gorm:"column:code;type:varchar(20)" json:"code"`
-	UserID     uuid.UUID  `gorm:"column:user_id;type:uuid;not null;index" json:"user_id"`
-	User       *User      `gorm:"foreignKey:UserID" json:"user,omitempty"`
+	Code string `gorm:"column:code;type:varchar(20)" json:"code"`
+	// NIK identifies the employee (DROID.md fix-list: users is ADMIN-only,
+	// employee identity is bypassed straight from the decoded JWT —
+	// conversations.user_id was REPLACED by nik). UserName freezes the
+	// display name snapshot from the token for the admin transcript and the
+	// replayed welcome greeting (no users row exists to join).
+	NIK       string     `gorm:"column:nik;type:varchar(64);not null;index" json:"nik"`
+	UserName  string     `gorm:"column:user_name;type:varchar(255)" json:"user_name"`
 	CategoryID *uuid.UUID `gorm:"column:category_id;type:uuid;index" json:"category_id"`
 	Category   *Category  `gorm:"foreignKey:CategoryID;constraint:OnDelete:SET NULL" json:"category,omitempty"`
 	// Status: TERJAWAB | SEBAGIAN | TIDAK_TERJAWAB.

@@ -1,13 +1,7 @@
 package auth
 
-import (
-	"time"
-
-	"github.com/google/uuid"
-)
-
-// SSORequest logs an employee into the portal. In SSO_DEV_MODE only
-// email+name are required; otherwise sso_token is validated against the
+// SSORequest logs an employee into the portal. In SSO_DEV_MODE
+// email+name+nik are required; otherwise sso_token is validated against the
 // external SSO endpoint.
 type SSORequest struct {
 	SsoToken string `json:"sso_token"`
@@ -17,17 +11,16 @@ type SSORequest struct {
 	Unit     string `json:"unit"`
 }
 
-// UserData is the users row exposed to clients (DROID.md users shape).
+// UserData is the TOKEN identity exposed to clients (DROID.md fix-list:
+// users is ADMIN-only — employees have no users row; nik/email/fullname ride
+// the decoded JWT, so there is no id/created_at/updated_at to report).
 type UserData struct {
-	ID        uuid.UUID `json:"id"`
-	SsoID     string    `json:"sso_id"`
-	NIK       string    `json:"nik"`
-	Name      string    `json:"name"`
-	Unit      string    `json:"unit"`
-	Role      string    `json:"role"`
-	IsActive  bool      `json:"is_active"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	SsoID string `json:"sso_id"`
+	NIK   string `json:"nik"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Unit  string `json:"unit"`
+	Role  string `json:"role"`
 }
 
 type SSOResponse struct {

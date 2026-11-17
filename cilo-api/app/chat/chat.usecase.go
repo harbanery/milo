@@ -165,7 +165,7 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
 
-	user, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
@@ -177,7 +177,7 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 		quickChats = []entity.QuickChat{}
 	}
 
-	greeting := "Halo" + greetName(user.Name) + welcomeGreetingSuffix
+	greeting := "Halo" + greetName(requester.Name) + welcomeGreetingSuffix
 	intro := welcomeIntro
 
 	response := WelcomeResponse{
@@ -305,7 +305,7 @@ func joinChatTitles(chats []entity.QuickChat) string {
 // a greeting bubble plus either the quick-chat hint bubble (chips included)
 // or the text-only invitation (DROID.md conversations item 1). category nil
 // addresses the synthetic "Lainnya" bucket of uncategorized quick chats.
-func (u *chatUseCase) buildTopicBubbles(user *entity.User, category *entity.QuickChatCategory) ([]Bubble, string) {
+func (u *chatUseCase) buildTopicBubbles(requester *requesterIdentity, category *entity.QuickChatCategory) ([]Bubble, string) {
 	categoryName := topicUncategorized
 	quickChats := []entity.QuickChat{}
 	if category != nil {
@@ -325,9 +325,9 @@ func (u *chatUseCase) buildTopicBubbles(user *entity.User, category *entity.Quic
 		u.Log.Warnf("failed to list quick chats for topic: %v", err)
 	}
 
-	greeting := fmt.Sprintf(topicGreetingFormat, greetName(user.Name), categoryName)
+	greeting := fmt.Sprintf(topicGreetingFormat, greetName(requester.Name), categoryName)
 	if category == nil {
-		greeting = fmt.Sprintf(topicUncategorizedHi, greetName(user.Name))
+		greeting = fmt.Sprintf(topicUncategorizedHi, greetName(requester.Name))
 	}
 
 	bubbles := []Bubble{{Type: BubbleText, Text: greeting}}
@@ -345,9 +345,9 @@ func (u *chatUseCase) buildTopicBubbles(user *entity.User, category *entity.Quic
 // the user bubble (category name) is already saved by SendMessage; here the
 // bot reply is stored (source SHORTCUT â€” an instant template answer) and the
 // conversation stats advance, exactly like a shortcut reply.
-func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, user *entity.User, category *entity.QuickChatCategory) error {
+func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, requester *requesterIdentity, category *entity.QuickChatCategory) error {
 	started := time.Now()
-	bubbles, answer := u.buildTopicBubbles(user, category)
+	bubbles, answer := u.buildTopicBubbles(requester, category)
 
 	assistantMessage := &entity.Message{
 		ConversationID: conversation.ID,
@@ -399,58 +399,35 @@ func topicName(category *entity.QuickChatCategory) string {
 	return category.Name
 }
 
-// resolveRequester maps the request identity to a users row for both token
-// kinds (DROID.md): the mobile path sends the external C-Office token whose
-// body holds {fullname, email, nik, userRole} (unverified decode, users are
-// copied on first sight); portal requests carry the internal verified token.
-func (u *chatUseCase) resolveRequester(c *fiber.Ctx) (*entity.User, error) {
-	if mobile := middleware.GetMobileClaims(c); mobile != nil {
-		user, err := u.Repo.FindUserByNIK(mobile.NIK)
-		if err == nil {
-			if mobile.Fullname != "" && mobile.Fullname != user.Name {
-				user.Name = mobile.Fullname
-				if err := u.Repo.SaveUser(user); err != nil {
-					u.Log.Warnf("failed to refresh mobile user profile: %v", err)
-				}
-			}
-			return user, nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			u.Log.Errorf("failed to find user by nik: %v", err)
-			return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat profil pengguna")
-		}
+// requesterIdentity is the employee identity resolved straight from the
+// decoded token (DROID.md fix-list: users is ADMIN-only — no users row is
+// read or written for employees; conversations and feedbacks key on NIK).
+type requesterIdentity struct {
+	NIK   string
+	Name  string
+	Email string
+}
 
-		user = &entity.User{
-			SsoID:    "c-office:" + mobile.NIK,
-			NIK:      mobile.NIK,
-			Name:     mobile.Fullname,
-			Role:     entity.RoleEmployee,
-			IsActive: true,
-		}
-		if err := u.Repo.SaveUser(user); err != nil {
-			u.Log.Errorf("failed to create mobile user: %v", err)
-			return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat profil pengguna")
-		}
-		return user, nil
+// resolveRequester maps the request identity for both token kinds
+// (DROID.md): the mobile path sends the external C-Office token whose body
+// holds {fullname, email, nik, userRole} (unverified decode); portal
+// requests carry the internal verified token whose claims embed the same
+// identity (sub = nik). Neither kind touches the users table.
+func (u *chatUseCase) resolveRequester(c *fiber.Ctx) (*requesterIdentity, error) {
+	if mobile := middleware.GetMobileClaims(c); mobile != nil {
+		return &requesterIdentity{NIK: mobile.NIK, Name: mobile.Fullname, Email: mobile.Email}, nil
 	}
 
 	claims := middleware.GetClaims(c)
 	if claims == nil {
 		return nil, fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
 	}
-	userID, err := uuid.Parse(claims.Sub)
-	if err != nil {
-		return nil, fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid")
+	// Tokens minted before the nik-bypass switch carry a user UUID instead —
+	// reject them so the client re-logs in (employees have no row anymore).
+	if strings.TrimSpace(claims.NIK) == "" {
+		return nil, fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid atau kedaluwarsa")
 	}
-	user, err := u.Repo.FindUserByID(userID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fiber.NewError(fiber.StatusUnauthorized, "Pengguna tidak ditemukan")
-		}
-		u.Log.Errorf("failed to find user by id: %v", err)
-		return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat profil pengguna")
-	}
-	return user, nil
+	return &requesterIdentity{NIK: claims.NIK, Name: claims.Name, Email: claims.Email}, nil
 }
 
 // chatImage is one validated image attachment of a multipart chat request.
@@ -544,7 +521,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "SEND MESSAGE CHAT"
 
-	user, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
@@ -577,7 +554,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		}
 	}
 
-	conversation, err := u.resolveConversation(user.ID, conversationID, message)
+	conversation, err := u.resolveConversation(requester, conversationID, message)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
 		return err
@@ -636,12 +613,12 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	if image == nil {
 		category, err := u.Repo.FindQuickChatCategoryByName(message)
 		if err == nil {
-			return u.replyTopic(c, sessionID, module, conversation, userMessage, user, category)
+			return u.replyTopic(c, sessionID, module, conversation, userMessage, requester, category)
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			u.Log.Warnf("failed to resolve quick chat category for %q: %v", message, err)
 		} else if strings.EqualFold(strings.TrimSpace(message), topicUncategorized) {
-			return u.replyTopic(c, sessionID, module, conversation, userMessage, user, nil)
+			return u.replyTopic(c, sessionID, module, conversation, userMessage, requester, nil)
 		}
 	}
 
@@ -827,7 +804,7 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module strin
 	return helper.OK(c, "Jawaban berhasil dibuat", response)
 }
 
-func (u *chatUseCase) resolveConversation(userID uuid.UUID, conversationID *string, message string) (*entity.Conversation, error) {
+func (u *chatUseCase) resolveConversation(requester *requesterIdentity, conversationID *string, message string) (*entity.Conversation, error) {
 	if conversationID != nil && strings.TrimSpace(*conversationID) != "" {
 		id, err := uuid.Parse(strings.TrimSpace(*conversationID))
 		if err != nil {
@@ -837,15 +814,18 @@ func (u *chatUseCase) resolveConversation(userID uuid.UUID, conversationID *stri
 		if err != nil {
 			return nil, fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 		}
-		if conversation.UserID != userID {
+		if conversation.NIK != requester.NIK {
 			return nil, fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 		}
 		return conversation, nil
 	}
 
+	// DROID.md fix-list: conversations key on NIK; user_name freezes the
+	// display-name snapshot from the token (no users row exists to join).
 	conversation := &entity.Conversation{
-		UserID: userID,
-		Status: entity.ConversationPartial,
+		NIK:      requester.NIK,
+		UserName: requester.Name,
+		Status:   entity.ConversationPartial,
 	}
 	if err := u.Repo.CreateConversation(conversation); err != nil {
 		u.Log.Errorf("failed to create conversation: %v", err)
@@ -2285,7 +2265,7 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "LIST CONVERSATIONS"
 
-	user, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
@@ -2293,18 +2273,18 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 
 	page, pageSize := helper.GetPagination(c)
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
-		"user_id":   user.ID,
-		"page":      page,
-		"page_size": pageSize,
+		"nik":        requester.NIK,
+		"page":       page,
+		"page_size":  pageSize,
 	})).Info("")
 
-	total, err := u.Repo.CountUserConversations(user.ID)
+	total, err := u.Repo.CountUserConversations(requester.NIK)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
 	}
 
-	conversations, err := u.Repo.ListUserConversations(user.ID, int(pageSize), helper.PaginationOffset(page, pageSize))
+	conversations, err := u.Repo.ListUserConversations(requester.NIK, int(pageSize), helper.PaginationOffset(page, pageSize))
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
@@ -2443,7 +2423,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "GET CONVERSATION"
 
-	user, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
@@ -2455,13 +2435,13 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "ID percakapan tidak valid")
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
-		"user_id":         user.ID,
+		"nik":             requester.NIK,
 		"conversation_id": conversationID,
 		"last_message_id": c.Query("last_message_id"),
 	})).Info("")
 
 	conversation, err := u.Repo.FindConversationByID(conversationID)
-	if err != nil || conversation.UserID != user.ID {
+	if err != nil || conversation.NIK != requester.NIK {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
@@ -2610,13 +2590,9 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 // persisted; the nil-UUID id lets clients tell it apart from real rows
 // (e.g. when picking the last_message_id cursor).
 func (u *chatUseCase) welcomeItem(conversation *entity.Conversation) MessageItem {
-	name := ""
-	if user, err := u.Repo.FindUserByID(conversation.UserID); err == nil {
-		name = user.Name
-	} else {
-		u.Log.Warnf("failed to load user for transcript welcome: %v", err)
-	}
-	greeting := "Halo" + greetName(name) + welcomeGreetingSuffix
+	// DROID.md fix-list: no users row exists — the greeting name comes from
+	// the user_name snapshot frozen on the conversation at creation.
+	greeting := "Halo" + greetName(conversation.UserName) + welcomeGreetingSuffix
 
 	return MessageItem{
 		ID:        uuid.Nil,
@@ -2636,7 +2612,7 @@ func (u *chatUseCase) DeleteConversation(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "DELETE CONVERSATION"
 
-	user, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
@@ -2648,12 +2624,12 @@ func (u *chatUseCase) DeleteConversation(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "ID percakapan tidak valid")
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
-		"user_id":         user.ID,
+		"nik":             requester.NIK,
 		"conversation_id": conversationID,
 	})).Info("")
 
 	conversation, err := u.Repo.FindConversationByID(conversationID)
-	if err != nil || conversation.UserID != user.ID {
+	if err != nil || conversation.NIK != requester.NIK {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
@@ -2677,7 +2653,7 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "CHAT FEEDBACK"
 
-	user, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
 		return err
@@ -2701,7 +2677,7 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 	}
 	rating := *request.Rating
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
-		"user_id":    user.ID,
+		"nik":        requester.NIK,
 		"message_id": request.MessageID,
 		"rating":     rating,
 	})).Info("")
@@ -2729,14 +2705,14 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Jawaban yang tidak terjawab tidak dapat dinilai")
 	}
 	conversation, err := u.Repo.FindConversationByID(message.ConversationID)
-	if err != nil || conversation.UserID != user.ID {
+	if err != nil || conversation.NIK != requester.NIK {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
 
 	feedback := &entity.Feedback{
 		MessageID: messageID,
-		UserID:    user.ID,
+		NIK:       requester.NIK,
 		Rating:    rating,
 		Note:      strings.TrimSpace(request.Note),
 	}

@@ -18,7 +18,10 @@ type Feedback struct {
 	// cascades to its messages and feedback.
 	MessageID uuid.UUID `gorm:"column:message_id;type:uuid;not null;uniqueIndex" json:"message_id"`
 	Message   *Message  `gorm:"foreignKey:MessageID;constraint:OnDelete:CASCADE" json:"-"`
-	UserID    uuid.UUID `gorm:"column:user_id;type:uuid;not null" json:"user_id"`
+	// NIK identifies the rating employee (DROID.md fix-list: users is
+	// ADMIN-only, employee identity is bypassed from the decoded JWT —
+	// feedbacks.user_id was REPLACED by nik).
+	NIK string `gorm:"column:nik;type:varchar(64);not null" json:"nik"`
 	// Rating: true = puas, false = tidak puas (DROID.md fix-list: boolean).
 	Rating bool `gorm:"column:rating;type:boolean;not null" json:"rating"`
 	// Note is an optional free-text reason (shown only in admin detail views).

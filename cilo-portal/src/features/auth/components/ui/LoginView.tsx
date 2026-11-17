@@ -24,6 +24,7 @@ export function LoginView() {
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [nik, setNik] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,12 +44,19 @@ export function LoginView() {
       setError("Masukkan email kantor yang valid.");
       return;
     }
+    // NIK kini wajib: identitas pegawai dibypass langsung dari token JWT
+    // (tabel users hanya untuk admin), percakapan & feedback berkunci NIK.
+    if (!nik.trim()) {
+      setError("NIK wajib diisi.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       const session = await authService.sso({
         name: name.trim(),
         email: email.trim(),
+        nik: nik.trim(),
       });
       setSession(session.token, session.user);
       router.replace("/");
@@ -92,6 +100,15 @@ export function LoginView() {
               autoComplete="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
+              disabled={submitting}
+            />
+            <Input
+              label="NIK"
+              name="nik"
+              placeholder="cth. 1990"
+              autoComplete="off"
+              value={nik}
+              onChange={(event) => setNik(event.target.value)}
               disabled={submitting}
             />
             {error && (
