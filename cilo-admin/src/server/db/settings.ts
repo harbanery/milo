@@ -3,7 +3,7 @@ import { query } from "../pool";
 import type { SystemSettings } from "@/types";
 
 // Settings module: the single system_settings row (id=1). Updates also
-// rewrite the no-TTL cache:system_settings Redis copy so the setting
+// rewrite the no-TTL chatbot:cache:system_settings Redis copy so the setting
 // middleware in cilo-api picks the new values up without a DB read
 // (DROID.md fix-list: cache hanya berubah ketika settings diubah lagi).
 

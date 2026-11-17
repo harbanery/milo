@@ -15,7 +15,7 @@ export async function GET(req: Request): Promise<NextResponse> {
 }
 
 // PUT /api/v1/admin/settings — validated partial update; also rewrites the
-// no-TTL cache:system_settings copy read by the cilo-api setting middleware
+// no-TTL chatbot:cache:system_settings copy read by the cilo-api setting middleware
 // (DROID.md fix-list: cache hanya berubah ketika settings diubah lagi).
 export async function PUT(req: Request): Promise<NextResponse> {
   return guard(req, async () => {
@@ -23,27 +23,52 @@ export async function PUT(req: Request): Promise<NextResponse> {
     if (auth.response) return auth.response;
     const claims = auth.claims;
 
-    let body: { threshold?: number; timeout_seconds?: number; page_size?: number };
+    let body: {
+      threshold?: number;
+      timeout_seconds?: number;
+      page_size?: number;
+    };
     try {
       body = (await req.json()) as typeof body;
     } catch {
-      return NextResponse.json({ success: false, message: "Body permintaan tidak valid" }, { status: 400 });
-    }
-
-    if (body.threshold !== undefined && (body.threshold < 0 || body.threshold > 100)) {
-      return NextResponse.json({ success: false, message: "Threshold harus antara 0 dan 100" }, { status: 400 });
-    }
-    if (body.timeout_seconds !== undefined && (body.timeout_seconds < 1 || body.timeout_seconds > 300)) {
       return NextResponse.json(
-        { success: false, message: "Timeout harus antara 1 dan 300 detik" },
-        { status: 400 }
+        { success: false, message: "Body permintaan tidak valid" },
+        { status: 400 },
       );
     }
-    if (body.page_size !== undefined && (body.page_size < 1 || body.page_size > 100)) {
-      return NextResponse.json({ success: false, message: "Page size harus antara 1 dan 100" }, { status: 400 });
+
+    if (
+      body.threshold !== undefined &&
+      (body.threshold < 0 || body.threshold > 100)
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Threshold harus antara 0 dan 100" },
+        { status: 400 },
+      );
+    }
+    if (
+      body.timeout_seconds !== undefined &&
+      (body.timeout_seconds < 1 || body.timeout_seconds > 300)
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Timeout harus antara 1 dan 300 detik" },
+        { status: 400 },
+      );
+    }
+    if (
+      body.page_size !== undefined &&
+      (body.page_size < 1 || body.page_size > 100)
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Page size harus antara 1 dan 100" },
+        { status: 400 },
+      );
     }
 
-    const updated = await settings.updateSettings({ ...body, updatedBy: claims.sub });
+    const updated = await settings.updateSettings({
+      ...body,
+      updatedBy: claims.sub,
+    });
 
     await recordAudit({
       module: "PENGATURAN",

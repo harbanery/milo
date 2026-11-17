@@ -90,7 +90,7 @@ func main() {
 	if url := os.Getenv("REDIS_URL"); url != "" {
 		opt, _ := redis.ParseURL(url)
 		rdb := redis.NewClient(opt)
-		if llen, err := rdb.LLen(context.Background(), "queue:ingest").Result(); err == nil {
+		if llen, err := rdb.LLen(context.Background(), "chatbot:worker:ingest").Result(); err == nil {
 			fmt.Printf("QUEUE_INGEST_LEN: %d\n", llen)
 		}
 		rdb.Close()
@@ -242,13 +242,13 @@ func main() {
 		defer rdb.Close()
 		for _, id := range ids {
 			payload, _ := json.Marshal(map[string]string{"document_id": id, "action": "reindex"})
-			if err := rdb.LPush(context.Background(), "queue:ingest", payload).Err(); err != nil {
+			if err := rdb.LPush(context.Background(), "chatbot:worker:ingest", payload).Err(); err != nil {
 				fmt.Printf("REINDEX_ENQUEUE_ERROR %s: %v\n", id, err)
 				os.Exit(1)
 			}
 			fmt.Printf("REINDEX_ENQUEUED: %s\n", id)
 		}
-		fmt.Printf("REINDEX: %d job masuk antrean queue:ingest (jalankan cilo-api agar worker memproses)\n", len(ids))
+		fmt.Printf("REINDEX: %d job masuk antrean chatbot:worker:ingest (jalankan cilo-api agar worker memproses)\n", len(ids))
 		return
 	}
 
@@ -275,10 +275,10 @@ func main() {
 			continue
 		}
 		type hit struct {
-			Title  string  `gorm:"column:title"`
-			Idx    int     `gorm:"column:chunk_index"`
-			Score  float64 `gorm:"column:score"`
-			Head   string  `gorm:"column:head"`
+			Title string  `gorm:"column:title"`
+			Idx   int     `gorm:"column:chunk_index"`
+			Score float64 `gorm:"column:score"`
+			Head  string  `gorm:"column:head"`
 		}
 		var hits []hit
 		if err := db.Raw(`

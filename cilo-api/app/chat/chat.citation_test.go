@@ -116,10 +116,10 @@ func TestSelectRetrievalKeepsFAQsAndChunksTogether(t *testing.T) {
 		chunkResult(uuid.New(), 15, "Bab V", "Pasal 2", "b", 0.41),  // 41 < 50
 	}
 	faqs := []FaqVectorResult{
-		{Faq: entity.Faq{Status: entity.FaqActive}, Score: 0.74},          // 74 >= 50
-		{Faq: entity.Faq{Status: entity.FaqInactive}, Score: 0.90},        // NONAKTIF never
-		{Faq: entity.Faq{Status: entity.FaqNeedsReview}, Score: 0.66},     // 66 >= 50
-		{Faq: entity.Faq{Status: entity.FaqActive}, Score: 0.30},          // 30 < 50
+		{Faq: entity.Faq{Status: entity.FaqActive}, Score: 0.74},      // 74 >= 50
+		{Faq: entity.Faq{Status: entity.FaqInactive}, Score: 0.90},    // NONAKTIF never
+		{Faq: entity.Faq{Status: entity.FaqNeedsReview}, Score: 0.66}, // 66 >= 50
+		{Faq: entity.Faq{Status: entity.FaqActive}, Score: 0.30},      // 30 < 50
 	}
 
 	selectedChunks, selectedFaqs := selectRetrieval(chunks, faqs, 50)
@@ -405,5 +405,67 @@ func TestSumberLabelNormalizedToPlainMarker(t *testing.T) {
 	}
 	if got := stripCitationMarkers("Cek [Sumber 2] ya.", 2); got != "Cek ya." {
 		t.Fatalf("strip must normalize [Sumber n] first, got %q", got)
+	}
+}
+
+// DROID.md fix-list: an answer that already comes from an FAQ (status AKTIF
+// or PERLU_TINJAUAN) ships WITHOUT citations — the FAQ text lives in the
+// chat bubble, the [n] markers copied from the document sources are
+// stripped, and the discussed category stays anchored for the history
+// title. Document-only answers above the threshold keep their citations;
+// a keyword-rescued match answers without citations.
+func TestFinalizeAnswerCitationsFaqAnswerNeedsNoCitations(t *testing.T) {
+	documentID := uuid.New()
+	anchor := uuid.New()
+
+	chunk := chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Klaim kesehatan wajib menyertakan kuitansi asli.", 0.82)
+	chunk.CategoryID = &anchor
+	chunks := []VectorResult{chunk}
+
+	activeFaq := FaqVectorResult{Faq: entity.Faq{Question: "Bagaimana prosedur klaim?", Status: entity.FaqActive, CategoryID: &anchor}, Score: 0.91}
+	reviewFaq := FaqVectorResult{Faq: entity.Faq{Question: "Berapa batas pengajuan?", Status: entity.FaqNeedsReview, CategoryID: &anchor}, Score: 0.74}
+	// The prompt numbers the document chunks only (FAQs are [FAQ]-labelled
+	// without a number), so a 1-chunk context can only produce a [1] marker.
+	answer := "Jawaban dari FAQ [1] sesuai dokumen."
+
+	for name, faqs := range map[string][]FaqVectorResult{
+		"AKTIF":          {activeFaq},
+		"PERLU_TINJAUAN": {reviewFaq},
+	} {
+		text, citations, discussed := finalizeAnswerCitations(answer, chunks, faqs, false, 0.91, 50)
+		if len(citations) != 0 {
+			t.Fatalf("%s: FAQ-sourced answer must carry no citations, got %d", name, len(citations))
+		}
+		if strings.Contains(text, "[1]") {
+			t.Fatalf("%s: citation markers must be stripped from an FAQ answer, got %q", name, text)
+		}
+		if discussed == nil || *discussed != anchor {
+			t.Fatalf("%s: discussed category must stay anchored for the history title, got %v", name, discussed)
+		}
+	}
+
+	// Document-only answers above the threshold keep their citation and
+	// the renumbered marker.
+	text, citations, discussed := finalizeAnswerCitations("Jawaban dokumen [1].", chunks, nil, false, 0.82, 50)
+	if len(citations) != 1 || citations[0].SourceType != "document" {
+		t.Fatalf("document-only answer must cite the document, got %+v", citations)
+	}
+	if !strings.Contains(text, "[1]") {
+		t.Fatalf("document answer must keep its renumbered marker, got %q", text)
+	}
+	if discussed == nil || *discussed != anchor {
+		t.Fatalf("document answer must anchor the discussed category, got %v", discussed)
+	}
+
+	// A keyword-rescued chunk answers without citations or markers.
+	text, citations, _ = finalizeAnswerCitations("Jawaban rescue [1].", chunks, nil, true, 0.5, 50)
+	if len(citations) != 0 || strings.Contains(text, "[1]") {
+		t.Fatalf("rescued answer must ship without citations or markers, got %d citations and %q", len(citations), text)
+	}
+
+	// A below-threshold document match answers without citations too.
+	text, citations, _ = finalizeAnswerCitations("Jawaban lemah [1].", chunks, nil, false, 0.4, 50)
+	if len(citations) != 0 || strings.Contains(text, "[1]") {
+		t.Fatalf("below-threshold answer must ship without citations or markers, got %d citations and %q", len(citations), text)
 	}
 }

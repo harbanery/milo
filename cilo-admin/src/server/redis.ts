@@ -3,8 +3,8 @@ import Redis from "ioredis";
 import { REDIS_URL } from "./env";
 
 // Singleton ioredis client. It shares the Redis instance cilo-api uses:
-// queue:ingest (job queue), cache:system_settings, cache:dashboard and the
-// cilo:worker:* status keys.
+// chatbot:worker:ingest (job queue), chatbot:cache:system_settings,
+// chatbot:cache:dashboard and the chatbot:worker:* status keys.
 declare global {
   var __ciloRedis: Redis | undefined;
 }
@@ -20,21 +20,21 @@ global.__ciloRedis = redis;
 
 /** Redis key constants shared with cilo-api (see helper/cache.go). */
 export const KEYS = {
-  settingsCache: "cache:system_settings",
-  dashboardCache: "cache:dashboard",
-  kbVersion: "cilo:kb:version",
-  answerCachePrefix: "chat:ans:",
-  ingestQueue: "queue:ingest",
-  workerProcessed: "cilo:worker:processed",
-  workerFailed: "cilo:worker:failed",
-  workerLastJobAt: "cilo:worker:last_job_at",
-  workerHeartbeat: "cilo:worker:heartbeat",
-  loginRateLimit: (ip: string) => `ratelimit:login:${ip}`,
+  settingsCache: "chatbot:cache:system_settings",
+  dashboardCache: "chatbot:cache:dashboard",
+  kbVersion: "chatbot:kb:version",
+  answerCachePrefix: "chatbot:ans:",
+  ingestQueue: "chatbot:worker:ingest",
+  workerProcessed: "chatbot:worker:processed",
+  workerFailed: "chatbot:worker:failed",
+  workerLastJobAt: "chatbot:worker:last_job_at",
+  workerHeartbeat: "chatbot:worker:heartbeat",
+  loginRateLimit: (ip: string) => `chatbot:ratelimit:login:${ip}`,
 } as const;
 
 /**
- * BumpKBVersion increments cilo:kb:version and drops every cached chat
- * answer (chat:ans:*), mirroring helper.BumpKBVersion in cilo-api: after a
+ * BumpKBVersion increments chatbot:kb:version and drops every cached chat
+ * answer (chatbot:ans:*), mirroring helper.BumpKBVersion in cilo-api: after a
  * knowledge change the next question must be answered from the fresh
  * knowledge base (DROID.md §2B "cache lama digugurkan"). SCAN-based, never
  * KEYS. Best-effort: a Redis hiccup only leaves stale cache until its TTL.

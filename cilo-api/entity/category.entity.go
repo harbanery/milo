@@ -16,7 +16,7 @@ const (
 // Category mirrors DROID.md table categories: the contact card shown when the
 // AI cannot answer (contact_name, phone, service_hours) plus display metadata.
 type Category struct {
-	ID           uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
 	// Code selalu berformat KAT-001; keunikan nilai non-kosong dijamin
 	// partial index categories_code_unique di config/gorm.go.
 	Code         string    `gorm:"column:code;type:varchar(30)" json:"code"`

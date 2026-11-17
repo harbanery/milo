@@ -23,7 +23,7 @@ const SettingsLocalKey = "app_settings"
 
 // SystemSettingsCacheKey is the Redis key holding the cached settings
 // (written without TTL: it only changes when PUT /v1/admin/settings runs).
-const SystemSettingsCacheKey = "cache:system_settings"
+const SystemSettingsCacheKey = "chatbot:cache:system_settings"
 
 // DefaultAppSettings mirrors the system_settings defaults (see the
 // calibration notes in app/setting/setting.repository.go: threshold 50 sits

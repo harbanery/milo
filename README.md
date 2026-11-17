@@ -2,13 +2,14 @@
 
 Monorepo berisi 3 aplikasi (worker ingest berjalan di dalam cilo-api sebagai proses background):
 
-| Aplikasi | Stack | Port | Keterangan |
-|---|---|---|---|
-| **cilo-admin** | Next.js 16 (**fullstack**) | 3080 | Panel admin: Dashboard, Knowledge (Dokumen & FAQ), Percakapan, Master (Kategori & Chat Cepat + pintasan instan), Pengaturan + Audit Log, Notifikasi. Server Next.js-nya sendiri melayani API admin (`/api/v1`) dengan akses langsung PostgreSQL/Cloudinary/Redis. |
-| **cilo-api** | Golang (Fiber v2, Gorm, air) | 3081 | REST API: SSO karyawan, Chat/RAG (Gemini), endpoint portal/mobile, cache + antrean Redis, **+ worker ingest background** (antrean Redis → unduh file Cloudinary → parse PDF/DOCX/XLSX/TXT → chunking → embedding dokumen & FAQ → simpan ke Postgres + pgvector; statistik di-mirror ke Redis). Auto-migrate + seed saat boot. |
-| **cilo-portal** | Next.js 16 | 3082 | Portal karyawan: Chat, Sitasi, Kartu Kontak, Chat Cepat. |
+| Aplikasi        | Stack                        | Port | Keterangan                                                                                                                                                                                                                                                                                                                    |
+| --------------- | ---------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **cilo-admin**  | Next.js 16 (**fullstack**)   | 3080 | Panel admin: Dashboard, Knowledge (Dokumen & FAQ), Percakapan, Master (Kategori & Chat Cepat + pintasan instan), Pengaturan + Audit Log, Notifikasi. Server Next.js-nya sendiri melayani API admin (`/api/v1`) dengan akses langsung PostgreSQL/Cloudinary/Redis.                                                             |
+| **cilo-api**    | Golang (Fiber v2, Gorm, air) | 3081 | REST API: SSO karyawan, Chat/RAG (Gemini), endpoint portal/mobile, cache + antrean Redis, **+ worker ingest background** (antrean Redis → unduh file Cloudinary → parse PDF/DOCX/XLSX/TXT → chunking → embedding dokumen & FAQ → simpan ke Postgres + pgvector; statistik di-mirror ke Redis). Auto-migrate + seed saat boot. |
+| **cilo-portal** | Next.js 16                   | 3082 | Portal karyawan: Chat, Sitasi, Kartu Kontak, Chat Cepat.                                                                                                                                                                                                                                                                      |
 
 Dokumen penting:
+
 - **[docs/SPEC.md](docs/SPEC.md)** — spesifikasi teknis lengkap (skema 14 tabel, kontrak API, alur RAG/bubbles, struktur folder).
 - **[docs/REDIS.md](docs/REDIS.md)** — penjelasan teks kegunaan Redis di project ini (cache, antrean, status worker, rate-limit) dan perilaku saat Redis tidak tersedia.
 - **[DEPLOY.md](DEPLOY.md)** — panduan deploy ke Dokploy (termasuk §7: melihat log aplikasi).
@@ -21,15 +22,15 @@ cilo-portal (3082) ── REST /v1 ──> cilo-api (3081) ─┬─ PostgreSQL 
         ▲                                 │         ├─ Redis (cache, rate-limit, antrean)
         │                                 │         ├─ Cloudinary (storage dokumen)
         │                                 ├─ Google Gemini (jawaban + embedding)
-        │                                 └─ worker ingest (goroutine, antrean queue:ingest)
+        │                                 └─ worker ingest (goroutine, antrean chatbot:worker:ingest)
         │
         └── chat/sitasi/kontak
 
 cilo-admin (3080, fullstack Next.js)
    browser ── /api/v1 (route handlers) ─┬─ PostgreSQL (baca/tulis skema cilo)
                                         ├─ Cloudinary (upload/hapus dokumen)
-                                        └─ Redis (LPUSH queue:ingest, cache settings,
-                                                  bump kb_version, baca mirror cilo:worker:*)
+                                        └─ Redis (LPUSH chatbot:worker:ingest, cache settings,
+                                                  bump kb_version, baca mirror chatbot:worker:*)
 ```
 
 ## Menjalankan lokal

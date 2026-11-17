@@ -15,18 +15,18 @@ import (
 const (
 	// queueKey is the Redis list document uploads are LPUSHed to; consumed
 	// via BRPOP by the embedded worker loop.
-	queueKey = "queue:ingest"
+	queueKey = "chatbot:worker:ingest"
 	// brpopTimeout keeps the loop responsive to context cancellation.
 	brpopTimeout = 5 * time.Second
 	// jobHardTimeout bounds a single job (download + parse + embed + persist).
 	jobHardTimeout = 10 * time.Minute
 	// heartbeatKey/heartbeatTTL publish worker liveness to Redis for the
-	// admin dashboard (cilo:worker:heartbeat); 15s > 2x brpopTimeout.
-	heartbeatKey = "cilo:worker:heartbeat"
+	// admin dashboard (chatbot:worker:heartbeat); 15s > 2x brpopTimeout.
+	heartbeatKey = "chatbot:worker:heartbeat"
 	heartbeatTTL = 15 * time.Second
 )
 
-// RunLoop consumes queue:ingest with BRPOP (5s timeout) and processes jobs
+// RunLoop consumes chatbot:worker:ingest with BRPOP (5s timeout) and processes jobs
 // sequentially inside the cilo-api process (merged cilo-worker, DROID.md).
 // It returns when ctx is canceled; the current job always runs to completion
 // first, so callers can wait for a clean stop.

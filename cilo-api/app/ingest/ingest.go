@@ -1,8 +1,8 @@
 // Package ingest implements the background ingest pipeline of the merged
-// cilo-worker (DROID.md: "cilo-worker digabung ke cilo-api"): delete → remove
-// chunks; ingest/reindex → download → parse → chunk → embed → persist into
-// document_chunks (embedding folded in, DROID.md) → update the document row.
-// It runs inside the cilo-api process as a goroutine consuming queue:ingest.
+// cilo-worker (DROID.md: "cilo-worker digabung ke cilo-api"): delete â†’ remove
+// chunks; ingest/reindex â†’ download â†’ parse â†’ chunk â†’ embed â†’ persist into
+// document_chunks (embedding folded in, DROID.md) â†’ update the document row.
+// It runs inside the cilo-api process as a goroutine consuming chatbot:worker:ingest.
 package ingest
 
 import (
@@ -26,7 +26,7 @@ import (
 	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
-// Job is the payload pushed to the Redis list `queue:ingest` (by cilo-admin,
+// Job is the payload pushed to the Redis list `chatbot:worker:ingest` (by cilo-admin,
 // fullstack since DROID.md): {"document_id":"<uuid>","action":"ingest"|"reindex"|"delete"}
 // for documents and {"faq_id":"<uuid>","action":"faq_embed"} for FAQ rows.
 type Job struct {
@@ -36,7 +36,7 @@ type Job struct {
 }
 
 // Service processes ingest jobs sequentially and tracks counters mirrored to
-// Redis (cilo:worker:*) so the fullstack cilo-admin dashboard can read them.
+// Redis (chatbot:worker:*) so the fullstack cilo-admin dashboard can read them.
 type Service struct {
 	db         *gorm.DB
 	log        *logrus.Logger
@@ -57,7 +57,7 @@ func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, cl
 // Process runs a single queue job. It never panics the consumer loop: every
 // error is logged, counted, and reflected on the document row as status=GAGAL.
 // It returns nil when the job changed the knowledge base successfully (the
-// consumer loop bumps kb_version on that signal, DROID.md §2B).
+// consumer loop bumps kb_version on that signal, DROID.md Â§2B).
 func (s *Service) Process(ctx context.Context, job Job) error {
 	defer s.touch()
 
@@ -99,17 +99,17 @@ func (s *Service) RecordFailure() {
 }
 
 // recordSuccess/recordFailure bump the in-memory counters and mirror them to
-// Redis (cilo:worker:processed / cilo:worker:failed) so cilo-admin — which
-// owns the admin UI since the fullstack split — can render worker stats
+// Redis (chatbot:worker:processed / chatbot:worker:failed) so cilo-admin â€” which
+// owns the admin UI since the fullstack split â€” can render worker stats
 // without any admin endpoint on cilo-api.
 func (s *Service) recordSuccess() {
 	s.processed.Add(1)
-	s.mirrorStats("cilo:worker:processed")
+	s.mirrorStats("chatbot:worker:processed")
 }
 
 func (s *Service) recordFailure(cause error) {
 	s.failed.Add(1)
-	s.mirrorStats("cilo:worker:failed")
+	s.mirrorStats("chatbot:worker:failed")
 }
 
 func (s *Service) mirrorStats(key string) {
@@ -179,14 +179,14 @@ func (s *Service) touch() {
 	now := time.Now().UTC()
 	s.lastJobAt.Store(&now)
 	// Mirror the timestamp to Redis too: cilo-admin reads the worker status
-	// straight from Redis (cilo:worker:last_job_at) since the fullstack
+	// straight from Redis (chatbot:worker:last_job_at) since the fullstack
 	// split removed the admin endpoints from cilo-api.
 	if s.rdb == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := s.rdb.Set(ctx, "cilo:worker:last_job_at", now.Format(time.RFC3339Nano), 0).Err(); err != nil {
+	if err := s.rdb.Set(ctx, "chatbot:worker:last_job_at", now.Format(time.RFC3339Nano), 0).Err(); err != nil {
 		s.log.Warnf("mirror worker last_job_at: %v", err)
 	}
 }
@@ -283,6 +283,12 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	if err != nil {
 		return err
 	}
+	// 2a. Repair mojibake symbols (DROID.md fix-list: "symbol seperti â†’
+	// diperbaiki jadi symbol"): some extractors decode UTF-8 bytes as
+	// Windows-1252, turning "→" into "â†’" and "—" into "â€”". The repair
+	// runs before chunking so chunks, embeddings, and cited snippets all
+	// carry clean symbols.
+	text = helper.RepairMojibake(text)
 	// 2b. Reflow line-per-word extraction (DROID.md fix-list: dokumen aktif
 	// tapi tidak ditemukan): many PDFs extract as one word per line, which
 	// wrecks both the chunk embeddings and LLM-1's readability. Flowing text
@@ -310,7 +316,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	// document_chunks). Old chunks are replaced INSIDE the same transaction:
 	// a failure above (download/parse/embed) must never leave an active
 	// document chunkless (DROID.md fix-list: dokumen aktif tapi tidak
-	// ditemukan) — the previous chunks stay searchable until the new set is
+	// ditemukan) â€” the previous chunks stay searchable until the new set is
 	// ready, and retries/reindex stay idempotent.
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("document_id = ?", doc.ID).Delete(&entity.DocumentChunk{}).Error; err != nil {
@@ -344,7 +350,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 
 // downloadDocument fetches the document bytes from Cloudinary. The stored
 // secure_url is tried first; when the delivery is refused with 401/403
-// (accounts requiring signed delivery URLs, or authenticated assets — the
+// (accounts requiring signed delivery URLs, or authenticated assets â€” the
 // "unexpected status 401 Unauthorized" ingest failure), the download is
 // retried with signed delivery URLs built from the SDK credentials, first
 // assuming a public (upload) asset, then an authenticated one.
@@ -390,7 +396,7 @@ func (s *Service) downloadDocument(ctx context.Context, doc *entity.Document) ([
 }
 
 // parseDocument picks a parser from the file extension with mime_type
-// fallback (SPEC section 5). Legacy .doc is not parseable → failed with log.
+// fallback (SPEC section 5). Legacy .doc is not parseable â†’ failed with log.
 func (s *Service) parseDocument(doc *entity.Document, data []byte) (string, error) {
 	kind := fileKind(doc.FileName, doc.MimeType)
 	switch kind {

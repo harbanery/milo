@@ -6,7 +6,7 @@ import type { Faq } from "@/types";
 
 // FAQs module. Since the fullstack split the admin app no longer calls
 // Gemini itself: create/update with text changes push a faq_embed job to
-// queue:ingest and the embedded worker inside cilo-api (which owns every
+// chatbot:worker:ingest and the embedded worker inside cilo-api (which owns every
 // Gemini call) fills faqs.embedding + embedded_at.
 
 export async function findAll(filter: {

@@ -9,7 +9,11 @@ import type { PaginationMeta } from "@/types";
 // so the existing lib/http.ts unwrapping keeps working unchanged.
 
 /** Build the pagination meta (SPEC section 3). */
-export function buildMeta(page: number, pageSize: number, total: number): PaginationMeta {
+export function buildMeta(
+  page: number,
+  pageSize: number,
+  total: number,
+): PaginationMeta {
   return {
     page,
     page_size: pageSize,
@@ -18,8 +22,17 @@ export function buildMeta(page: number, pageSize: number, total: number): Pagina
   };
 }
 
-export function ok<T>(data: T, message = "ok", meta?: PaginationMeta): NextResponse {
-  return NextResponse.json({ success: true, message, data, ...(meta ? { meta } : {}) });
+export function ok<T>(
+  data: T,
+  message = "ok",
+  meta?: PaginationMeta,
+): NextResponse {
+  return NextResponse.json({
+    success: true,
+    message,
+    data,
+    ...(meta ? { meta } : {}),
+  });
 }
 
 export function created<T>(data: T, message: string): NextResponse {
@@ -38,7 +51,10 @@ export function fail(status: number, message: string): NextResponse {
  * browser-side failure can be correlated with its server line; the client
  * log ingestion endpoint itself is exempt (it would log its own arrival).
  */
-export async function guard(req: Request, fn: () => Promise<NextResponse>): Promise<NextResponse> {
+export async function guard(
+  req: Request,
+  fn: () => Promise<NextResponse>,
+): Promise<NextResponse> {
   const requestId = crypto.randomUUID();
   const startedAt = Date.now();
   let path = "";
@@ -83,7 +99,7 @@ export async function guard(req: Request, fn: () => Promise<NextResponse>): Prom
 
 /**
  * Best-effort actor label for access logs: decode the Bearer JWT payload
- * (no verification — authorization already happened in requireAdmin) and
+ * (no verification â€” authorization already happened in requireAdmin) and
  * prefer email, then fullname, then nik. Returns undefined for anonymous
  * requests (e.g. login) or malformed tokens.
  */
@@ -93,10 +109,9 @@ function bearerLabel(req: Request): string | undefined {
   const payload = header.slice(7).split(".")[1];
   if (!payload) return undefined;
   try {
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<
-      string,
-      unknown
-    >;
+    const claims = JSON.parse(
+      Buffer.from(payload, "base64url").toString("utf8"),
+    ) as Record<string, unknown>;
     const label = claims.email ?? claims.fullname ?? claims.nik;
     return typeof label === "string" && label.trim() ? label.trim() : undefined;
   } catch {
@@ -107,12 +122,14 @@ function bearerLabel(req: Request): string | undefined {
 /**
  * Read the 1-based `page` query param; the page size comes from
  * system_settings (DROID.md fix-list: page_size milik settings, bukan query
- * param) clamped to 1..100 — mirroring helper.GetPagination in cilo-api.
- * The hot copy lives in Redis (cache:system_settings, written by this app on
+ * param) clamped to 1..100 â€” mirroring helper.GetPagination in cilo-api.
+ * The hot copy lives in Redis (chatbot:cache:system_settings, written by this app on
  * every settings PUT); on a cache miss the DB row is read and the cache is
  * primed so the next request stays Redis-only.
  */
-export async function getPagination(url: URL): Promise<{ page: number; pageSize: number }> {
+export async function getPagination(
+  url: URL,
+): Promise<{ page: number; pageSize: number }> {
   const raw = url.searchParams.get("page") ?? "1";
   let page = Number.parseInt(raw, 10);
   if (!Number.isFinite(page) || page < 1) page = 1;
@@ -131,8 +148,12 @@ export async function getPagination(url: URL): Promise<{ page: number; pageSize:
 
   if (!pageSize) {
     try {
-      const row = await query<{ threshold: number; timeout_seconds: number; page_size: number }>(
-        `SELECT threshold, timeout_seconds, page_size FROM cilo.system_settings WHERE id = 1`
+      const row = await query<{
+        threshold: number;
+        timeout_seconds: number;
+        page_size: number;
+      }>(
+        `SELECT threshold, timeout_seconds, page_size FROM cilo.system_settings WHERE id = 1`,
       );
       pageSize = Number(row.rows[0]?.page_size ?? 10);
       if (pageSize > 0) {
@@ -143,7 +164,7 @@ export async function getPagination(url: URL): Promise<{ page: number; pageSize:
               threshold: Number(row.rows[0]?.threshold ?? 50),
               timeout_seconds: Number(row.rows[0]?.timeout_seconds ?? 5),
               page_size: pageSize,
-            })
+            }),
           )
           .catch(() => undefined);
       }
@@ -166,13 +187,14 @@ export function escapeLike(input: string): string {
 /**
  * The request IP for audit rows (x-forwarded-for first, then x-real-ip),
  * normalized to a PostgreSQL-inet-compatible string ("" when unknown).
- * A bare IPv6 such as "::1" must NOT run through a ":port" strip — the port
+ * A bare IPv6 such as "::1" must NOT run through a ":port" strip â€” the port
  * only exists in "[IPv6]:port" or "IPv4:port" forms; stripping "::1" would
  * leave "::", which the inet column rejects (audit inserts then fail).
  */
 export function requestIP(req: Request): string {
   const forwarded = req.headers.get("x-forwarded-for");
-  const candidate = forwarded?.split(",")[0].trim() || req.headers.get("x-real-ip") || "";
+  const candidate =
+    forwarded?.split(",")[0].trim() || req.headers.get("x-real-ip") || "";
   return normalizeInet(candidate);
 }
 

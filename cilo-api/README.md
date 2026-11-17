@@ -70,8 +70,8 @@ All admin features (documents, FAQs, categories, quick chats, settings, audit lo
 notifications, dashboard, conversations, worker status, and the passwordless admin
 login) are served by the fullstack **cilo-admin** app at `/api/v1/...` — see
 `../cilo-admin` and `../docs/SPEC.md`. The ingest worker still runs inside cilo-api
-and mirrors its counters to Redis (`cilo:worker:processed|failed|last_job_at`,
-heartbeat `cilo:worker:heartbeat`) for the admin dashboard.
+and mirrors its counters to Redis (`chatbot:worker:processed|failed|last_job_at`,
+heartbeat `chatbot:worker:heartbeat`) for the admin dashboard.
 
 **User (Bearer JWT, role user)**
 

@@ -114,9 +114,9 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	chatHandler := chat.NewChatHandler(chatUseCase)
 
 	// INGEST WORKER (merged cilo-worker, DROID.md: background process inside
-	// cilo-api). The loop consumes queue:ingest from Redis — jobs are pushed
+	// cilo-api). The loop consumes chatbot:worker:ingest from Redis — jobs are pushed
 	// by the fullstack cilo-admin (document ingest/delete + faq_embed); the
-	// counters are mirrored to Redis (cilo:worker:*) for the admin dashboard.
+	// counters are mirrored to Redis (chatbot:worker:*) for the admin dashboard.
 	ingestService := ingest.NewService(config.DB, config.Log, geminiClient, cloudinaryClient, config.Redis)
 
 	workerCtx, cancelWorker := context.WithCancel(context.Background())

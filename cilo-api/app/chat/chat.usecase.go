@@ -234,6 +234,21 @@ func (u *chatUseCase) groupQuickChats(chats []entity.QuickChat) []QuickChatGroup
 	return result
 }
 
+// loadQuickChatGroups lists the active quick chats and groups them by their
+// Master Chat Cepat categories. Shared by every reply that shows the
+// two-level quick-chat chips without retrieved context (the fallback and the
+// conversational follow-up, DROID.md item 3). Repository errors degrade to
+// an empty slice — the reply then simply ships without the chips.
+func (u *chatUseCase) loadQuickChatGroups() []QuickChatGroup {
+	quickChats := []entity.QuickChat{}
+	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
+		quickChats = list
+	} else {
+		u.Log.Warnf("failed to list quick chats for reply chips: %v", err)
+	}
+	return u.groupQuickChats(quickChats)
+}
+
 // greetName renders the ", Arif" suffix from a full name (empty when absent).
 func greetName(name string) string {
 	first := helper.FirstName(name)
@@ -876,10 +891,12 @@ func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer c
 // DROID.md fix-list (aturan status FAQ): AKTIF FAQs are the primary,
 // most-sought source — they fill the FAQ retrieval slots first; FAQs with
 // status PERLU_TINJAUAN only fill the remaining slots AND only survive
-// when a document chunk is selected too (their knowledge needs the
-// document citations as the cross-check); NONAKTIF FAQs never appear (the
+// when a document chunk is selected too (the chunk cross-checks their
+// knowledge inside the prompt); NONAKTIF FAQs never appear (the
 // vector search already excludes them). Matched FAQs feed the ANSWER TEXT
-// only — they never become citations (buildCitations is documents-only).
+// only — they never become citations, and an FAQ-sourced answer of either
+// status (AKTIF or PERLU_TINJAUAN) carries no citations at all
+// (finalizeAnswerCitations).
 func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold float64) ([]VectorResult, []FaqVectorResult) {
 	selectedFaqs := []FaqVectorResult{}
 	for _, status := range []string{entity.FaqActive, entity.FaqNeedsReview} {
@@ -929,11 +946,12 @@ func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold fl
 		selectedChunks, selectedFaqs = keptChunks, keptFaqs
 	}
 	// DROID.md fix-list (status PERLU_TINJAUAN): a review FAQ only appears
-	// ALONGSIDE document citations — "perlu sitasi dari dokumen juga (kalau
-	// tidak ada, tidak perlu ditampilkan)". With no surviving document
-	// chunk the review FAQs are dropped entirely; AKTIF FAQs may still
-	// answer on their own (their text shows up in the chat bubble, source
-	// FAQ, without citations).
+	// ALONGSIDE a surviving document chunk — the chunk cross-checks its
+	// knowledge inside the LLM-1 prompt. With no surviving document chunk
+	// the review FAQs are dropped entirely; AKTIF FAQs may still answer on
+	// their own. Answers sourced from an FAQ of EITHER status ship without
+	// citations (finalizeAnswerCitations) — the document chunks are silent
+	// context, never a displayed citation.
 	if len(selectedChunks) == 0 {
 		keptFaqs := make([]FaqVectorResult, 0, len(selectedFaqs))
 		for _, faq := range selectedFaqs {
@@ -1119,26 +1137,12 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	// DROID.md fix-list: citations are DOCUMENTS ONLY — the reply may cite
 	// several documents at once; same-document chunks of one paragraph merge
 	// into a single citation, cross-category candidates never make it here
-	// (selectRetrieval drops them before the prompt), and FAQs appear in
-	// the chat text only, never as citations.
-	citations := []CitationData{}
+	// (selectRetrieval drops them before the prompt), and an answer that
+	// already comes from an FAQ (status AKTIF or PERLU_TINJAUAN) ships
+	// without citations entirely — see finalizeAnswerCitations.
+	var citations []CitationData
 	var discussedCategory *uuid.UUID
-	if !rescued && confidence*100 >= threshold {
-		discussedCategory = firstCategoryID(matchedChunks, matchedFaqs)
-		var sourceMap map[int]int
-		citations, sourceMap = buildCitations(matchedChunks, discussedCategory)
-		// DROID.md fix-list (nomor sitasi): the [n] markers LLM-1 copied
-		// from the prompt sources must match the FINAL citation list —
-		// merges and hidden chunks renumber them (a single citation never
-		// shows "[1, 2, 4]").
-		gen.Text = renumberCitationMarkers(gen.Text, sourceMap, len(matchedChunks))
-	} else {
-		// DROID.md fix-list: a yes-flagged answer whose match sat BELOW the
-		// threshold or scored zero (the keyword rescue) ships WITHOUT
-		// citations — the copied [n] markers are stripped too, the text
-		// stands on its own.
-		gen.Text = stripCitationMarkers(gen.Text, len(matchedChunks))
-	}
+	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, rescued, confidence, threshold)
 
 	source := entity.SourceFAQ
 	if len(matchedChunks) > 0 {
@@ -1253,22 +1257,13 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	// DROID.md fix-list: citations are DOCUMENTS ONLY (FAQs live in the
 	// chat text, never as citations); same-document chunks of one paragraph
 	// merge into a single citation, cross-category candidates never make it
-	// here (selectRetrieval drops them before the prompt).
-	citations := []CitationData{}
+	// here (selectRetrieval drops them before the prompt), and an answer
+	// that already comes from an FAQ (status AKTIF or PERLU_TINJAUAN) ships
+	// without citations entirely — see finalizeAnswerCitations (same rules
+	// as the text path).
+	var citations []CitationData
 	var discussedCategory *uuid.UUID
-	if !imageRescued && bestConfidence(matchedChunks, matchedFaqs)*100 >= threshold {
-		discussedCategory = firstCategoryID(matchedChunks, matchedFaqs)
-		var sourceMap map[int]int
-		citations, sourceMap = buildCitations(matchedChunks, discussedCategory)
-		// DROID.md fix-list (nomor sitasi): keep the [n] markers in sync
-		// with the final citation list, exactly like the text path.
-		gen.Text = renumberCitationMarkers(gen.Text, sourceMap, len(matchedChunks))
-	} else {
-		// DROID.md fix-list: a below-threshold/zero match answers WITHOUT
-		// citations — strip the copied [n] markers, exactly like the text
-		// path.
-		gen.Text = stripCitationMarkers(gen.Text, len(matchedChunks))
-	}
+	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold)
 
 	source := entity.SourceRAG
 	if len(matchedFaqs) > 0 && len(matchedChunks) == 0 {
@@ -1518,7 +1513,8 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 
 // replyConversational serves the mild follow-up answer (DROID.md chat item
 // 3): LLM-1 replies without retrieved context, the response carries NO
-// citations, and the exchange is persisted like any other turn.
+// citations but DOES show the quick chat groups, and the exchange is
+// persisted like any other turn.
 func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module string, settings helper.AppSettings, conversation *entity.Conversation, userMessage *entity.Message) error {
 	started := time.Now()
 	topics := ""
@@ -1549,10 +1545,16 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	}
 	if genErr != nil {
 		// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak lagi
-		// memutus request â€” balas dengan fallback error saja dan tetap
+		// memutus request — balas dengan fallback error saja dan tetap
 		// simpan pertukarannya sebagai unanswered.
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, genErr))).Error("")
 		reply = u.buildErrorFallbackFor(genErr)
+	} else {
+		// DROID.md fix-list: a follow-up reply also shows the quick chat
+		// groups (item 3: "tampilkan quick chat groups nya") — the same
+		// two-level category → quick-chat chips as the fallback, appended
+		// after the conversational text and still without citations.
+		reply.Bubbles = append(reply.Bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups()})
 	}
 
 	assistantMessage := &entity.Message{
@@ -2001,6 +2003,34 @@ func stripCitationMarkers(text string, maxSource int) string {
 		}
 		return "" // a pure citation marker on a citation-less reply — drop it
 	})
+}
+
+// finalizeAnswerCitations applies the DROID.md citation-flag rules to a
+// yes-flagged LLM-1 answer and returns the display text, the citations,
+// and the discussed category (history-title anchor). Shared by the text
+// and image paths so the rules can never drift apart:
+//
+//   - FAQ-sourced answers (DROID.md fix-list: "jawaban sudah dari faq
+//     (menurut aturan faq status aktif atau tinjauan) maka tidak perlu
+//     sitasi") ship WITHOUT citations — the FAQ text already shows up in
+//     the chat bubble, so any [n] markers copied from the document sources
+//     are stripped and the text stands on its own. Both statuses count:
+//     AKTIF answers alone and PERLU_TINJAUAN answers (their document
+//     chunks stay in the prompt as the silent cross-check).
+//   - Document-only answers above the threshold cite the documents
+//     (buildCitations) with the [n] markers renumbered to the final list.
+//   - A below-threshold/zero match or a keyword-rescued chunk answers
+//     without citations (markers stripped).
+func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVectorResult, rescued bool, confidence, threshold float64) (string, []CitationData, *uuid.UUID) {
+	if len(faqs) > 0 {
+		return stripCitationMarkers(text, len(chunks)), []CitationData{}, firstCategoryID(chunks, faqs)
+	}
+	if !rescued && confidence*100 >= threshold {
+		discussedCategory := firstCategoryID(chunks, faqs)
+		citations, sourceMap := buildCitations(chunks, discussedCategory)
+		return renumberCitationMarkers(text, sourceMap, len(chunks)), citations, discussedCategory
+	}
+	return stripCitationMarkers(text, len(chunks)), []CitationData{}, nil
 }
 
 // toCitations converts the answer citations into message_citations rows

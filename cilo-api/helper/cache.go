@@ -11,10 +11,10 @@ import (
 // the version so stale cached answers are dropped immediately.
 const (
 	// KBVersionKey holds the current knowledge-base version in Redis.
-	KBVersionKey = "cilo:kb:version"
+	KBVersionKey = "chatbot:kb:version"
 	// AnswerCachePrefix prefixes every cached chat answer key
-	// (chat:ans:v<kb_version>:<sha256 pertanyaan>).
-	AnswerCachePrefix = "chat:ans:"
+	// (chatbot:ans:v<kb_version>:<sha256 pertanyaan>).
+	AnswerCachePrefix = "chatbot:ans:"
 )
 
 // GetKBVersion returns the current knowledge-base version ("1" when Redis has

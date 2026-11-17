@@ -2,8 +2,8 @@ import { KEYS, redis } from "../redis";
 import { query } from "../pool";
 import type { DashboardData } from "@/types";
 
-// Dashboard metrics — a 1:1 port of app/dashboard in cilo-api, including the
-// 60s cache:dashboard Redis cache.
+// Dashboard metrics â€” a 1:1 port of app/dashboard in cilo-api, including the
+// 60s chatbot:cache:dashboard Redis cache.
 
 export async function getMetrics(): Promise<DashboardData> {
   const metrics: DashboardData = {
@@ -65,7 +65,7 @@ export async function getMetrics(): Promise<DashboardData> {
     if (row.status === "AKTIF") metrics.active_faqs = Number(row.total);
   }
 
-  // Feedback satisfaction (DROID.md fix-list: rating is a BOOLEAN —
+  // Feedback satisfaction (DROID.md fix-list: rating is a BOOLEAN â€”
   // true = puas, false = tidak puas).
   const feedbackRows = await query<{ helpful: string; not_helpful: string; total: string }>(
     `SELECT COUNT(*) FILTER (WHERE rating) AS helpful, COUNT(*) FILTER (WHERE NOT rating) AS not_helpful, COUNT(*) AS total FROM cilo.feedbacks`
@@ -130,7 +130,7 @@ async function scalar(sql: string): Promise<number> {
   return Number(rows.rows[0]?.v ?? 0);
 }
 
-/** getMetrics with the 60s cache:dashboard Redis cache in front. */
+/** getMetrics with the 60s chatbot:cache:dashboard Redis cache in front. */
 export async function getMetricsCached(): Promise<DashboardData> {
   try {
     const cached = await redis.get(KEYS.dashboardCache);

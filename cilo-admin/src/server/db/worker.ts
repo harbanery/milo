@@ -1,7 +1,7 @@
 import { KEYS, redis } from "../redis";
 
 // Worker status: read straight from the Redis keys the embedded worker in
-// cilo-api mirrors after every job (cilo:worker:processed / _failed /
+// cilo-api mirrors after every job (chatbot:worker:processed / _failed /
 // last_job_at). The heartbeat key (15s TTL) distinguishes a live loop from a
 // dead one with stale counters.
 

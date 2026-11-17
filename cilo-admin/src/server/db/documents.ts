@@ -8,7 +8,7 @@ import type { DocumentItem } from "@/types";
 // Documents module (mirrors app/document in cilo-api, which this fullstack
 // admin replaced). Uploads land in Cloudinary cilo/documents, the row starts
 // as PERLU_DIPROSES, and the ingest worker inside cilo-api consumes the
-// queue:ingest job (document_id + action ingest|reindex|delete).
+// chatbot:worker:ingest job (document_id + action ingest|reindex|delete).
 
 export interface DocumentFilter {
   search: string;
@@ -129,7 +129,7 @@ export async function markPending(id: string): Promise<void> {
   await query(`UPDATE cilo.documents SET status = 'PERLU_DIPROSES', updated_at = NOW() WHERE id = $1`, [id]);
 }
 
-/** Record an ingest_jobs row (DROID.md §2B processing history). */
+/** Record an ingest_jobs row (DROID.md Â§2B processing history). */
 export async function createIngestJobRow(documentId: string): Promise<void> {
   await query(
     `INSERT INTO cilo.ingest_jobs (id, document_id, status, attempt, error_message, created_at)
@@ -138,7 +138,7 @@ export async function createIngestJobRow(documentId: string): Promise<void> {
   );
 }
 
-/** Push a job to queue:ingest (LPUSH, BRPOP-consumed by the Go worker). */
+/** Push a job to chatbot:worker:ingest (LPUSH, BRPOP-consumed by the Go worker). */
 export async function pushIngestJob(
   payload: { documentId: string; action: "ingest" | "reindex" | "delete" } | { faqId: string; action: "faq_embed" }
 ): Promise<void> {

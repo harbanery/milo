@@ -18,8 +18,8 @@ const (
 // User mirrors DROID.md table users: identity copied from SSO C-Office on
 // first login. Only the asker's identity is stored; no sensitive HR data.
 type User struct {
-	ID        uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
-	SsoID     string    `gorm:"column:sso_id;type:varchar(255);uniqueIndex;not null" json:"sso_id"`
+	ID    uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	SsoID string    `gorm:"column:sso_id;type:varchar(255);uniqueIndex;not null" json:"sso_id"`
 	// NIK boleh kosong (user SSO dev mode tanpa NIK); keunikan nilai non-kosong
 	// dijamin partial index users_nik_unique di config/gorm.go, BUKAN tag
 	// uniqueIndex (index penuh akan menolak dua user dengan nik='').

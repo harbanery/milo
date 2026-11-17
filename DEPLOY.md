@@ -3,11 +3,11 @@
 Monorepo ini berisi 3 aplikasi yang masing-masing punya `Dockerfile` sendiri
 (worker ingest berjalan di dalam cilo-api sebagai proses background):
 
-| Aplikasi | Build Path | Port container | Tipe |
-|---|---|---|---|
-| cilo-admin | `cilo-admin` | 3080 | Next.js (standalone) |
-| cilo-api | `cilo-api` | 3081 | Golang binary (API + worker ingest) |
-| cilo-portal | `cilo-portal` | 3082 | Next.js (standalone) |
+| Aplikasi    | Build Path    | Port container | Tipe                                |
+| ----------- | ------------- | -------------- | ----------------------------------- |
+| cilo-admin  | `cilo-admin`  | 3080           | Next.js (standalone)                |
+| cilo-api    | `cilo-api`    | 3081           | Golang binary (API + worker ingest) |
+| cilo-portal | `cilo-portal` | 3082           | Next.js (standalone)                |
 
 ---
 
@@ -29,7 +29,7 @@ Monorepo ini berisi 3 aplikasi yang masing-masing punya `Dockerfile` sendiri
 > — data yang sudah ada di DB tidak pernah diubah/dihapus; kategori/quick
 > chat/FAQ/dokumen dikelola lewat admin UI (PDF panduan siap-unggah ada di
 > `docs/knowledge/`).
-> Proses background worker ingest (konsumen antrean `queue:ingest`) juga hidup di
+> Proses background worker ingest (konsumen antrean `chatbot:worker:ingest`) juga hidup di
 > dalam cilo-api. Pastikan akun DB punya hak `CREATE` pada database.
 
 ---
@@ -42,9 +42,11 @@ Gunakan salah satu:
 
 **Opsi A — Database yang sudah ada** (URL-mu berakhiran `/postgredevdb`):
 pastikan ekstensi `vector` tersedia. Cek cepat dari repo:
+
 ```bash
 cd cilo-api && go run ./tools/dbcheck
 ```
+
 Jika keluar `PGVECTOR: NOT AVAILABLE`, berarti **biner pgvector belum terpasang di
 server database (level OS)** — `CREATE EXTENSION` tidak akan bisa dijalankan
 oleh siapa pun, termasuk superuser. Perbaiki sesuai jenis host database:
@@ -65,15 +67,18 @@ cilo-api memang menjalankan `CREATE EXTENSION IF NOT EXISTS vector` otomatis
 saat boot; jika tetap gagal, boot cilo-api akan **berhenti dengan error**
 (pgvector wajib — tanpa vektor pencarian semantik tidak jalan), jadi perbaiki
 server DB-nya lebih dulu. Bila perlu jalankan manual sebagai superuser:
+
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
 
 **Opsi B — Buat baru di Dokploy**: template Postgres bawaan Dokploy TIDAK
 menyertakan pgvector, jadi deploy sebagai **Docker service** dari image:
+
 ```
 pgvector/pgvector:pg16
 ```
+
 - Resources → My Services → Create (Docker Image) → image di atas.
 - Environment: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB=postgredevdb`.
 - Mount volume persisten di `/var/lib/postgresql/data`.
@@ -134,7 +139,7 @@ CORS_ORIGINS=https://portal.domainmu.com     # hanya portal; cilo-admin melayani
 > https://ai.google.dev/gemini-api/docs/models
 >
 > **Blokir wilayah:** log `gemini error 400 FAILED_PRECONDITION: User location
-> is not supported for the API use` berarti IP/region server VPS berada di luar
+is not supported for the API use` berarti IP/region server VPS berada di luar
 > area yang dilayani generativelanguage.googleapis.com. Chat tidak error —
 > Cilo menjawab dengan fallback khusus ("Layanan AI belum dapat diakses dari
 > lokasi/jaringan Anda…", fix-list DROID.md) dan pintasan quick chat instan
@@ -161,7 +166,7 @@ Login admin awal: cukup email `ADMIN_EMAIL` di `https://admin.domainmu.com`
 
 > Saat menambah replika cilo-api (autoscaling/replicas > 1), set
 > `INGEST_WORKER_ENABLED=false` pada replika tambahan agar hanya satu proses
-> memconsumsi antrean `queue:ingest` (atau biarkan semua true — job tetap
+> memconsumsi antrean `chatbot:worker:ingest` (atau biarkan semua true — job tetap
 > diproses tepat satu kali karena antrean Redis, hanya saja kompetitif).
 
 ---
@@ -224,8 +229,8 @@ LOG_LEVEL=info                                    # runtime; level log stdout po
 > dengan `http://localhost:3081/v1`, portal produksi memanggil `localhost` dari
 > browser pengunjung dan Chrome memblokirnya:
 > `Access to XMLHttpRequest at 'http://localhost:3081/v1/portal/config' ... blocked
-> by CORS policy: Permission was denied for this request to access the loopback
-> address space` — nilai lama tertanam di bundle JS; ubah env lalu **Redeploy**
+by CORS policy: Permission was denied for this request to access the loopback
+address space` — nilai lama tertanam di bundle JS; ubah env lalu **Redeploy**
 > (restart tidak cukup). Console portal kini juga menampilkan peringatan
 > konfigurasi ini secara otomatis bila terjadi.
 
@@ -254,7 +259,7 @@ LOG_LEVEL=info                                    # runtime; level log stdout po
 5. Tanya isi dokumen di portal → jawaban muncul sebagai beberapa bubble (satu per
    paragraf) + chip **Sitasi** bila ada sumber.
 6. Cek Percakapan & Audit Log di admin terisi.
-6b. (Feedback, DROID.md fix-list) Diam di portal tanpa mengirim pesan >2 menit
+   6b. (Feedback, DROID.md fix-list) Diam di portal tanpa mengirim pesan >2 menit
    setelah jawaban terjawab → muncul prompt "Apakah jawaban ini bermanfaat?".
    Pilih Bermanfaat/Tidak → `POST /v1/chat/feedback`; kartu **Kepuasan
    Pengguna** (persentase + jumlah bermanfaat) dan **Ketidakpuasan** di
@@ -272,6 +277,7 @@ LOG_LEVEL=info                                    # runtime; level log stdout po
    > satunya. Cache jawaban chat berkunci `chat:ans:v<kb_version>:<hash>`; setiap
    > dokumen yang menjadi AKTIF (worker ingest) maupun mutasi FAQ menaikkan
    > `kb_version` dan menggugurkan cache lama seketika.
+
 8. (Opsional) Dokumentasi API: buka `https://api.domainmu.com/swagger`, atau impor
    `cilo-api/docs/postman_collection.json` ke Postman (set variabel `base_url`).
 
@@ -319,21 +325,21 @@ browser. Endpoint `/api/v1/logs` di kedua FE dibatasi (≤50 event/request,
 
 ## 8. Troubleshooting
 
-| Gejala | Penyebab umum |
-|---|---|
-| cilo-api gagal start / log: `extension "vector" is not available` | Biner pgvector tidak ada di server DB (level OS) — lihat langkah 1a Opsi A: ganti image ke `pgvector/pgvector:pg17` (samakan major version, jaga volume data) atau `apt-get install postgresql-17-pgvector` di VM. Cek cepat: `cd cilo-api && go run ./tools/dbcheck`. pgvector wajib: cilo-api berhenti bila tidak tersedia. |
-| Dokumen stuck `PERLU_DIPROSES` | `INGEST_WORKER_ENABLED=false`, atau `REDIS_URL` salah. Cek log cilo-api baris `ingest worker loop started` dan `GET /api/v1/admin/worker` di cilo-admin (atau kartu "Worker Indeks" di dashboard admin; counter dibaca dari mirror Redis `cilo:worker:*`). |
-| Dokumen stuck `PERLU_DIPROSES` dan `ingest_jobs` tetap `ANTRE` walau worker jalan | Ada **konsumen lain** di `queue:ingest` yang sama, biasanya instance cilo-api lama/staging yang masih hidup dan menunjuk `REDIS_URL` produksi. `BRPOP` bersifat kompetitif: job diambil instance itu tetapi tidak diproses. Matikan instance tersebut, atau beri Redis/queue terpisah per environment (`REDIS_URL` berbeda), atau set `INGEST_WORKER_ENABLED=false` di instance yang tidak boleh memproses antrean. Verifikasi: `redis-cli client list` lalu lihat klien dengan `cmd=brpop`. |
-| Dokumen `GAGAL` dengan error dimensi embedding | `GEMINI_EMBEDDING_MODEL` tidak menghasilkan 768 dimensi. Pakai `gemini-embedding-001` (cilo-api memaksa `outputDimensionality: 768`) atau model lain yang benar-benar 768-dim. |
-| Dokumen `GAGAL` dengan error `BatchEmbedContentsRequest...` / `failed to decode gemini response (status 404)` saat embedding | Proxy di `GEMINI_BASE_URL` (mis. gemini-bypass) tidak mengimplementasikan `:batchEmbedContents`. Sudah diperbaiki: embedding chunk kini per-teks lewat `:embedContent`. Update cilo-api ke versi terbaru, lalu **Indeks ulang** dokumen yang `GAGAL`. |
-| Dokumen `AKTIF` tapi bot menjawab "tidak ditemukan" tanpa sitasi | Dua penyebab (sudah diperbaiki): (1) teks PDF terekstrak satu kata per baris sehingga embedding chunk tak bermakna — kini di-reflow jadi kalimat mengalung; (2) embedding gagal lewat proxy (lihat baris di atas) sehingga chunk kosong/rusak. Update cilo-api, lalu **Indeks ulang** semua dokumen agar chunk dibuat ulang. Cek cepat: `cd cilo-api && go run ./tools/ragdiag "pertanyaan uji"` — skor topik yang benar harus ±60-80, bukan ±10. |
-| Chat gagal: `gemini error 404 NOT_FOUND: This model ... is no longer available` | `GEMINI_MODEL` menunjuk model yang sudah dihentikan Google. Ganti ke alias `-latest` (mis. `gemini-flash-lite-latest`) di `.env` lalu restart cilo-api. |
-| Login admin selalu 401 | `ADMIN_EMAIL` di cilo-admin tidak sama dengan yang kamu ketik (login admin tanpa password, cukup email yang cocok); pastikan juga nilainya sama dengan cilo-api. |
-| FE gagal panggil API (CORS) | `CORS_ORIGINS` cilo-api belum memuat domain cilo-portal, atau portal masih memakai `localhost:3081` (perlu redeploy setelah ubah `NEXT_PUBLIC_API_URL` cilo-portal). cilo-admin TIDAK tergantung CORS ini lagi (API-nya same-origin `/api/v1`). |
-| Portal: `blocked by CORS policy: Permission was denied for this request to access the loopback address space` / `http://localhost:3081/v1/...` ERR_FAILED | Bundle portal ter-build dengan default `NEXT_PUBLIC_API_URL=http://localhost:3081/v1`, lalu browser pengunjung produksi (Chrome Private Network Access) memblokir akses situs publik → localhost. Set `NEXT_PUBLIC_API_URL=https://<domain-cilo-api>/v1` di environment portal lalu **Redeploy** (build ulang) — nilai lama tertanam di bundle JS, restart tidak menggantinya. Lihat §5. |
-| Portal dev lokal: `net::ERR_CONNECTION_REFUSED localhost:3081/v1/...` (log client `status:0 ERR_NETWORK`) | cilo-api **lokal** belum berjalan tetapi `.env` portal masih menunjuk `http://localhost:3081/v1`. Jalankan `docker compose up -d` lalu `go run .` di `cilo-api`, atau arahkan `NEXT_PUBLIC_API_URL` ke API remote (mis. `https://cilo.nailoong.web.id/v1`) dan restart dev server. Console browser kini menampilkan hint ini otomatis. |
-| Portal: `GET/POST /api/v1/logs 404` padahal log client jalan | Server yang melayani portal masih **proses/build lama** (route ingest log ditambahkan belakangan; kode terbaru sudah memilikinya). Lokal: restart `next dev` / `npm run build && npm start`. Dokploy: klik **Redeploy**. Pengiriman log bersifat best-effort sehingga 404 tidak mengganggu aplikasi. |
-| cilo-admin: `POST https://…/api/v1/logs 404 (Not Found)` di console browser | Deployment cilo-admin masih versi lama (endpoint log client ditambahkan belakangan). Klik **Redeploy** di Dokploy agar image di-build ulang dengan route `/api/v1/logs`. Log console client tetap muncul walau 404 (pengiriman best-effort). |
-| `GET https://static.cloudflareinsights.com/beacon.min.js … net::ERR_BLOCKED_BY_CLIENT` | Bukan error aplikasi: skrip analitik Cloudflare (injected otomatis oleh jaringan/CDN) diblokir ekstensi pemblokir iklan di browser Anda. Aman diabaikan; tidak memengaruhi cilo-admin/portal. |
-| Chat error 500 pada pertanyaan pertama | `GEMINI_API_KEY` salah/kadaluarsa (lihat log cilo-api). |
-| Upload dokumen gagal | `CLOUDINARY_URL` salah format `cloudinary://key:secret@name`. |
+| Gejala                                                                                                                                                    | Penyebab umum                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| cilo-api gagal start / log: `extension "vector" is not available`                                                                                         | Biner pgvector tidak ada di server DB (level OS) — lihat langkah 1a Opsi A: ganti image ke `pgvector/pgvector:pg17` (samakan major version, jaga volume data) atau `apt-get install postgresql-17-pgvector` di VM. Cek cepat: `cd cilo-api && go run ./tools/dbcheck`. pgvector wajib: cilo-api berhenti bila tidak tersedia.                                                                                                                                                                         |
+| Dokumen stuck `PERLU_DIPROSES`                                                                                                                            | `INGEST_WORKER_ENABLED=false`, atau `REDIS_URL` salah. Cek log cilo-api baris `ingest worker loop started` dan `GET /api/v1/admin/worker` di cilo-admin (atau kartu "Worker Indeks" di dashboard admin; counter dibaca dari mirror Redis `chatbot:worker:*`).                                                                                                                                                                                                                                         |
+| Dokumen stuck `PERLU_DIPROSES` dan `ingest_jobs` tetap `ANTRE` walau worker jalan                                                                         | Ada **konsumen lain** di `chatbot:worker:ingest` yang sama, biasanya instance cilo-api lama/staging yang masih hidup dan menunjuk `REDIS_URL` produksi. `BRPOP` bersifat kompetitif: job diambil instance itu tetapi tidak diproses. Matikan instance tersebut, atau beri Redis/queue terpisah per environment (`REDIS_URL` berbeda), atau set `INGEST_WORKER_ENABLED=false` di instance yang tidak boleh memproses antrean. Verifikasi: `redis-cli client list` lalu lihat klien dengan `cmd=brpop`. |
+| Dokumen `GAGAL` dengan error dimensi embedding                                                                                                            | `GEMINI_EMBEDDING_MODEL` tidak menghasilkan 768 dimensi. Pakai `gemini-embedding-001` (cilo-api memaksa `outputDimensionality: 768`) atau model lain yang benar-benar 768-dim.                                                                                                                                                                                                                                                                                                                        |
+| Dokumen `GAGAL` dengan error `BatchEmbedContentsRequest...` / `failed to decode gemini response (status 404)` saat embedding                              | Proxy di `GEMINI_BASE_URL` (mis. gemini-bypass) tidak mengimplementasikan `:batchEmbedContents`. Sudah diperbaiki: embedding chunk kini per-teks lewat `:embedContent`. Update cilo-api ke versi terbaru, lalu **Indeks ulang** dokumen yang `GAGAL`.                                                                                                                                                                                                                                                 |
+| Dokumen `AKTIF` tapi bot menjawab "tidak ditemukan" tanpa sitasi                                                                                          | Dua penyebab (sudah diperbaiki): (1) teks PDF terekstrak satu kata per baris sehingga embedding chunk tak bermakna — kini di-reflow jadi kalimat mengalung; (2) embedding gagal lewat proxy (lihat baris di atas) sehingga chunk kosong/rusak. Update cilo-api, lalu **Indeks ulang** semua dokumen agar chunk dibuat ulang. Cek cepat: `cd cilo-api && go run ./tools/ragdiag "pertanyaan uji"` — skor topik yang benar harus ±60-80, bukan ±10.                                                     |
+| Chat gagal: `gemini error 404 NOT_FOUND: This model ... is no longer available`                                                                           | `GEMINI_MODEL` menunjuk model yang sudah dihentikan Google. Ganti ke alias `-latest` (mis. `gemini-flash-lite-latest`) di `.env` lalu restart cilo-api.                                                                                                                                                                                                                                                                                                                                               |
+| Login admin selalu 401                                                                                                                                    | `ADMIN_EMAIL` di cilo-admin tidak sama dengan yang kamu ketik (login admin tanpa password, cukup email yang cocok); pastikan juga nilainya sama dengan cilo-api.                                                                                                                                                                                                                                                                                                                                      |
+| FE gagal panggil API (CORS)                                                                                                                               | `CORS_ORIGINS` cilo-api belum memuat domain cilo-portal, atau portal masih memakai `localhost:3081` (perlu redeploy setelah ubah `NEXT_PUBLIC_API_URL` cilo-portal). cilo-admin TIDAK tergantung CORS ini lagi (API-nya same-origin `/api/v1`).                                                                                                                                                                                                                                                       |
+| Portal: `blocked by CORS policy: Permission was denied for this request to access the loopback address space` / `http://localhost:3081/v1/...` ERR_FAILED | Bundle portal ter-build dengan default `NEXT_PUBLIC_API_URL=http://localhost:3081/v1`, lalu browser pengunjung produksi (Chrome Private Network Access) memblokir akses situs publik → localhost. Set `NEXT_PUBLIC_API_URL=https://<domain-cilo-api>/v1` di environment portal lalu **Redeploy** (build ulang) — nilai lama tertanam di bundle JS, restart tidak menggantinya. Lihat §5.                                                                                                              |
+| Portal dev lokal: `net::ERR_CONNECTION_REFUSED localhost:3081/v1/...` (log client `status:0 ERR_NETWORK`)                                                 | cilo-api **lokal** belum berjalan tetapi `.env` portal masih menunjuk `http://localhost:3081/v1`. Jalankan `docker compose up -d` lalu `go run .` di `cilo-api`, atau arahkan `NEXT_PUBLIC_API_URL` ke API remote (mis. `https://cilo.nailoong.web.id/v1`) dan restart dev server. Console browser kini menampilkan hint ini otomatis.                                                                                                                                                                |
+| Portal: `GET/POST /api/v1/logs 404` padahal log client jalan                                                                                              | Server yang melayani portal masih **proses/build lama** (route ingest log ditambahkan belakangan; kode terbaru sudah memilikinya). Lokal: restart `next dev` / `npm run build && npm start`. Dokploy: klik **Redeploy**. Pengiriman log bersifat best-effort sehingga 404 tidak mengganggu aplikasi.                                                                                                                                                                                                  |
+| cilo-admin: `POST https://…/api/v1/logs 404 (Not Found)` di console browser                                                                               | Deployment cilo-admin masih versi lama (endpoint log client ditambahkan belakangan). Klik **Redeploy** di Dokploy agar image di-build ulang dengan route `/api/v1/logs`. Log console client tetap muncul walau 404 (pengiriman best-effort).                                                                                                                                                                                                                                                          |
+| `GET https://static.cloudflareinsights.com/beacon.min.js … net::ERR_BLOCKED_BY_CLIENT`                                                                    | Bukan error aplikasi: skrip analitik Cloudflare (injected otomatis oleh jaringan/CDN) diblokir ekstensi pemblokir iklan di browser Anda. Aman diabaikan; tidak memengaruhi cilo-admin/portal.                                                                                                                                                                                                                                                                                                         |
+| Chat error 500 pada pertanyaan pertama                                                                                                                    | `GEMINI_API_KEY` salah/kadaluarsa (lihat log cilo-api).                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Upload dokumen gagal                                                                                                                                      | `CLOUDINARY_URL` salah format `cloudinary://key:secret@name`.                                                                                                                                                                                                                                                                                                                                                                                                                                         |
