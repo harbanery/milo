@@ -329,6 +329,30 @@ func (g *GeminiClient) embedDocumentOnce(ctx context.Context, text string) ([]fl
 	return response.Embedding.Values, nil
 }
 
+// EmbedDocument embeds one STORED knowledge text (document chunk or FAQ row)
+// using the configured embedding model (LLM-2) with taskType
+// RETRIEVAL_DOCUMENT (docs/score.md §3.1: korpus tersimpan harus memakai
+// RETRIEVAL_DOCUMENT, bukan RETRIEVAL_QUERY, agar ruang vektor query dan
+// dokumen terpisah dan skornya lebih tajam). One retry on failure.
+func (g *GeminiClient) EmbedDocument(ctx context.Context, text string) ([]float32, error) {
+	if g.EmbeddingAPIKey == "" {
+		return nil, fmt.Errorf("GEMINI_EMBEDDING_API_KEY (or GEMINI_API_KEY) is not configured")
+	}
+	vec, err := g.embedDocumentOnce(ctx, text)
+	if err != nil {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+		vec, err = g.embedDocumentOnce(ctx, text)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return vec, nil
+}
+
 // EmbedQuery embeds a user question using the configured embedding model
 // (LLM-2) with taskType RETRIEVAL_QUERY.
 func (g *GeminiClient) EmbedQuery(ctx context.Context, text string) ([]float32, error) {

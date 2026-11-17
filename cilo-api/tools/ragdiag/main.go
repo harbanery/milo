@@ -81,7 +81,9 @@ func main() {
 		FROM cilo.ingest_jobs ORDER BY created_at DESC LIMIT 10`).Scan(&jobs).Error; err == nil {
 		fmt.Println("LAST_INGEST_JOBS:")
 		for _, j := range jobs {
-			fmt.Printf("  [%s] doc=%s err=%.140s\n", j.Status, j.DocumentID[:8], j.Error)
+			// document_id is a BIGINT string now (the old [:8] uuid slice
+			// panicked on short ids) — print it whole.
+			fmt.Printf("  [%s] doc=%s err=%.140s\n", j.Status, j.DocumentID, j.Error)
 		}
 	}
 
@@ -165,7 +167,7 @@ func main() {
 		fmt.Printf("EMB_SANITY_ERROR: %v\n", err)
 	} else {
 		fmt.Printf("EMB_SANITY: chunk %s vs %s (dokumen AKTIF berbeda): cosine=%.4f dims=%.0f/%.0f\n",
-			idA[:8], idB[:8], cosDiff, dimA, dimB)
+			idA, idB, cosDiff, dimA, dimB)
 		if cosDiff > 0.999 {
 			fmt.Println("  !! embedding identik untuk teks berbeda -> vektor rusak (proxy/model salah), perlu indeks ulang")
 		}

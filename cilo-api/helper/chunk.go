@@ -7,10 +7,13 @@ import (
 	"unicode/utf8"
 )
 
-// Chunking targets (SPEC section 5): accumulate paragraphs up to ~1200
-// characters, carrying 150 characters of overlap from the previous chunk tail.
+// Chunking targets (docs/score.md §3.2): accumulate paragraphs up to ~800
+// characters (sweet spot 600–900 untuk dokumen kepegawaian ber-pasal;
+// >1500 membuat vektor "rata-rata" banyak topik, <400 terlalu pendek untuk
+// konteks LLM-1), carrying 150 characters (~19%) of overlap from the
+// previous chunk tail.
 const (
-	ChunkMaxChars     = 1200
+	ChunkMaxChars     = 800
 	ChunkOverlapChars = 150
 )
 

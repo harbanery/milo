@@ -375,24 +375,35 @@ func (r *chatRepository) VectorSearch(embedding pgvector.Vector, limit int) ([]V
 }
 
 // SearchDocumentChunks implements ChatRepository.SearchDocumentChunks.
+// The ILIKE conditions are expanded explicitly per term (max 6 terms — see
+// keywordTerms): binding a Go []string against ANY(?) does not produce a
+// valid Postgres array literal through the GORM/pgx stdlib path
+// ("malformed array literal" SQLSTATE 22P02), so the array form is avoided.
+// DISTINCT ON (c.id) keeps one row per chunk when several terms match.
 func (r *chatRepository) SearchDocumentChunks(terms []string, limit int) ([]VectorResult, error) {
 	results := []VectorResult{}
 	if len(terms) == 0 {
 		return results, nil
 	}
-	patterns := make([]string, 0, len(terms))
+	conditions := make([]string, 0, len(terms)*2)
+	args := make([]interface{}, 0, len(terms)*2+1)
 	for _, term := range terms {
-		patterns = append(patterns, "%"+helper.EscapeLike(term)+"%")
+		pattern := "%" + helper.EscapeLike(term) + "%"
+		conditions = append(conditions, "c.content ILIKE ?", "d.title ILIKE ?")
+		args = append(args, pattern, pattern)
 	}
+	args = append(args, limit)
 	err := r.DB.Raw(`
-		SELECT c.id, c.document_id, c.chunk_index, c.page_number, c.bab, c.pasal, c.content,
+		SELECT DISTINCT ON (c.id)
+		       c.id, c.document_id, c.chunk_index, c.page_number, c.bab, c.pasal, c.content,
 		       d.title AS document_title, d.version AS document_version,
 		       d.file_url AS document_url, d.category_id, 0.0 AS score
 		FROM cilo.document_chunks c
 		JOIN cilo.documents d ON d.id = c.document_id
 		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL
-		  AND (c.content ILIKE ANY(?) OR d.title ILIKE ANY(?))
-		LIMIT ?`, patterns, patterns, limit).Scan(&results).Error
+		  AND (`+strings.Join(conditions, " OR ")+`)
+		ORDER BY c.id
+		LIMIT ?`, args...).Scan(&results).Error
 	return results, err
 }
 
@@ -656,11 +667,11 @@ func (r *chatRepository) FirstUserMessages(conversationIDs []int64) (map[int64]F
 
 	rows := []struct {
 		ConversationID        int64   `gorm:"column:conversation_id"`
-		Text                  string    `gorm:"column:text"`
-		QuickChatTitle        *string   `gorm:"column:quick_chat_title"`
-		QuickChatMessage      *string   `gorm:"column:quick_chat_message"`
-		QuickChatCategoryName *string   `gorm:"column:quick_chat_category_name"`
-		SecondText            *string   `gorm:"column:second_text"`
+		Text                  string  `gorm:"column:text"`
+		QuickChatTitle        *string `gorm:"column:quick_chat_title"`
+		QuickChatMessage      *string `gorm:"column:quick_chat_message"`
+		QuickChatCategoryName *string `gorm:"column:quick_chat_category_name"`
+		SecondText            *string `gorm:"column:second_text"`
 	}{}
 	err := r.DB.Raw(`
 		WITH user_messages AS (
@@ -706,7 +717,7 @@ func (r *chatRepository) DocumentURLsByChunkIDs(chunkIDs []int64) (map[int64]str
 
 	rows := []struct {
 		ChunkID int64  `gorm:"column:chunk_id"`
-		FileURL string    `gorm:"column:file_url"`
+		FileURL string `gorm:"column:file_url"`
 	}{}
 	err := r.DB.Raw(`
 		SELECT c.id AS chunk_id, d.file_url

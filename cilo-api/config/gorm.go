@@ -21,8 +21,9 @@ var schemaNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // NewDatabase connects Postgres, migrates the schema, and ensures the core
 // bootstrap rows exist (admin user + system_settings; insert-only). The
-// knowledge-base seed and its boot cleanup are taken out (DROID.md
-// fix-list): existing database data is never modified or deleted by boot.
+// knowledge-base seed is TAKEN OUT (DROID.md fix-list: "takeout seed-nya
+// tanpa menghapus datanya") — boot never creates or touches knowledge
+// content; the rows already in the database stay as they are.
 func NewDatabase(viper *viper.Viper, log *logrus.Logger) *gorm.DB {
 	rawURL := viper.GetString("database_url")
 	if rawURL == "" {
@@ -329,9 +330,9 @@ func hasUUIDIDs(db *gorm.DB) bool {
 // bootstrapCoreRows ensures the two rows the application cannot run without
 // exist: the initial ADMIN users row (login attribution) and the single
 // system_settings row (id = 1). It is INSERT-ONLY — existing rows are never
-// modified or deleted, and no knowledge-base seed/cleanup runs anymore
-// (DROID.md fix-list: takeout seed, data yang sudah ada di DB tidak
-// terhapus). Knowledge content is managed entirely from the admin UI.
+// modified or deleted. The knowledge-base seed is taken out (DROID.md
+// fix-list: "takeout seed-nya tanpa menghapus datanya"); knowledge content
+// lives in the database and is managed entirely from the admin UI.
 func bootstrapCoreRows(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	ensureAdminUser(db, viper, log)
 	ensureSystemSettings(db, log)

@@ -147,7 +147,11 @@ func (s *Service) processFaqEmbed(ctx context.Context, job Job) error {
 
 	embedCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	vector, err := s.gemini.EmbedQuery(embedCtx, text)
+	// docs/score.md §3.1: FAQ adalah korpus TERSIMPAN — embed dengan
+	// taskType RETRIEVAL_DOCUMENT (bukan EmbedQuery/RETRIEVAL_QUERY) agar
+	// skor FAQ lebih tajam; seluruh embedding FAQ lama harus di-regenerate
+	// (PUT ulang FAQ / job faq_embed massal) setelah perubahan ini.
+	vector, err := s.gemini.EmbedDocument(embedCtx, text)
 	if err != nil {
 		return fmt.Errorf("embed faq: %w", err)
 	}
@@ -307,13 +311,19 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 		return errors.New("chunking produced no chunks")
 	}
 	contents := make([]string, len(chunks))
+	embedTexts := make([]string, len(chunks))
 	for i, chunk := range chunks {
 		contents[i] = chunk.Content
+		// docs/score.md §3.7: teks yang dikirim ke LLM-2 diawali judul
+		// dokumen + lokasi BAB/Pasal (kolom content tidak berubah) agar
+		// pertanyaan yang menyebut nama dokumen/pasal menemukan chunk-nya.
+		// LLM-2 membaca prefix ini; kutipan/citation tetap memakai content.
+		embedTexts[i] = chunkEmbedText(doc.Title, chunk.Bab, chunk.Pasal, chunk.Content)
 	}
 	s.log.Infof("document=%d parsed %d chars into %d chunks", doc.ID, len(text), len(chunks))
 
 	// 4. Embed in batches of <=32 (768-dim float32 vectors, LLM-2).
-	embeddings, err := s.gemini.EmbedBatch(ctx, contents)
+	embeddings, err := s.gemini.EmbedBatch(ctx, embedTexts)
 	if err != nil {
 		return fmt.Errorf("embedding: %w", err)
 	}
@@ -492,6 +502,34 @@ func (s *Service) updateJobStatus(ctx context.Context, documentID int64, status 
 		return s.db.WithContext(ctx).Create(&job).Error
 	}
 	return s.db.WithContext(ctx).Save(&job).Error
+}
+
+// chunkEmbedText prefixes the embedded text with the document title and the
+// chunk's BAB/Pasal location (docs/score.md §3.7). Only the text sent to
+// LLM-2 carries the prefix; the stored chunk content and the citation
+// snippet stay verbatim.
+func chunkEmbedText(title string, bab string, pasal string, content string) string {
+	var builder strings.Builder
+	if t := strings.TrimSpace(title); t != "" {
+		builder.WriteString(t)
+	}
+	if b := strings.TrimSpace(bab); b != "" {
+		if builder.Len() > 0 {
+			builder.WriteString(" — ")
+		}
+		builder.WriteString(b)
+	}
+	if p := strings.TrimSpace(pasal); p != "" {
+		if builder.Len() > 0 {
+			builder.WriteString(", ")
+		}
+		builder.WriteString(p)
+	}
+	if builder.Len() > 0 {
+		builder.WriteString("\n")
+	}
+	builder.WriteString(content)
+	return builder.String()
 }
 
 // estimateTokens approximates the token count (~4 chars per token).

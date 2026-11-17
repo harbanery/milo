@@ -204,7 +204,7 @@ type FeedbackRequest struct {
 
 // FeedbackData is the stored feedback echoed back after a vote.
 type FeedbackData struct {
-	MessageID int64 `json:"message_id"`
-	Rating    bool  `json:"rating"`
+	MessageID int64  `json:"message_id"`
+	Rating    bool   `json:"rating"`
 	Note      string `json:"note"`
 }

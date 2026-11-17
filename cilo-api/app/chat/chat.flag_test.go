@@ -3,7 +3,25 @@ package chat
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/cilo-chatbot/cilo-api/helper"
 )
+
+// DROID.md fix-list (dipulihkan setelah hilang di refactor BIGINT): deadline
+// LLM-1 di-floor 30 detik — generateContent flash lewat proxy rutin butuh
+// lebih dari default admin 5 detik ("502 ... context deadline exceeded").
+// Nilai admin di atas floor dihormati apa adanya.
+func TestGenerationTimeoutFloorsSmallSettings(t *testing.T) {
+	small := helper.AppSettings{TimeoutSeconds: 5}
+	if got := generationTimeout(small); got != 30*time.Second {
+		t.Errorf("generationTimeout(5s) = %v, ingin floor 30s", got)
+	}
+	large := helper.AppSettings{TimeoutSeconds: 60}
+	if got := generationTimeout(large); got != 60*time.Second {
+		t.Errorf("generationTimeout(60s) = %v, ingin 60s (nilai admin dihormati)", got)
+	}
+}
 
 // DROID.md fix-list: flag terjawab dari prompt LLM-1 ([[FLAG: yes|no]] di
 // baris terakhir). extractAnswerFlag harus membuang markernya dari teks dan

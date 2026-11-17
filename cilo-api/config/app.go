@@ -120,6 +120,12 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	// counters are mirrored to Redis (chatbot:worker:*) for the admin dashboard.
 	ingestService := ingest.NewService(config.DB, config.Log, geminiClient, cloudinaryClient, config.Redis)
 
+	// DROID.md fix-list "takeout seed-nya (tanpa menghapus datanya)": the
+	// boot-time knowledge-base seed is TAKEN OUT — no categories, documents,
+	// FAQs, or quick chats are ever created by boot again. The rows already
+	// in the database stay untouched and keep serving traffic; new knowledge
+	// is managed from the admin UI.
+
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	workerDone := make(chan struct{})
 	if config.Config.GetBool("ingest_worker_enabled") {
@@ -127,6 +133,11 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 			defer close(workerDone)
 			ingest.RunLoop(workerCtx, config.Redis, ingestService, config.Log)
 		}()
+		// Local recovery pass: index seeded/pending documents & FAQ embeddings
+		// straight from the database (the Redis queue may be shared with — and
+		// drained by — another cilo-api instance, and BRPOP jobs lost to a
+		// crash never come back). Runs once, after the queue loop is up.
+		go ingest.ProcessPending(ingestService, config.DB, config.Redis, config.Log)
 	} else {
 		fmt.Println("ingest worker disabled (INGEST_WORKER_ENABLED=false)")
 		close(workerDone)

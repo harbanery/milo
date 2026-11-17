@@ -29,8 +29,12 @@ import (
 )
 
 const (
-	answerCacheTTL    = 600 * time.Second
-	vectorSearchLimit = 6
+	answerCacheTTL = 600 * time.Second
+	// vectorSearchLimit fetches MORE candidates than the context needs
+	// (docs/score.md §3.6: 10–12, bukan 6) — selectRetrieval/contextChunkLimit
+	// does the trimming, so a bigger pool only raises the chance the right
+	// chunk enters the context without growing the LLM-1 prompt.
+	vectorSearchLimit = 10
 	faqSearchLimit    = 3
 	// contextChunkLimit caps how many above-threshold document chunks feed
 	// LLM-1's context and become document citations (DROID.md fix-list:
@@ -41,7 +45,22 @@ const (
 	// chunk that did not surface in the vector results (see
 	// keywordChunkMatch).
 	keywordChunkScore = 0.5
-	historyLimit      = 100
+	// Hybrid retrieval weights (docs/score.md §3.3):
+	// score_gabungan = vectorWeight*skor_vektor + lexicalWeight*skor_leksikal,
+	// skor_leksikal = proporsi istilah pertanyaan yang cocok (0–1). Applied
+	// as a BOOST (max with the pure vector score) so pure-vector hits are
+	// never punished; lexical-only chunks join the pool at
+	// lexicalWeight*skor_leksikal and still face the threshold in
+	// selectRetrieval.
+	vectorWeight  = 0.7
+	lexicalWeight = 0.3
+	// embedHistoryTurns / embedQueryMaxChars shape the enriched embedding
+	// query (docs/score.md §3.5): the last turns ride along so dangling
+	// follow-ups ("kalau buat anak kedua?") embed with their antecedent,
+	// while LLM-1 still sees the ORIGINAL question only.
+	embedHistoryTurns  = 2
+	embedQueryMaxChars = 600
+	historyLimit       = 100
 	// historyDefaultTitle is the history-list title of conversations outside
 	// the knowledge context (DROID.md fix-list: "Umum").
 	historyDefaultTitle = "Umum"
@@ -641,12 +660,17 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	// whether an external API call happened at all.
 	started := time.Now()
 
+	// docs/score.md §3.5: the embedding query rides the last conversation
+	// turns so dangling follow-ups keep their antecedent; LLM-1 and the
+	// keyword paths keep the raw message.
+	embedQuery := u.buildEmbedQuery(conversation.ID, message)
+
 	var answer cachedAnswer
 	var hit bool
 	if image != nil {
 		// Image answers are request-specific: the Redis answer cache is
 		// bypassed (DROID.md chat upload image).
-		answer, err = u.generateImageAnswer(c.Context(), settings, message, image)
+		answer, err = u.generateImageAnswer(c.Context(), settings, message, image, embedQuery)
 		if err != nil {
 			// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak lagi
 			// memutus request â€” chat menjawab dengan fallback error saja
@@ -658,10 +682,12 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		// DROID.md Â§2A: kunci cache = hash pertanyaan + versi pengetahuan
 		// (kb_version). Versi naik setiap dokumen AKTIF (worker ingest) atau
 		// mutasi FAQ, sehingga cache lama otomatis tidak terbaca lagi.
-		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(message))
+		// docs/score.md §3.5: hash memakai query embedding yang diperkaya
+		// riwayat — jawaban follow-up tidak tertukar antar konteks.
+		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(embedQuery))
 		answer, hit = u.readAnswerCache(c.Context(), cacheKey)
 		if !hit {
-			answer, err = u.generateAnswer(c.Context(), settings, message)
+			answer, err = u.generateAnswer(c.Context(), settings, message, embedQuery)
 			if err != nil {
 				// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
 				// lagi memutus request â€” chat menjawab dengan fallback error
@@ -1050,16 +1076,134 @@ func (u *chatUseCase) keywordChunkMatch(message string, vectorChunks []VectorRes
 	return best
 }
 
+// hybridizeChunks merges the ALWAYS-ON lexical search into the vector
+// results (docs/score.md §3.3: hybrid, bukan hanya rescue). Every chunk is
+// re-scored with score = max(vector, 0.7*vector + 0.3*lexical) where
+// lexical = proportion of the question's distinctive terms literally found
+// in the chunk (title + content, case-insensitive). Chunks found only by
+// the lexical search join the pool at 0.3*lexical — they still have to
+// clear the threshold inside selectRetrieval, so out-of-context candidates
+// cannot sneak in. The merged list is re-sorted best-first because
+// selectRetrieval picks in order.
+func (u *chatUseCase) hybridizeChunks(message string, vectorChunks []VectorResult) []VectorResult {
+	terms := keywordTerms(message)
+	if len(terms) == 0 {
+		return vectorChunks
+	}
+	rows, err := u.Repo.SearchDocumentChunks(terms, vectorSearchLimit)
+	if err != nil {
+		u.Log.Warnf("hybrid chunk search failed: %v", err)
+		return vectorChunks
+	}
+
+	lexicalScores := map[int64]float64{}
+	for _, row := range rows {
+		haystack := strings.ToLower(row.DocumentTitle + "\n" + row.Content)
+		matched := 0
+		for _, term := range terms {
+			if strings.Contains(haystack, term) {
+				matched++
+			}
+		}
+		lexicalScores[row.ID] = float64(matched) / float64(len(terms))
+	}
+
+	merged := make([]VectorResult, 0, len(vectorChunks)+len(rows))
+	seen := map[int64]bool{}
+	for _, chunk := range vectorChunks {
+		if lexical, ok := lexicalScores[chunk.ID]; ok {
+			if combined := vectorWeight*chunk.Score + lexicalWeight*lexical; combined > chunk.Score {
+				chunk.Score = combined
+			}
+		}
+		merged = append(merged, chunk)
+		seen[chunk.ID] = true
+	}
+	for _, row := range rows {
+		if seen[row.ID] {
+			continue
+		}
+		row.Score = lexicalWeight * lexicalScores[row.ID]
+		merged = append(merged, row)
+	}
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Score > merged[j].Score })
+	return merged
+}
+
+// buildEmbedQuery enriches the question with the last conversation turns
+// for the EMBEDDING ONLY (docs/score.md §3.5: perbaiki query, bukan hanya
+// dokumen). A dangling follow-up ("kalau untuk anak kedua?") carries no
+// signal on its own; prefixing the previous Q/A turns lets LLM-2 place it
+// next to the right chunks. LLM-1 keeps the original question verbatim.
+// The current message is the newest row, so it is dropped from the history
+// and appended as the final line (embedding weights recency by position).
+func (u *chatUseCase) buildEmbedQuery(conversationID int64, message string) string {
+	rows, err := u.Repo.LatestMessages(conversationID, embedHistoryTurns*2+1)
+	if err != nil {
+		u.Log.Warnf("failed to load turns for embed query: %v", err)
+		return message
+	}
+
+	history := []string{}
+	for i := 0; i < len(rows); i++ {
+		row := rows[i]
+		// The just-persisted current question is the last row (highest
+		// created_at/id) — skip it, it is appended separately below.
+		if i == len(rows)-1 && row.Sender == entity.SenderUser && row.Text == message {
+			continue
+		}
+		label := "B"
+		if row.Sender == entity.SenderUser {
+			label = "U"
+		}
+		line := label + ": " + strings.TrimSpace(row.Text)
+		if line != "" {
+			history = append(history, line)
+		}
+	}
+
+	var builder strings.Builder
+	for _, line := range history {
+		builder.WriteString(line)
+		builder.WriteString("\n")
+	}
+	// Keep the question intact; trim history head instead when the enriched
+	// query would exceed embedQueryMaxChars.
+	prefix := builder.String()
+	question := "Tanya: " + strings.TrimSpace(message)
+	if prefix != "" && len(prefix)+len(question) > embedQueryMaxChars {
+		keep := embedQueryMaxChars - len(question)
+		if keep < 0 {
+			keep = 0
+		}
+		prefix = prefix[maxInt(0, len(prefix)-keep):]
+		if idx := strings.Index(prefix, "\n"); idx >= 0 {
+			prefix = prefix[idx+1:]
+		}
+	}
+	return prefix + question
+}
+
+// maxInt returns the larger of two ints.
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
 // generateAnswer runs the RAG pipeline (DROID.md): embed the question with
 // LLM-2, search documents + FAQs, apply the threshold, then let LLM-1 compose
 // the answer (or serve the structured fallback below the threshold).
-func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSettings, message string) (cachedAnswer, error) {
+// embedQuery is the history-enriched embedding text (docs/score.md §3.5) —
+// LLM-1 and the keyword paths keep the original message.
+func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSettings, message string, embedQuery string) (cachedAnswer, error) {
 	threshold := float64(settings.Threshold)
 
 	chunks := []VectorResult{}
 	faqs := []FaqVectorResult{}
 
-	if embedding, err := u.Gemini.EmbedQuery(ctx, message); err != nil {
+	if embedding, err := u.Gemini.EmbedQuery(ctx, embedQuery); err != nil {
 		u.Log.Warnf("embedding failed, falling back to FAQ keyword matching: %v", err)
 		if keywordFaqs, kerr := u.Repo.SearchFAQs(message, faqSearchLimit); kerr == nil {
 			faqs = keywordFaqs
@@ -1069,7 +1213,9 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		if results, err := u.Repo.VectorSearch(vector, vectorSearchLimit); err != nil {
 			u.Log.Warnf("vector search failed: %v", err)
 		} else {
-			chunks = results
+			// docs/score.md §3.3: the lexical search always runs and boosts
+			// term-exact candidates (hybrid retrieval).
+			chunks = u.hybridizeChunks(message, results)
 		}
 		if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
 			u.Log.Warnf("faq vector search failed: %v", err)
@@ -1100,8 +1246,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	confidence := bestConfidence(matchedChunks, matchedFaqs)
 	prompt := buildPrompt(message, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs))
 
-	timeout := time.Duration(settings.TimeoutSeconds) * time.Second
-	genCtx, cancel := context.WithTimeout(ctx, timeout)
+	genCtx, cancel := context.WithTimeout(ctx, generationTimeout(settings))
 	defer cancel()
 
 	gen, err := u.Gemini.GenerateAnswer(genCtx, systemInstruction, prompt, 0.2, 1024)
@@ -1200,14 +1345,14 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 // LLM-1 together; without text (or without matches) the model answers from
 // the image alone. Fallback bubbles do not apply here â€” the image itself
 // gives the model something to answer.
-func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.AppSettings, message string, image *chatImage) (cachedAnswer, error) {
+func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.AppSettings, message string, image *chatImage, embedQuery string) (cachedAnswer, error) {
 	threshold := float64(settings.Threshold)
 	matchedChunks := []VectorResult{}
 	matchedFaqs := []FaqVectorResult{}
 	imageRescued := false
 
 	if strings.TrimSpace(message) != "" {
-		if embedding, err := u.Gemini.EmbedQuery(ctx, message); err != nil {
+		if embedding, err := u.Gemini.EmbedQuery(ctx, embedQuery); err != nil {
 			u.Log.Warnf("embedding failed for image message, answering from the image alone: %v", err)
 		} else if len(embedding) > 0 {
 			vector := pgvector.NewVector(embedding)
@@ -1215,7 +1360,8 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 			if results, err := u.Repo.VectorSearch(vector, vectorSearchLimit); err != nil {
 				u.Log.Warnf("vector search failed: %v", err)
 			} else {
-				chunks = results
+				// docs/score.md §3.3: hybrid retrieval on the image path too.
+				chunks = u.hybridizeChunks(message, results)
 			}
 			faqs := []FaqVectorResult{}
 			if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
@@ -1242,8 +1388,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		prompt = "Pengguna mengirimkan gambar ini tanpa pesan teks. Mohon dibantu."
 	}
 
-	timeout := time.Duration(settings.TimeoutSeconds) * time.Second
-	genCtx, cancel := context.WithTimeout(ctx, timeout)
+	genCtx, cancel := context.WithTimeout(ctx, generationTimeout(settings))
 	defer cancel()
 
 	gen, err := u.Gemini.GenerateAnswerWithImage(genCtx, imageSystemInstruction, prompt, image.Mime, image.Data, 0.2, 1024)
@@ -1625,8 +1770,7 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	prompt := "Pesan pengguna: " + strings.TrimSpace(userMessage.Text) +
 		"\n\nTopik quick chat yang tersedia: " + topics + "."
 
-	timeout := time.Duration(settings.TimeoutSeconds) * time.Second
-	genCtx, cancel := context.WithTimeout(c.Context(), timeout)
+	genCtx, cancel := context.WithTimeout(c.Context(), generationTimeout(settings))
 	defer cancel()
 
 	gen, genErr := u.Gemini.GenerateAnswer(genCtx, conversationalSystemInstruction, prompt, 0.5, 256)
@@ -1887,6 +2031,24 @@ func bestConfidence(chunks []VectorResult, faqs []FaqVectorResult) float64 {
 		}
 	}
 	return math.Round(best*100) / 100
+}
+
+// minGenerationTimeout floors every LLM-1 deadline (jawaban teks, jawaban
+// gambar, labeller topik percakapan & pembuka): generateContent flash
+// melalui proxy rutin butuh lebih dari default admin 5 detik, sehingga
+// deadline mentah dari timeout_seconds memotong permintaan di tengah jalan
+// ("502 gemini ... context deadline exceeded"). Nilai admin DI ATAS floor
+// tetap dihormati.
+const minGenerationTimeout = 30 * time.Second
+
+// generationTimeout returns the LLM-1 deadline: max(timeout_seconds,
+// minGenerationTimeout).
+func generationTimeout(settings helper.AppSettings) time.Duration {
+	timeout := time.Duration(settings.TimeoutSeconds) * time.Second
+	if timeout < minGenerationTimeout {
+		return minGenerationTimeout
+	}
+	return timeout
 }
 
 // paragraphKey identifies the paragraph a chunk belongs to inside its
@@ -2219,7 +2381,7 @@ func (u *chatUseCase) generateConversationTopic(conversation *entity.Conversatio
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(settings.TimeoutSeconds)*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), generationTimeout(settings))
 	defer cancel()
 	prompt := "Pesan pembuka pengguna: " + strings.TrimSpace(question) +
 		"\nJawaban singkat: " + helper.Truncate(answer, 400)
@@ -2264,9 +2426,9 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 
 	page, pageSize := helper.GetPagination(c)
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
-		"nik":        requester.NIK,
-		"page":       page,
-		"page_size":  pageSize,
+		"nik":       requester.NIK,
+		"page":      page,
+		"page_size": pageSize,
 	})).Info("")
 
 	total, err := u.Repo.CountUserConversations(requester.NIK)

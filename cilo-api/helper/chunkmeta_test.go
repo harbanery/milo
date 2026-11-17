@@ -10,7 +10,9 @@ import (
 // meta-aware chunker must lift "[page N]" markers into PageNumber (stripped
 // from content) and carry the last BAB/Pasal heading into every chunk.
 func TestChunkTextWithMetaPageMarkers(t *testing.T) {
-	long := strings.Repeat("Ketentuan halaman ini ", 40) // ~880 runes
+	// ~594 runes: inside the 600–900 sweet spot (docs/score.md §3.2) and
+	// below ChunkMaxChars=800, so each page paragraph stays ONE chunk.
+	long := strings.Repeat("Ketentuan halaman ini ", 27)
 	text := "[page 1]\n\nPendahuluan. " + long +
 		"\n\n[page 2]\n\n" + "Isi halaman dua. " + long
 
