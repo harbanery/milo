@@ -1,6 +1,9 @@
 package chat
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // DROID.md fix-list: flag terjawab dari prompt LLM-1 ([[FLAG: yes|no]] di
 // baris terakhir). extractAnswerFlag harus membuang markernya dari teks dan
@@ -61,5 +64,35 @@ func TestExtractAnswerFlag(t *testing.T) {
 				t.Errorf("terjawab = %v, ingin %v", gotYes, tc.wantYes)
 			}
 		})
+	}
+}
+
+// DROID.md fix-list ("untuk prompt perlu perubahan untuk instruksi"): the
+// LLM-1 system instructions must carry the citation and category rules
+// themselves — cite [n] only for document sources labeled [n] (never the
+// verbose "[Sumber n]" label, which no longer exists in buildPrompt), never
+// write a source number for an FAQ-sourced answer, stay inside the
+// discussed category from BOTH the master-data category and the quick chat
+// category, and always end with the [[FLAG: yes|no]] marker instruction.
+func TestSystemInstructionCitationRules(t *testing.T) {
+	for name, instruction := range map[string]string{
+		"teks":   systemInstruction,
+		"gambar": imageSystemInstruction,
+	} {
+		if !strings.Contains(instruction, "[n]") {
+			t.Errorf("%s: instruksi harus menyebut label sumber dokumen [n]", name)
+		}
+		if strings.Contains(instruction, "[Sumber n]") {
+			t.Errorf("%s: instruksi masih memakai label usang [Sumber n] (buildPrompt melabeli [n])", name)
+		}
+		if !strings.Contains(instruction, "bersumber FAQ") || !strings.Contains(instruction, "TANPA nomor sumber") {
+			t.Errorf("%s: instruksi harus melarang nomor sumber untuk jawaban bersumber FAQ", name)
+		}
+		if !strings.Contains(instruction, "kategori master data") || !strings.Contains(instruction, "kategori quick chat") {
+			t.Errorf("%s: instruksi harus menyesuaikan kategori dari data master maupun kategori quick chat", name)
+		}
+		if !strings.Contains(instruction, "[[FLAG: yes]]") || !strings.Contains(instruction, "[[FLAG: no]]") {
+			t.Errorf("%s: instruksi harus memuat flag terjawab [[FLAG: yes|no]]", name)
+		}
 	}
 }

@@ -410,7 +410,7 @@
       },
       "ChatResponse": {
         "type": "object",
-        "description": "Fallback (TIDAK_TERJAWAB): bubbles = [apology, quick-chat hint, blok quick_chat_groups, hint kontak]. Berhasil: bubbles = satu atau beberapa text (dipisah per paragraf) lalu blok quick_chat_groups opsional (hanya bila kategori jawaban diketahui; dua tingkat — kategori dulu, item 9).",
+        "description": "Fallback (TIDAK_TERJAWAB): bubbles = [apology, quick-chat hint, blok quick_chat_groups, hint kontak]. Berhasil: bubbles = satu atau beberapa text (dipisah per paragraf) lalu blok quick_chat_groups opsional (hanya bila kategori jawaban diketahui; dua tingkat — kategori dulu, item 9). Jawaban penolakan LLM (flag no) memakai layout fallback lengkap termasuk bubble contact (fix-list: \"flag jawaban no maka muncul contact card\"). Jawaban sukses atas pertanyaan yang menanyakan cara menghubungi seseorang (hubungi/kontak/telepon/telp/email/whatsapp/PIC/nomor hp) ditutup bubble contact dengan contact_card kategori yang dibahas (fallback kategori kontak default).",
         "properties": {
           "conversation_id": {
             "type": "string",

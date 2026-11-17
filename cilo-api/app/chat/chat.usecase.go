@@ -84,10 +84,20 @@ func extractAnswerFlag(text string) (string, bool) {
 	return cleaned, answered
 }
 
+// systemInstruction guides LLM-1 on the text path (DROID.md fix-list
+// "untuk prompt perlu perubahan untuk instruksi"): the answer stays INSIDE
+// the given context and the DISCUSSED CATEGORY — adjusted to BOTH the
+// master-data category and the quick chat category stated in the context
+// (buildPrompt's "Kategori pembahasan" line) — only document sources
+// labeled [n] may be cited with a number, and an FAQ-sourced answer
+// (status AKTIF or PERLU_TINJAUAN) carries no source number at all — the
+// backend strips any marker that slips through (finalizeAnswerCitations).
 const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
-	"Gunakan HANYA konteks yang diberikan untuk menjawab. " +
-	"Sebutkan nomor sumber seperti [1] pada bagian jawaban yang relevan; nomor sumber hanya untuk konteks dokumen berlabel [Sumber n], sedangkan FAQ adalah konteks pendukung tanpa nomor sumber. " +
+	"Gunakan HANYA konteks yang diberikan untuk menjawab dan tetap berada dalam kategori topik yang sedang dibahas — " +
+	"sesuaikan dengan kategori pembahasan yang dicantumkan pada konteks, baik kategori master data maupun kategori quick chat. " +
+	"Sebutkan nomor sumber seperti [1] pada bagian jawaban yang relevan HANYA bila kamu menjawab dari konteks dokumen berlabel [n]; " +
+	"FAQ adalah konteks pendukung TANPA nomor sumber — bila jawabanmu bersumber FAQ, jangan tulis nomor sumber sama sekali. " +
 	"Jika konteks tidak cukup, katakan dengan jujur bahwa kamu tidak yakin. " +
 	"Jangan mengarang informasi di luar konteks." +
 	flagInstruction
@@ -1108,7 +1118,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	}
 
 	confidence := bestConfidence(matchedChunks, matchedFaqs)
-	prompt := buildPrompt(message, matchedChunks, matchedFaqs)
+	prompt := buildPrompt(message, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs))
 
 	timeout := time.Duration(settings.TimeoutSeconds) * time.Second
 	genCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -1156,6 +1166,15 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.groupQuickChats(quickChats)})
 	}
+	// DROID.md fix-list (contact card): when the user's message asks to
+	// REACH someone ("untuk menghubungi ke siapa"), the reply carries the
+	// discussed category's contact card (fallback: the default contact
+	// category) as its closing bubble.
+	contactCard := (*ContactCardData)(nil)
+	if contactIntent(message) {
+		contactCard = u.contactCardFor(discussedCategory)
+		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
+	}
 
 	return cachedAnswer{
 		Answer:     gen.Text,
@@ -1168,6 +1187,8 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		// history title = kategori yang sedang dibahas) — also the anchor
 		// that filters cross-category FAQ citations.
 		CategoryID: discussedCategory,
+		// Contact card of a contact-seeking question (DROID.md fix-list).
+		ContactCard: contactCard,
 		// Token usage of this LLM-1 call (DROID.md chat flow step 5).
 		TokensIn:  gen.TokensIn,
 		TokensOut: gen.TokensOut,
@@ -1177,11 +1198,19 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 // imageSystemInstruction guides LLM-1 for image-bearing messages
 // (DROID.md chat upload image): the model sees the attached image and, when
 // the accompanying text matched the knowledge base, the retrieved context.
+// Citation and category rules mirror the text path (fix-list "perlu
+// perubahan untuk instruksi"): stay inside the discussed category — both
+// the master-data category and the quick chat category stated in the
+// context — cite [n] only for document sources, and never write a source
+// number for an FAQ-sourced answer.
 const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
 	"Pengguna mengirimkan sebuah gambar. Pahami isinya, jawab pertanyaan pengguna bila ada, " +
-	"atau jelaskan apa yang terlihat pada gambar dan kaitkan dengan topik kepegawaian bila relevan. " +
-	"Jika konteks dokumen diberikan, gunakan juga konteks tersebut dan sebutkan nomor sumber [n]. " +
+	"atau jelaskan apa yang terlihat pada gambar dan kaitkan dengan topik kepegawaian bila relevan, " +
+	"tetap dalam kategori topik yang sedang dibahas — sesuaikan dengan kategori pembahasan yang dicantumkan pada konteks, " +
+	"baik kategori master data maupun kategori quick chat. " +
+	"Jika konteks dokumen diberikan, gunakan juga konteks tersebut; sebutkan nomor sumber seperti [1] HANYA bila kamu menjawab dari konteks dokumen berlabel [n] — " +
+	"FAQ adalah konteks pendukung TANPA nomor sumber, jadi bila jawabanmu bersumber FAQ jangan tulis nomor sumber sama sekali. " +
 	"Jangan mengarang informasi." +
 	flagInstruction
 
@@ -1228,7 +1257,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		}
 	}
 
-	prompt := buildPrompt(message, matchedChunks, matchedFaqs)
+	prompt := buildPrompt(message, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs))
 	if strings.TrimSpace(message) == "" {
 		prompt = "Pengguna mengirimkan gambar ini tanpa pesan teks. Mohon dibantu."
 	}
@@ -1274,6 +1303,14 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.groupQuickChats(quickChats)})
 	}
+	// DROID.md fix-list (contact card): a contact-seeking accompanying
+	// text carries the discussed category's contact card, exactly like the
+	// text path.
+	contactCard := (*ContactCardData)(nil)
+	if contactIntent(message) {
+		contactCard = u.contactCardFor(discussedCategory)
+		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
+	}
 
 	return cachedAnswer{
 		Answer:     gen.Text,
@@ -1286,11 +1323,38 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		// history title = kategori yang sedang dibahas) — also the anchor
 		// that filters cross-category FAQ citations.
 		CategoryID: discussedCategory,
+		// Contact card of a contact-seeking question (DROID.md fix-list).
+		ContactCard: contactCard,
 		// Token usage of this multimodal LLM-1 call (DROID.md chat flow
 		// step 5).
 		TokensIn:  gen.TokensIn,
 		TokensOut: gen.TokensOut,
 	}, nil
+}
+
+// discussedCategoryLine builds the category anchor line of the LLM-1
+// prompt (DROID.md fix-list: the answer must follow the discussed category
+// "dari data kategori master data dan kategori quick chat"): the knowledge
+// category of the best matched chunk/FAQ (master-data categories table)
+// plus, when one relates by name, the Master Chat Cepat tag (quick chat
+// category). Empty when the match carries no category.
+func (u *chatUseCase) discussedCategoryLine(chunks []VectorResult, faqs []FaqVectorResult) string {
+	categoryID := firstCategoryID(chunks, faqs)
+	if categoryID == nil {
+		return ""
+	}
+	category, err := u.Repo.FindCategoryByID(*categoryID)
+	if err != nil {
+		u.Log.Warnf("failed to load discussed category %s: %v", categoryID, err)
+		return ""
+	}
+	line := "Kategori pembahasan: " + category.Name
+	if quickChats, qerr := u.Repo.ListActiveQuickChatsByTagMatch(category.Name); qerr != nil {
+		u.Log.Warnf("failed to load quick chat tag for category %q: %v", category.Name, qerr)
+	} else if len(quickChats) > 0 && quickChats[0].Category != nil && quickChats[0].Category.Name != "" {
+		line += " (kategori quick chat: " + quickChats[0].Category.Name + ")"
+	}
+	return line
 }
 
 // categoryQuickChats returns the quick chats whose Master Chat Cepat tag
@@ -1397,6 +1461,82 @@ const (
 // the first "{" so it stays valid whichever keyword the template carries —
 // and still matches hints stored before the keyword switch.
 var quickChatHintPrefix = fallbackQuickChatHint[:strings.Index(fallbackQuickChatHint, "{")]
+
+// contactIntentRegex matches the contact-channel wording of a user message
+// that asks WHO to reach (DROID.md fix-list: "apabila ada response dari user
+// untuk menghubungi ke siapa (untuk kategori terkait) maka muncul contact
+// card"): hubungi/kontak/telepon/email/PIC and friends. "hubungi" as a
+// substring also covers menghubungi/dihubungi; short labels like "pic" are
+// matched as whole words only.
+var contactIntentRegex = regexp.MustCompile(`(?i)menghubungi|dihubungi|hubungi|kontak|contact|telepon|whatsapp|email|telp|\bpic\b|nomor hp|no hp`)
+
+// contactIntent reports whether the user message asks to reach someone —
+// such replies carry the contact card of the discussed category.
+func contactIntent(message string) bool {
+	return contactIntentRegex.MatchString(strings.ToLower(message))
+}
+
+// appendContactSupport appends the contact bubble to a live reply and the
+// constant contact-hint paragraph to the stored answer text (history replay
+// detects the trailing paragraph and re-attaches the card). No-op safe when
+// card is nil.
+func appendContactSupport(bubbles []Bubble, answer string, card *ContactCardData) ([]Bubble, string) {
+	if card == nil {
+		return bubbles, answer
+	}
+	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: card})
+	return bubbles, answer + "\n\n" + fallbackContactHint
+}
+
+// trailingContactHint splits a stored answer into its body and the trailing
+// contact-hint paragraph, if any (appendContactSupport froze it there).
+func trailingContactHint(text string) (string, bool) {
+	parts := splitParagraphs(text)
+	if len(parts) >= 2 && parts[len(parts)-1] == fallbackContactHint {
+		return strings.Join(parts[:len(parts)-1], "\n\n"), true
+	}
+	return text, false
+}
+
+// contactCardFor resolves the contact card of a live reply (DROID.md
+// fix-list: "untuk kategori terkait"): the discussed category's own contact
+// when it carries one, otherwise the default contact category.
+func (u *chatUseCase) contactCardFor(categoryID *uuid.UUID) *ContactCardData {
+	if categoryID != nil {
+		if category, err := u.Repo.FindCategoryByID(*categoryID); err == nil &&
+			(strings.TrimSpace(category.ContactName) != "" || strings.TrimSpace(category.Phone) != "") {
+			return &ContactCardData{
+				CategoryName: category.Name,
+				ContactName:  category.ContactName,
+				Phone:        category.Phone,
+				ServiceHours: category.ServiceHours,
+				Description:  category.Description,
+			}
+		}
+	}
+	if contact, err := u.Repo.FindContactCategory(); err == nil {
+		return &ContactCardData{
+			CategoryName: contact.Name,
+			ContactName:  contact.ContactName,
+			Phone:        contact.Phone,
+			ServiceHours: contact.ServiceHours,
+			Description:  contact.Description,
+		}
+	}
+	return nil
+}
+
+// contactCardForConversation resolves the replayed contact card of an
+// answered message from the conversation's discussed category (fallback:
+// the default contact category), mirroring the live reply.
+func (u *chatUseCase) contactCardForConversation(conversationID uuid.UUID) *ContactCardData {
+	if conversation, err := u.Repo.FindConversationByID(conversationID); err == nil && conversation.CategoryID != nil {
+		if card := u.contactCardFor(conversation.CategoryID); card != nil {
+			return card
+		}
+	}
+	return u.contactCardFor(nil)
+}
 
 // renderQuickChatHint substitutes the quick-chat keywords SERVER-SIDE
 // (DROID.md fix-list: mobile clients cannot translate them): {quick_chats}
@@ -1704,10 +1844,11 @@ func (u *chatUseCase) buildFallbackWithApology(apology string) (cachedAnswer, er
 // but LLM-1 closed its reply with [[FLAG: no]] — the information is not
 // actually in the retrieved context, so the turn counts as NOT answered:
 // the AI's own refusal text stays visible (it is NOT an error fallback),
-// followed by the quick-chat hint and quick-chat block only; the contact
-// card is deliberately ABSENT for flag=no (DROID.md: "contact card tetap
-// tidak ada jika no"), citations are dropped, and feedback will not be
-// offered.
+// followed by the quick-chat hint, the quick-chat block, and the CONTACT
+// CARD (DROID.md fix-list: "flag jawaban no maka muncul contact card" —
+// the default contact category, mirroring the template fallback so the
+// history replay rebuilds the same card); citations are dropped, and
+// feedback will not be offered.
 func (u *chatUseCase) buildRefusedAnswer(refusalText string, confidence float64, tokensIn int, tokensOut int) cachedAnswer {
 	quickChats := []entity.QuickChat{}
 	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
@@ -1727,20 +1868,29 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, confidence float64,
 	if len(groups) > 0 {
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
+	answerText := refusalText + "\n\n" + chatHint
+	contactCard := u.contactCardFor(nil)
+	bubbles, answerText = appendContactSupport(bubbles, answerText, contactCard)
 
 	return cachedAnswer{
-		Answer:     refusalText + "\n\n" + chatHint,
-		Answered:   false,
-		Source:     entity.SourceFallback,
-		Confidence: confidence,
-		Bubbles:    bubbles,
-		Citations:  []CitationData{},
-		TokensIn:   tokensIn,
-		TokensOut:  tokensOut,
+		Answer:      answerText,
+		Answered:    false,
+		Source:      entity.SourceFallback,
+		Confidence:  confidence,
+		Bubbles:     bubbles,
+		Citations:   []CitationData{},
+		ContactCard: contactCard,
+		TokensIn:    tokensIn,
+		TokensOut:   tokensOut,
 	}
 }
 
-func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult) string {
+// buildPrompt assembles the LLM-1 user prompt. categoryLine (from
+// discussedCategoryLine) anchors the answer to the discussed category —
+// DROID.md fix-list: the answer must follow the category "dari data
+// kategori master data dan kategori quick chat" — and is omitted for
+// uncategorised matches.
+func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, categoryLine string) string {
 	var builder strings.Builder
 
 	// DROID.md fix-list: FAQs are supporting CONTEXT TEXT, never numbered
@@ -1761,7 +1911,11 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult) 
 		fmt.Fprintf(&builder, "[FAQ] %s\n%s\n\n", faq.Question, faq.Answer)
 	}
 
-	return "Pertanyaan: " + message + "\n\nKonteks:\n" + strings.TrimRight(builder.String(), "\n")
+	header := "Pertanyaan: " + message + "\n\n"
+	if categoryLine != "" {
+		header += categoryLine + "\n\n"
+	}
+	return header + "Konteks:\n" + strings.TrimRight(builder.String(), "\n")
 }
 
 // bestConfidence returns the highest similarity score (0-1, 2 decimals).
@@ -2648,14 +2802,15 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		}
 
 		// The stored unanswered answer closes with one or two fixed parts:
-		// the rendered quick-chat hint, then — for the template fallback and
-		// error copy only — the constant contact hint. An LLM-flagged
-		// refusal ([[FLAG: no]]) may span MULTIPLE paragraphs and carries NO
-		// contact part (DROID.md fix-list: "contact card tetap tidak ada
-		// jika no"; teks generate AI tetap dipakai, flag dibuang sebelum
-		// tampil). Split from the END so every leading paragraph of the
-		// AI/template text is replayed as its own text bubble, exactly like
-		// the live reply layout.
+		// the rendered quick-chat hint, then the constant contact hint —
+		// the template fallback, the error copy, AND the LLM-flagged
+		// refusal all carry the contact part since the "flag no => contact
+		// card muncul" fix-list (older refusals stored without it still
+		// replay contact-less via hasChatHint below). A refusal
+		// ([[FLAG: no]]) may span MULTIPLE paragraphs (teks generate AI
+		// tetap dipakai, flag dibuang sebelum tampil). Split from the END
+		// so every leading paragraph of the AI/template text is replayed as
+		// its own text bubble, exactly like the live reply layout.
 		parts := splitParagraphs(message.Text)
 		hasContactHint := len(parts) >= 2 && parts[len(parts)-1] == fallbackContactHint
 		hasChatHint := len(parts) >= 1 && strings.HasPrefix(parts[len(parts)-1], quickChatHintPrefix)
@@ -2677,9 +2832,10 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 			// replay the live hint bubble (labels as inline links) instead.
 			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: replayedHint, QuickChatGroups: groups})
 		case hasChatHint:
-			// LLM-flagged refusal: no contact part was stored, so none is
-			// replayed — the AI text paragraphs + hint + quick-chat block
-			// mirror the live refused reply.
+			// LEGACY LLM-flagged refusal (stored before the "flag no =>
+			// contact card" fix-list): no contact part was stored, so none
+			// is replayed — the AI text paragraphs + hint + quick-chat
+			// block mirror the live refused reply of that time.
 			for _, part := range parts[:len(parts)-1] {
 				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: part})
 			}
@@ -2700,9 +2856,12 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		}
 
 		// Item 10: the history detail carries the same contact card as live
-		// chat — but only for answers that shipped one live (template
-		// fallback / error copy). Refused ([[FLAG: no]]) answers replay
-		// without a contact bubble (DROID.md fix-list).
+		// chat — for every unanswered reply that shipped one live (template
+		// fallback, error copy, and the LLM-flagged refusal since the
+		// "flag no => contact card muncul" fix-list). The card is rebuilt
+		// from the default contact category, exactly like the live refused
+		// reply. Legacy refusals stored without the contact hint
+		// (hasChatHint only) still replay without a contact bubble.
 		if hasContactHint {
 			var contactCard *ContactCardData
 			if contact, err := u.Repo.FindContactCategory(); err == nil {
@@ -2744,6 +2903,19 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 				}
 			}
 		}
+	}
+
+	// DROID.md fix-list (contact card): an ANSWERED reply whose user
+	// message asked to reach someone closed with the contact hint
+	// (appendContactSupport) — replay its contact bubble with the card of
+	// the conversation's discussed category (fallback: default contact
+	// category), mirroring the live reply.
+	if body, hasContact := trailingContactHint(message.Text); hasContact {
+		bubbles := textBubbles(body)
+		if card := u.contactCardForConversation(conversationID); card != nil {
+			bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: card})
+		}
+		return bubbles
 	}
 
 	return textBubbles(message.Text)

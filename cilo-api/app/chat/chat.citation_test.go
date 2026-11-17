@@ -224,7 +224,7 @@ func TestBuildPromptNumbersDocumentsOnly(t *testing.T) {
 		{Faq: entity.Faq{Question: "FAQ aktif", Answer: "a", Status: entity.FaqActive}, Score: 0.88},
 	}
 
-	prompt := buildPrompt("pertanyaan?", chunks, faqs)
+	prompt := buildPrompt("pertanyaan?", chunks, faqs, "")
 
 	if !strings.Contains(prompt, "[FAQ] FAQ aktif") {
 		t.Fatalf("AKTIF FAQ must lead the context as unnumbered text, got %q", prompt)
@@ -245,6 +245,35 @@ func TestBuildPromptNumbersDocumentsOnly(t *testing.T) {
 	}
 	if strings.Contains(prompt, "FAQ nonaktif") {
 		t.Fatalf("NONAKTIF FAQ must never reach the prompt, got %q", prompt)
+	}
+}
+
+// DROID.md fix-list: the answer must follow the discussed category "dari
+// data kategori master data dan kategori quick chat" — buildPrompt anchors
+// it as a "Kategori pembahasan" line between the question and the context;
+// an empty line (uncategorised match) keeps the old layout.
+func TestBuildPromptIncludesCategoryLine(t *testing.T) {
+	chunks := []VectorResult{
+		chunkResult(uuid.New(), 12, "Bab IV", "Pasal 8", "isi dokumen", 0.82),
+	}
+	categoryLine := "Kategori pembahasan: Time Management (kategori quick chat: Time Management)"
+
+	prompt := buildPrompt("pertanyaan?", chunks, nil, categoryLine)
+
+	if !strings.Contains(prompt, categoryLine) {
+		t.Fatalf("the category anchor line must reach the prompt, got %q", prompt)
+	}
+	questionAt := strings.Index(prompt, "Pertanyaan: pertanyaan?")
+	categoryAt := strings.Index(prompt, categoryLine)
+	contextAt := strings.Index(prompt, "Konteks:")
+	if questionAt == -1 || categoryAt == -1 || contextAt == -1 ||
+		questionAt > categoryAt || categoryAt > contextAt {
+		t.Fatalf("layout must be question -> category -> context, got %q", prompt)
+	}
+
+	withoutCategory := buildPrompt("pertanyaan?", chunks, nil, "")
+	if strings.Contains(withoutCategory, "Kategori pembahasan") {
+		t.Fatalf("an uncategorised match must not carry a category line, got %q", withoutCategory)
 	}
 }
 
