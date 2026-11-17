@@ -1140,12 +1140,12 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	}
 
 	// Success layout (DROID.md): each answer paragraph becomes its own
-	// bubble, followed by an optional two-level quick-chat block (category
-	// chips first, item 9) when the matched category has quick chats.
+	// bubble. NO quick chats / quick chat groups here — fix-list flag rules:
+	// "jika response dari user adalah salah satu dari quick chat atau flag
+	// dari jawaban yes tanpa mengakhiri chat maka quick chat & quick chat
+	// group tidak muncul"; groups only ride along follow-up replies,
+	// refusals (flag no), and the below-threshold fallback.
 	bubbles := textBubbles(gen.Text)
-	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
-		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.groupQuickChats(quickChats)})
-	}
 	// DROID.md fix-list (contact card): when the user's message asks to
 	// REACH someone ("untuk menghubungi ke siapa"), the reply carries the
 	// discussed category's contact card (fallback: the default contact
@@ -1279,10 +1279,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 		source = entity.SourceFAQ
 	}
 
+	// Same flag rules as the text path (DROID.md fix-list): an answered
+	// (flag yes) image reply carries NO quick chats / quick chat groups.
 	bubbles := textBubbles(gen.Text)
-	if quickChats := u.categoryQuickChats(matchedChunks, matchedFaqs); len(quickChats) > 0 {
-		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.groupQuickChats(quickChats)})
-	}
 	// DROID.md fix-list (contact card): a contact-seeking accompanying
 	// text carries the discussed category's contact card, exactly like the
 	// text path.
@@ -1335,30 +1334,6 @@ func (u *chatUseCase) discussedCategoryLine(chunks []VectorResult, faqs []FaqVec
 		line += " (kategori quick chat: " + quickChats[0].Category.Name + ")"
 	}
 	return line
-}
-
-// categoryQuickChats returns the quick chats whose Master Chat Cepat tag
-// relates to the matched category (DROID.md: the success quick-chat block is
-// optional depending on the category). quick_chats.category_id references
-// quick_chat_categories, so the link to the document/FAQ category is by name.
-func (u *chatUseCase) categoryQuickChats(chunks []VectorResult, faqs []FaqVectorResult) []entity.QuickChat {
-	categoryID := firstCategoryID(chunks, faqs)
-	if categoryID == nil {
-		return nil
-	}
-
-	category, err := u.Repo.FindCategoryByID(*categoryID)
-	if err != nil {
-		u.Log.Warnf("failed to load matched category %s: %v", categoryID, err)
-		return nil
-	}
-
-	quickChats, err := u.Repo.ListActiveQuickChatsByTagMatch(category.Name)
-	if err != nil {
-		u.Log.Warnf("failed to load quick chats for category %q: %v", category.Name, err)
-		return nil
-	}
-	return quickChats
 }
 
 // partitionFaqsByStatus splits the matched FAQs per the DROID.md fix-list
