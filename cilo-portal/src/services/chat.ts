@@ -48,6 +48,11 @@ export const chatService = {
    * (DROID.md infinite scroll; page_size comes from system_settings, so
    * only `page` is sent). The payload nests the pagination meta inside
    * data (api-mobile.md): {"conversations": [...], "meta": {...}}.
+   *
+   * DROID.md fix-list (db campion): ids are BIGINT — the API serializes
+   * them as JSON numbers, so they are normalized to strings here to keep
+   * the store comparisons (id === conversationId) and the string-typed
+   * request fields (conversation_id, message_id) consistent.
    */
   conversations(page = 1) {
     return unwrap(
@@ -55,7 +60,13 @@ export const chatService = {
         "/chat/conversations",
         { params: { page } },
       ),
-    );
+    ).then((data) => ({
+      ...data,
+      conversations: data.conversations.map((item) => ({
+        ...item,
+        id: String(item.id),
+      })),
+    }));
   },
 
   /**
@@ -64,8 +75,9 @@ export const chatService = {
    * page/page_size params are taken out). Without a cursor the 10 newest
    * messages load; passing the OLDEST loaded message's id via
    * lastMessageId loads the 10 messages strictly older than it.
+   * BigInt ids are normalized to strings (see conversations()).
    */
-  conversationDetail(id: string, lastMessageId?: string) {
+  conversationDetail(id: string | number, lastMessageId?: string | number) {
     return unwrap(
       http.get<ConversationDetail, ApiEnvelope<ConversationDetail>>(
         `/chat/conversations/${id}`,
@@ -75,7 +87,14 @@ export const chatService = {
             : undefined,
         },
       ),
-    );
+    ).then((data) => ({
+      ...data,
+      conversation: { ...data.conversation, id: String(data.conversation.id) },
+      messages: data.messages.map((message) => ({
+        ...message,
+        id: String(message.id),
+      })),
+    }));
   },
 
   /** DELETE /v1/chat/conversations/:id — remove a conversation (DROID.md). */
@@ -94,7 +113,9 @@ export const chatService = {
     return unwrap(
       http.post<FeedbackResult, ApiEnvelope<FeedbackResult>>(
         "/chat/feedback",
-        payload,
+        // BigInt message ids may arrive as numbers — the API field is a
+        // string, so normalize (DROID.md fix-list db campion).
+        { ...payload, message_id: String(payload.message_id) },
       ),
     );
   },

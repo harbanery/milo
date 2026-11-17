@@ -1,9 +1,8 @@
 package chat
 
 import (
+	"strconv"
 	"testing"
-
-	"github.com/google/uuid"
 )
 
 // DROID.md fix-list ("position ... juga tolong diperbaiki"): the citation
@@ -16,13 +15,13 @@ func TestToCitationsPositionIsContiguous(t *testing.T) {
 
 	answer := cachedAnswer{
 		Citations: []CitationData{
-			{SourceType: "document", SourceID: uuid.New().String(), Title: "Panduan Cuti", Snippet: "a"},
+			{SourceType: "document", SourceID: "101", Title: "Panduan Cuti", Snippet: "a"},
 			{SourceType: "contact", Title: "Kontak SDM", Snippet: "b"}, // not persisted
-			{SourceType: "document", SourceID: uuid.New().String(), Title: "Panduan Gaji", Snippet: "c"},
+			{SourceType: "document", SourceID: "102", Title: "Panduan Gaji", Snippet: "c"},
 		},
 	}
 
-	rows := useCase.toCitations(uuid.New(), answer)
+	rows := useCase.toCitations(1, answer)
 
 	if len(rows) != 2 {
 		t.Fatalf("toCitations() persisted %d rows, want 2 (contact skipped)", len(rows))
@@ -43,7 +42,7 @@ func TestToCitationsFreezesLocationAndSnippet(t *testing.T) {
 	answer := cachedAnswer{
 		Citations: []CitationData{{
 			SourceType:      "document",
-			SourceID:        uuid.New().String(),
+			SourceID:        "201",
 			DocumentTitle:   "Panduan Pesangon",
 			DocumentVersion: "v1.2",
 			PageNumber:      12,
@@ -54,7 +53,7 @@ func TestToCitationsFreezesLocationAndSnippet(t *testing.T) {
 		}},
 	}
 
-	rows := useCase.toCitations(uuid.New(), answer)
+	rows := useCase.toCitations(2, answer)
 	if len(rows) != 1 {
 		t.Fatalf("toCitations() = %d rows, want 1", len(rows))
 	}
@@ -75,12 +74,12 @@ func TestToCitationsFreezesLocationAndSnippet(t *testing.T) {
 // instead of chunk_id.
 func TestToCitationsFaqRow(t *testing.T) {
 	useCase := &chatUseCase{}
-	faqID := uuid.New()
+	faqID := int64(301)
 
-	rows := useCase.toCitations(uuid.New(), cachedAnswer{
+	rows := useCase.toCitations(3, cachedAnswer{
 		Citations: []CitationData{{
 			SourceType: "faq",
-			SourceID:   faqID.String(),
+			SourceID:   strconv.FormatInt(faqID, 10),
 			Title:      "Bagaimana prosedur klaim kesehatan?",
 			Snippet:    "Serahkan kuitansi ke HR.",
 		}},
@@ -90,7 +89,7 @@ func TestToCitationsFaqRow(t *testing.T) {
 		t.Fatalf("toCitations() = %d rows, want 1", len(rows))
 	}
 	if rows[0].FaqID == nil || *rows[0].FaqID != faqID {
-		t.Errorf("FaqID = %v, want %s", rows[0].FaqID, faqID)
+		t.Errorf("FaqID = %v, want %d", rows[0].FaqID, faqID)
 	}
 	if rows[0].ChunkID != nil {
 		t.Errorf("ChunkID = %v, want nil for a FAQ citation", rows[0].ChunkID)

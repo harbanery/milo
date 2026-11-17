@@ -2,9 +2,6 @@ package entity
 
 import (
 	"time"
-
-	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // Category status values (DROID.md categories.status enum).
@@ -15,8 +12,9 @@ const (
 
 // Category mirrors DROID.md table categories: the contact card shown when the
 // AI cannot answer (contact_name, phone, service_hours) plus display metadata.
+// DROID.md fix-list (db campion): id is BIGINT auto-increment, not uuid.
 type Category struct {
-	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	ID int64 `gorm:"column:id;type:bigint;primaryKey;autoIncrement" json:"id"`
 	// Code selalu berformat KAT-001; keunikan nilai non-kosong dijamin
 	// partial index categories_code_unique di config/gorm.go.
 	Code         string    `gorm:"column:code;type:varchar(30)" json:"code"`
@@ -34,10 +32,3 @@ type Category struct {
 }
 
 func (Category) TableName() string { return "cilo.categories" }
-
-func (c *Category) BeforeCreate(tx *gorm.DB) error {
-	if c.ID == uuid.Nil {
-		c.ID = uuid.New()
-	}
-	return nil
-}

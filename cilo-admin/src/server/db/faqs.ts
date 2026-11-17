@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { escapeLike } from "../http";
 import { query } from "../pool";
 import type { Faq } from "@/types";
@@ -46,7 +44,7 @@ export async function findAll(filter: {
 }
 
 export async function findByID(id: string): Promise<Faq | null> {
-  const rows = await query<Faq>(`SELECT * FROM cilo.faqs WHERE id = $1::uuid`, [id]);
+  const rows = await query<Faq>(`SELECT * FROM cilo.faqs WHERE id = $1::bigint`, [id]);
   return rows.rows[0] ?? null;
 }
 
@@ -61,11 +59,10 @@ export interface FaqInput {
 
 export async function createFaq(input: FaqInput): Promise<Faq> {
   const rows = await query<Faq>(
-    `INSERT INTO cilo.faqs (id, question, answer, category_id, status, created_by, updated_by, created_at, updated_at)
-     VALUES ($1, $2, $3, $4::uuid, $5, $6::uuid, $7::uuid, NOW(), NOW())
+    `INSERT INTO cilo.faqs (question, answer, category_id, status, created_by, updated_by, created_at, updated_at)
+     VALUES ($1, $2, $3::bigint, $4, $5::bigint, $6::bigint, NOW(), NOW())
      RETURNING *`,
     [
-      randomUUID(),
       input.question,
       input.answer,
       input.categoryId,
@@ -96,18 +93,18 @@ export async function updateFaq(
   if (patch.question !== undefined) add("question", patch.question);
   if (patch.answer !== undefined) add("answer", patch.answer);
   if (patch.status !== undefined) add("status", patch.status);
-  if (patch.categoryId !== undefined) add("category_id", patch.categoryId, "::uuid");
+  if (patch.categoryId !== undefined) add("category_id", patch.categoryId, "::bigint");
   if (patch.reviewedAt !== undefined) add("reviewed_at", patch.reviewedAt, "::timestamptz");
-  if (patch.updatedBy !== undefined) add("updated_by", patch.updatedBy, "::uuid");
+  if (patch.updatedBy !== undefined) add("updated_by", patch.updatedBy, "::bigint");
 
   values.push(id);
   const rows = await query<Faq>(
-    `UPDATE cilo.faqs SET ${sets.join(", ")} WHERE id = $${values.length}::uuid RETURNING *`,
+    `UPDATE cilo.faqs SET ${sets.join(", ")} WHERE id = $${values.length}::bigint RETURNING *`,
     values
   );
   return rows.rows[0];
 }
 
 export async function deleteFaq(id: string): Promise<void> {
-  await query(`DELETE FROM cilo.faqs WHERE id = $1::uuid`, [id]);
+  await query(`DELETE FROM cilo.faqs WHERE id = $1::bigint`, [id]);
 }

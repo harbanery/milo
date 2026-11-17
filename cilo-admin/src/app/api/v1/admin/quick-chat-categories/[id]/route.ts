@@ -5,7 +5,8 @@ import { recordAudit } from "@/server/audit";
 import * as quickchats from "@/server/db/quickchats";
 import { guard, ok, requestIP } from "@/server/http";
 
-const UUID_RE = /^[0-9a-f-]{36}$/i;
+// DROID.md fix-list (db campion): id is a BIGINT auto-increment, not a uuid.
+const ID_RE = /^\d+$/;
 
 // PUT /api/v1/admin/quick-chat-categories/:id.
 export async function PUT(
@@ -18,7 +19,7 @@ export async function PUT(
     const claims = auth.claims;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID kategori tidak valid" }, { status: 400 });
     }
 
@@ -76,7 +77,7 @@ export async function DELETE(
     const claims = auth.claims;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID kategori tidak valid" }, { status: 400 });
     }
 

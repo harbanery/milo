@@ -2,10 +2,10 @@ package setting
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
@@ -114,7 +114,7 @@ func (u *settingUseCase) Update(c *fiber.Ctx) error {
 
 	setting.UpdatedAt = time.Now()
 	if claims := middleware.GetClaims(c); claims != nil {
-		if parsed, err := uuid.Parse(claims.Sub); err == nil {
+		if parsed, err := strconv.ParseInt(claims.Sub, 10, 64); err == nil {
 			setting.UpdatedBy = &parsed
 		}
 	}

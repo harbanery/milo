@@ -1,11 +1,11 @@
 package category
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
-	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 
@@ -88,7 +88,7 @@ func (u *categoryUseCase) Create(c *fiber.Ctx) error {
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", request)).Info("")
 
 	name := strings.TrimSpace(request.Name)
-	if taken, err := u.Repo.ExistsByName(strings.ToLower(name), uuid.Nil); err != nil {
+	if taken, err := u.Repo.ExistsByName(strings.ToLower(name), 0); err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
 	} else if taken {
@@ -105,7 +105,7 @@ func (u *categoryUseCase) Create(c *fiber.Ctx) error {
 		}
 		code = generated
 	}
-	if taken, err := u.Repo.ExistsByCode(strings.ToLower(code), uuid.Nil); err != nil {
+	if taken, err := u.Repo.ExistsByCode(strings.ToLower(code), 0); err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memvalidasi kategori")
 	} else if taken {
@@ -137,7 +137,7 @@ func (u *categoryUseCase) Create(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
 	}
 
-	u.Audit.Record(c, entity.AuditModuleSettings, "create_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
+	u.Audit.Record(c, entity.AuditModuleSettings, "create_category", strconv.FormatInt(category.ID, 10), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", category)).Info("")
 	return helper.Created(c, "Kategori berhasil dibuat", category)
@@ -148,7 +148,7 @@ func (u *categoryUseCase) GetByID(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "GET CATEGORY"
 
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID kategori tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
@@ -170,7 +170,7 @@ func (u *categoryUseCase) Update(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "UPDATE CATEGORY"
 
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID kategori tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
@@ -252,7 +252,7 @@ func (u *categoryUseCase) Update(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan kategori")
 	}
 
-	u.Audit.Record(c, entity.AuditModuleSettings, "update_category", category.ID.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
+	u.Audit.Record(c, entity.AuditModuleSettings, "update_category", strconv.FormatInt(category.ID, 10), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", category)).Info("")
 	return helper.OK(c, "Kategori berhasil diperbarui", category)
@@ -264,7 +264,7 @@ func (u *categoryUseCase) Delete(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "DELETE CATEGORY"
 
-	id, err := uuid.Parse(c.Params("id"))
+	id, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID kategori tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID kategori tidak valid")
@@ -302,7 +302,7 @@ func (u *categoryUseCase) Delete(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menghapus kategori")
 	}
 
-	u.Audit.Record(c, entity.AuditModuleSettings, "delete_category", id.String(), entity.AuditResultSuccess, map[string]any{"name": category.Name})
+	u.Audit.Record(c, entity.AuditModuleSettings, "delete_category", strconv.FormatInt(id, 10), entity.AuditResultSuccess, map[string]any{"name": category.Name})
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"id": id})).Info("")
 	return helper.OK(c, "Kategori berhasil dihapus", nil)

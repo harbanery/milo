@@ -6,7 +6,8 @@ import * as quickchats from "@/server/db/quickchats";
 import { guard, ok, requestIP } from "@/server/http";
 import type { QuickChat } from "@/types";
 
-const UUID_RE = /^[0-9a-f-]{36}$/i;
+// DROID.md fix-list (db campion): id is a BIGINT auto-increment, not a uuid.
+const ID_RE = /^\d+$/;
 
 // PUT /api/v1/admin/quick-chats/:id — partial update.
 export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/quick-chats/[id]">): Promise<NextResponse> {
@@ -16,7 +17,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/quick-c
     const claims = auth.claims;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID chat cepat tidak valid" }, { status: 400 });
     }
 
@@ -73,7 +74,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/quick-c
       if (raw === "") {
         patch.categoryId = null;
       } else {
-        if (!UUID_RE.test(raw)) {
+        if (!ID_RE.test(raw)) {
           return NextResponse.json({ success: false, message: "category_id tidak valid" }, { status: 400 });
         }
         if (!(await quickchats.findCategoryByID(raw))) {
@@ -119,7 +120,7 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/quic
     const claims = auth.claims;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID chat cepat tidak valid" }, { status: 400 });
     }
 

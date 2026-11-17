@@ -3,8 +3,6 @@ package chat
 import (
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/cilo-chatbot/cilo-api/entity"
 	"github.com/cilo-chatbot/cilo-api/helper"
 )
@@ -22,7 +20,7 @@ const (
 // the chips first render the CATEGORY names; clicking one reveals the quick
 // chats belonging to that category.
 type QuickChatGroup struct {
-	ID         uuid.UUID          `json:"id"`
+	ID         int64              `json:"id"`
 	Name       string             `json:"name"`
 	QuickChats []entity.QuickChat `json:"quick_chats"`
 }
@@ -102,7 +100,7 @@ type cachedAnswer struct {
 	// CategoryID is the knowledge category of the cited context
 	// (DROID.md fix-list history conversations: conversations.category_id
 	// tracks the discussed category so the history title is the category).
-	CategoryID *uuid.UUID `json:"category_id,omitempty"`
+	CategoryID *int64 `json:"category_id,omitempty"`
 	// Tokens consumed by the LLM call that originally produced this answer
 	// (DROID.md chat flow step 5). They are persisted with the cache so the
 	// BOT message of a fresh generation records its own cost; a cache-hit
@@ -113,12 +111,12 @@ type cachedAnswer struct {
 
 // VectorResult is one row of the pgvector similarity search.
 type VectorResult struct {
-	ID              uuid.UUID
-	DocumentID      uuid.UUID
+	ID              int64
+	DocumentID      int64
 	DocumentTitle   string
 	DocumentVersion string
 	DocumentURL     string
-	CategoryID      *uuid.UUID
+	CategoryID      *int64
 	ChunkIndex      int
 	PageNumber      int
 	Bab             string
@@ -144,7 +142,7 @@ type WelcomeResponse struct {
 // outside the knowledge context. Message carries the opening discussion
 // (LLM topic label / quick-chat question / first user text).
 type ChatHistoryItem struct {
-	ID            uuid.UUID  `json:"id"`
+	ID            int64      `json:"id"`
 	Code          string     `json:"code"`
 	Title         string     `json:"title"`
 	Message       string     `json:"message"`
@@ -155,9 +153,9 @@ type ChatHistoryItem struct {
 
 // MessageItem is a stored message plus its citations for history replay.
 type MessageItem struct {
-	ID     uuid.UUID `json:"id"`
-	Sender string    `json:"sender"`
-	Text   string    `json:"text"`
+	ID     int64  `json:"id"`
+	Sender string `json:"sender"`
+	Text   string `json:"text"`
 	// ImageURL is the Cloudinary URL of the user's image attachment, when any
 	// (DROID.md chat upload image).
 	ImageURL   string    `json:"image_url,omitempty"`
@@ -168,8 +166,7 @@ type MessageItem struct {
 	CreatedAt  time.Time `json:"created_at"`
 	// IsWelcome marks the synthesized welcome turn prepended when the window
 	// reaches the first stored message (DROID.md conversations item 2); its
-	// id is the nil UUID and it must be skipped when picking the
-	// last_message_id cursor.
+	// id is 0 and it must be skipped when picking the last_message_id cursor.
 	IsWelcome bool           `json:"is_welcome"`
 	Bubbles   []Bubble       `json:"bubbles"`
 	Citations []CitationData `json:"citations"`
@@ -207,7 +204,7 @@ type FeedbackRequest struct {
 
 // FeedbackData is the stored feedback echoed back after a vote.
 type FeedbackData struct {
-	MessageID uuid.UUID `json:"message_id"`
-	Rating    bool      `json:"rating"`
-	Note      string    `json:"note"`
+	MessageID int64 `json:"message_id"`
+	Rating    bool  `json:"rating"`
+	Note      string `json:"note"`
 }

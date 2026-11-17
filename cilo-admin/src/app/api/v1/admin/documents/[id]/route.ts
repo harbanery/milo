@@ -8,7 +8,8 @@ import { guard, ok, requestIP } from "@/server/http";
 import { query } from "@/server/pool";
 import type { DocumentItem } from "@/types";
 
-const UUID_RE = /^[0-9a-f-]{36}$/i;
+// DROID.md fix-list (db campion): id is a BIGINT auto-increment, not a uuid.
+const ID_RE = /^\d+$/;
 
 // PUT /api/v1/admin/documents/:id — metadata update (no file swap).
 export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/documents/[id]">): Promise<NextResponse> {
@@ -18,7 +19,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/documen
     const claims = auth.claims;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID dokumen tidak valid" }, { status: 400 });
     }
 
@@ -56,7 +57,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/documen
       if (raw === "") {
         patch.category_id = null;
       } else {
-        if (!UUID_RE.test(raw)) {
+        if (!ID_RE.test(raw)) {
           return NextResponse.json({ success: false, message: "category_id tidak valid" }, { status: 400 });
         }
         if (!(await documents.categoryExists(raw))) {
@@ -90,7 +91,7 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/docu
     const claims = auth.claims;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID dokumen tidak valid" }, { status: 400 });
     }
 
@@ -151,11 +152,11 @@ async function updateDocumentRow(
   if (patch.title !== undefined) add("title", patch.title);
   if (patch.description !== undefined) add("description", patch.description);
   if (patch.version !== undefined) add("version", patch.version);
-  if (patch.category_id !== undefined) add("category_id", patch.category_id, "::uuid");
+  if (patch.category_id !== undefined) add("category_id", patch.category_id, "::bigint");
 
   values.push(id);
   const rows = await query<DocumentItem>(
-    `UPDATE cilo.documents SET ${sets.join(", ")} WHERE id = $${values.length}::uuid RETURNING *`,
+    `UPDATE cilo.documents SET ${sets.join(", ")} WHERE id = $${values.length}::bigint RETURNING *`,
     values
   );
   return rows.rows[0];

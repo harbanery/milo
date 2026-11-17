@@ -118,7 +118,7 @@ export interface ChatMessage {
   unanswered?: boolean;
   /** Marks the synthesized welcome turn the backend prepends when the
    *  transcript window reaches the first stored message (DROID.md
-   *  conversations item 2); its id is the nil UUID. */
+   *  conversations item 2); its id is 0 (bigint ids start at 1). */
   is_welcome?: boolean;
   /** Stored feedback rating of this BOT answer (DROID.md fix-list) — set
    *  (true ATAU false) means already voted, so the prompt must not

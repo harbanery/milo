@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { query } from "../pool";
 import type { Category } from "@/types";
 
@@ -19,7 +17,7 @@ export async function findAll(filter: { page: number; pageSize: number }): Promi
 }
 
 export async function findByID(id: string): Promise<Category | null> {
-  const rows = await query<Category>(`SELECT * FROM cilo.categories WHERE id = $1::uuid`, [id]);
+  const rows = await query<Category>(`SELECT * FROM cilo.categories WHERE id = $1::bigint`, [id]);
   return rows.rows[0] ?? null;
 }
 
@@ -28,7 +26,7 @@ export async function existsByName(name: string, excludeId?: string): Promise<bo
   let sql = `SELECT COUNT(*) AS total FROM cilo.categories WHERE LOWER(name) = $1`;
   if (excludeId) {
     values.push(excludeId);
-    sql += ` AND id <> $2::uuid`;
+    sql += ` AND id <> $2::bigint`;
   }
   const rows = await query<{ total: string }>(sql, values);
   return Number(rows.rows[0]?.total ?? 0) > 0;
@@ -39,7 +37,7 @@ export async function existsByCode(code: string, excludeId?: string): Promise<bo
   let sql = `SELECT COUNT(*) AS total FROM cilo.categories WHERE LOWER(code) = $1`;
   if (excludeId) {
     values.push(excludeId);
-    sql += ` AND id <> $2::uuid`;
+    sql += ` AND id <> $2::bigint`;
   }
   const rows = await query<{ total: string }>(sql, values);
   return Number(rows.rows[0]?.total ?? 0) > 0;
@@ -73,11 +71,10 @@ export interface CategoryInput {
 export async function createCategory(input: CategoryInput): Promise<Category> {
   const rows = await query<Category>(
     `INSERT INTO cilo.categories
-       (id, code, name, contact_name, phone, service_hours, description, status, color, icon, is_default, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
+       (code, name, contact_name, phone, service_hours, description, status, color, icon, is_default, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
      RETURNING *`,
     [
-      randomUUID(),
       input.code,
       input.name,
       input.contactName,
@@ -103,12 +100,12 @@ export async function updateCategory(id: string, patch: Record<string, unknown>)
   }
   values.push(id);
   const rows = await query<Category>(
-    `UPDATE cilo.categories SET ${sets.join(", ")} WHERE id = $${values.length}::uuid RETURNING *`,
+    `UPDATE cilo.categories SET ${sets.join(", ")} WHERE id = $${values.length}::bigint RETURNING *`,
     values
   );
   return rows.rows[0];
 }
 
 export async function deleteCategory(id: string): Promise<void> {
-  await query(`DELETE FROM cilo.categories WHERE id = $1::uuid`, [id]);
+  await query(`DELETE FROM cilo.categories WHERE id = $1::bigint`, [id]);
 }

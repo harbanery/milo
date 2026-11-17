@@ -1,16 +1,15 @@
 package entity
 
 import (
-	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
-	"gorm.io/gorm"
 )
 
 // DocumentChunk mirrors DROID.md table document_chunks: document text pieces
 // with their pgvector embedding for semantic search (cosine distance).
+// DROID.md fix-list (db campion): id is BIGINT auto-increment, not uuid.
 type DocumentChunk struct {
-	ID         uuid.UUID       `gorm:"column:id;type:uuid;primaryKey" json:"id"`
-	DocumentID uuid.UUID       `gorm:"column:document_id;type:uuid;not null;index" json:"document_id"`
+	ID         int64           `gorm:"column:id;type:bigint;primaryKey;autoIncrement" json:"id"`
+	DocumentID int64           `gorm:"column:document_id;type:bigint;not null;index" json:"document_id"`
 	Document   *Document       `gorm:"foreignKey:DocumentID;constraint:OnDelete:CASCADE" json:"-"`
 	ChunkIndex int             `gorm:"column:chunk_index;type:integer;not null" json:"chunk_index"`
 	PageNumber int             `gorm:"column:page_number;type:integer;default:0" json:"page_number"`
@@ -22,10 +21,3 @@ type DocumentChunk struct {
 }
 
 func (DocumentChunk) TableName() string { return "cilo.document_chunks" }
-
-func (d *DocumentChunk) BeforeCreate(tx *gorm.DB) error {
-	if d.ID == uuid.Nil {
-		d.ID = uuid.New()
-	}
-	return nil
-}

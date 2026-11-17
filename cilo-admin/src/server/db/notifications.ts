@@ -30,12 +30,12 @@ export async function countUnread(): Promise<number> {
 }
 
 export async function findByID(id: string): Promise<Notification | null> {
-  const rows = await query<Notification>(`SELECT * FROM cilo.notifications WHERE id = $1::uuid`, [id]);
+  const rows = await query<Notification>(`SELECT * FROM cilo.notifications WHERE id = $1::bigint`, [id]);
   return rows.rows[0] ?? null;
 }
 
 export async function markRead(id: string): Promise<void> {
-  await query(`UPDATE cilo.notifications SET is_read = TRUE, read_at = NOW() WHERE id = $1::uuid`, [id]);
+  await query(`UPDATE cilo.notifications SET is_read = TRUE, read_at = NOW() WHERE id = $1::bigint`, [id]);
 }
 
 export async function markAllRead(): Promise<void> {

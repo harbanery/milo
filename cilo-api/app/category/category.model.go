@@ -1,7 +1,5 @@
 package category
 
-import "github.com/google/uuid"
-
 type CreateCategoryRequest struct {
 	Code         string `json:"code"`
 	Name         string `json:"name" validate:"required"`
@@ -35,7 +33,7 @@ type CategoryFilter struct {
 
 // ContactCard is the public contact representation for the portal.
 type ContactCard struct {
-	ID           uuid.UUID `json:"id"`
+	ID           int64  `json:"id"`
 	Code         string    `json:"code"`
 	Name         string    `json:"name"`
 	ContactName  string    `json:"contact_name"`

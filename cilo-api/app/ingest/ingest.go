@@ -11,12 +11,12 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
@@ -27,8 +27,9 @@ import (
 )
 
 // Job is the payload pushed to the Redis list `chatbot:worker:ingest` (by cilo-admin,
-// fullstack since DROID.md): {"document_id":"<uuid>","action":"ingest"|"reindex"|"delete"}
-// for documents and {"faq_id":"<uuid>","action":"faq_embed"} for FAQ rows.
+// fullstack since DROID.md): {"document_id":"<bigint>","action":"ingest"|"reindex"|"delete"}
+// for documents and {"faq_id":"<bigint>","action":"faq_embed"} for FAQ rows
+// (DROID.md fix-list db campion: id bigint, bukan uuid).
 type Job struct {
 	DocumentID string `json:"document_id"`
 	FaqID      string `json:"faq_id,omitempty"`
@@ -129,7 +130,7 @@ func (s *Service) mirrorStats(key string) {
 // every Gemini call). The vector uses the same shape the chat vector search
 // queries produce (EmbedQuery), so matches stay consistent.
 func (s *Service) processFaqEmbed(ctx context.Context, job Job) error {
-	id, err := uuid.Parse(job.FaqID)
+	id, err := strconv.ParseInt(job.FaqID, 10, 64)
 	if err != nil {
 		return fmt.Errorf("invalid faq_id: %w", err)
 	}
@@ -162,7 +163,7 @@ func (s *Service) processFaqEmbed(ctx context.Context, job Job) error {
 	if err := s.db.WithContext(ctx).Model(&entity.Faq{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 		return fmt.Errorf("save faq embedding: %w", err)
 	}
-	s.log.Infof("faq=%s embedded (%d dims)", id, len(vector))
+	s.log.Infof("faq=%d embedded (%d dims)", id, len(vector))
 	return nil
 }
 
@@ -194,7 +195,7 @@ func (s *Service) touch() {
 // processDelete removes all chunks of the document (embeddings live on the
 // chunk rows and go with them).
 func (s *Service) processDelete(ctx context.Context, job Job) error {
-	id, err := uuid.Parse(job.DocumentID)
+	id, err := strconv.ParseInt(job.DocumentID, 10, 64)
 	if err != nil {
 		return fmt.Errorf("invalid document_id: %w", err)
 	}
@@ -203,14 +204,14 @@ func (s *Service) processDelete(ctx context.Context, job Job) error {
 	if res.Error != nil {
 		return fmt.Errorf("delete chunks: %w", res.Error)
 	}
-	s.log.Infof("document=%s deleted %d chunks", id, res.RowsAffected)
+	s.log.Infof("document=%d deleted %d chunks", id, res.RowsAffected)
 	return nil
 }
 
 // processIngest loads the document, marks it DIPROSES, runs the pipeline and
 // marks it AKTIF; on any error the document is marked GAGAL.
 func (s *Service) processIngest(ctx context.Context, job Job) error {
-	id, err := uuid.Parse(job.DocumentID)
+	id, err := strconv.ParseInt(job.DocumentID, 10, 64)
 	if err != nil {
 		return fmt.Errorf("invalid document_id: %w", err)
 	}
@@ -222,7 +223,7 @@ func (s *Service) processIngest(ctx context.Context, job Job) error {
 
 	startedAt := time.Now()
 	if err := s.updateJobStatus(ctx, id, entity.IngestRunning, startedAt, nil, ""); err != nil {
-		s.log.Warnf("document=%s could not mark ingest_jobs running: %v", id, err)
+		s.log.Warnf("document=%d could not mark ingest_jobs running: %v", id, err)
 	}
 	if err := s.updateStatus(ctx, id, entity.DocumentProcessing); err != nil {
 		return fmt.Errorf("mark processing: %w", err)
@@ -230,7 +231,7 @@ func (s *Service) processIngest(ctx context.Context, job Job) error {
 
 	if err := s.ingestDocument(ctx, &doc); err != nil {
 		if uerr := s.updateStatus(ctx, id, entity.DocumentFailed); uerr != nil {
-			s.log.Errorf("document=%s could not set status=GAGAL: %v", id, uerr)
+			s.log.Errorf("document=%d could not set status=GAGAL: %v", id, uerr)
 		}
 		s.updateJobStatus(ctx, id, entity.IngestFailed, startedAt, nil, err.Error())
 		s.notifyIndex(ctx, &doc, false, err)
@@ -264,7 +265,7 @@ func (s *Service) notifyIndex(ctx context.Context, doc *entity.Document, success
 	}
 
 	if err := s.db.WithContext(ctx).Create(notification).Error; err != nil {
-		s.log.Warnf("document=%s could not write %s notification: %v", doc.ID, notification.Type, err)
+		s.log.Warnf("document=%d could not write %s notification: %v", doc.ID, notification.Type, err)
 	}
 }
 
@@ -276,7 +277,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	if err != nil {
 		return fmt.Errorf("download: %w", err)
 	}
-	s.log.Debugf("document=%s downloaded %s (%d bytes)", doc.ID, doc.FileName, len(data))
+	s.log.Debugf("document=%d downloaded %s (%d bytes)", doc.ID, doc.FileName, len(data))
 
 	// 2. Parse by file name extension with mime_type fallback.
 	text, err := s.parseDocument(doc, data)
@@ -294,7 +295,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	// wrecks both the chunk embeddings and LLM-1's readability. Flowing text
 	// passes through unchanged.
 	text = helper.ReflowText(text)
-	s.log.Debugf("document=%s extracted %d chars of text", doc.ID, len(text))
+	s.log.Debugf("document=%d extracted %d chars of text", doc.ID, len(text))
 
 	// 3. Chunk (~1200 chars, 150 overlap). DROID.md fix-list: "untuk
 	// document chunking, dapatkan page number, bab, dan pasal karena untuk
@@ -309,7 +310,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	for i, chunk := range chunks {
 		contents[i] = chunk.Content
 	}
-	s.log.Infof("document=%s parsed %d chars into %d chunks", doc.ID, len(text), len(chunks))
+	s.log.Infof("document=%d parsed %d chars into %d chunks", doc.ID, len(text), len(chunks))
 
 	// 4. Embed in batches of <=32 (768-dim float32 vectors, LLM-2).
 	embeddings, err := s.gemini.EmbedBatch(ctx, contents)
@@ -333,7 +334,6 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 		rows := make([]entity.DocumentChunk, len(chunks))
 		for i, chunk := range chunks {
 			rows[i] = entity.DocumentChunk{
-				ID:         uuid.New(),
 				DocumentID: doc.ID,
 				ChunkIndex: i,
 				PageNumber: chunk.PageNumber,
@@ -355,7 +355,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 		return fmt.Errorf("mark active: %w", err)
 	}
 
-	s.log.Infof("document=%s indexed successfully (%d chunks)", doc.ID, len(chunks))
+	s.log.Infof("document=%d indexed successfully (%d chunks)", doc.ID, len(chunks))
 	return nil
 }
 
@@ -393,15 +393,15 @@ func (s *Service) downloadDocument(ctx context.Context, doc *entity.Document) ([
 	for _, deliveryType := range []string{"upload", "authenticated"} {
 		signed, signErr := s.cloudinary.SignedDeliveryURL(publicID, resourceType, deliveryType)
 		if signErr != nil {
-			s.log.Warnf("document=%s signed url (%s/%s) failed: %v", doc.ID, resourceType, deliveryType, signErr)
+			s.log.Warnf("document=%d signed url (%s/%s) failed: %v", doc.ID, resourceType, deliveryType, signErr)
 			continue
 		}
 		data, err = helper.DownloadFile(ctx, signed, helper.MaxDownloadBytes)
 		if err == nil {
-			s.log.Infof("document=%s downloaded via signed %s/%s url", doc.ID, resourceType, deliveryType)
+			s.log.Infof("document=%d downloaded via signed %s/%s url", doc.ID, resourceType, deliveryType)
 			return data, nil
 		}
-		s.log.Warnf("document=%s signed %s/%s download failed: %v", doc.ID, resourceType, deliveryType, err)
+		s.log.Warnf("document=%d signed %s/%s download failed: %v", doc.ID, resourceType, deliveryType, err)
 	}
 	return nil, err
 }
@@ -458,14 +458,14 @@ func mimeToKind(mimeType string) string {
 	}
 }
 
-func (s *Service) updateStatus(ctx context.Context, id uuid.UUID, status string) error {
+func (s *Service) updateStatus(ctx context.Context, id int64, status string) error {
 	return s.db.WithContext(ctx).Model(&entity.Document{}).Where("id = ?", id).
 		Updates(map[string]any{"status": status, "updated_at": time.Now()}).Error
 }
 
 // updateJobStatus reflects the run on the newest ingest_jobs row for the
 // document (DROID.md ingest_jobs history).
-func (s *Service) updateJobStatus(ctx context.Context, documentID uuid.UUID, status string, startedAt time.Time, attempt *int16, errorMessage string) error {
+func (s *Service) updateJobStatus(ctx context.Context, documentID int64, status string, startedAt time.Time, attempt *int16, errorMessage string) error {
 	var job entity.IngestJob
 	err := s.db.WithContext(ctx).
 		Where("document_id = ?", documentID).
@@ -488,7 +488,7 @@ func (s *Service) updateJobStatus(ctx context.Context, documentID uuid.UUID, sta
 		now := time.Now()
 		job.FinishedAt = &now
 	}
-	if job.ID == uuid.Nil {
+	if job.ID == 0 {
 		return s.db.WithContext(ctx).Create(&job).Error
 	}
 	return s.db.WithContext(ctx).Save(&job).Error

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -16,45 +15,45 @@ import (
 )
 
 type ChatRepository interface {
-	FindConversationByID(id uuid.UUID) (*entity.Conversation, error)
+	FindConversationByID(id int64) (*entity.Conversation, error)
 	CreateConversation(conversation *entity.Conversation) error
 	NextConversationCode() (string, error)
-	UpdateConversationStats(id uuid.UUID, addMessages int, answered bool) error
+	UpdateConversationStats(id int64, addMessages int, answered bool) error
 	// UpdateConversationTopic stores the once-generated opening-discussion
 	// label (DROID.md fix-list: history message = pembahasan awal, bukan
 	// kategori).
-	UpdateConversationTopic(id uuid.UUID, topic string) error
+	UpdateConversationTopic(id int64, topic string) error
 	// UpdateConversationCategory records the discussed knowledge category of
 	// the latest cited answer (DROID.md fix-list: history title = kategori
 	// yang sedang dibahas).
-	UpdateConversationCategory(id uuid.UUID, categoryID uuid.UUID) error
+	UpdateConversationCategory(id int64, categoryID int64) error
 
 	CreateMessage(message *entity.Message) error
-	MarkUserMessageUnanswered(id uuid.UUID, unanswered bool) error
-	FindMessageByID(id uuid.UUID) (*entity.Message, error)
+	MarkUserMessageUnanswered(id int64, unanswered bool) error
+	FindMessageByID(id int64) (*entity.Message, error)
 	// LatestMessages returns the newest `limit` messages of a conversation in
 	// ascending order — the first window of the cursor-paginated detail
 	// listing (DROID.md item 2: without a last_message_id cursor the 10
 	// newest messages load).
-	LatestMessages(conversationID uuid.UUID, limit int) ([]entity.Message, error)
+	LatestMessages(conversationID int64, limit int) ([]entity.Message, error)
 	// ListMessagesBefore returns up to `limit` messages strictly older than
 	// the (created_at, id) anchor pair, as one ascending window directly
 	// preceding it (DROID.md item 2: cursor pagination via the optional
 	// last_message_id param keeps the window stable while new messages
 	// arrive).
-	ListMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int) ([]entity.Message, error)
-	CountMessages(conversationID uuid.UUID) (int64, error)
+	ListMessagesBefore(conversationID int64, before time.Time, beforeID int64, limit int) ([]entity.Message, error)
+	CountMessages(conversationID int64) (int64, error)
 	// CountMessagesBefore counts messages strictly older than the anchor —
 	// zero means the window reaches the transcript start (welcome prepend,
 	// DROID.md conversations item 2).
-	CountMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID) (int64, error)
+	CountMessagesBefore(conversationID int64, before time.Time, beforeID int64) (int64, error)
 	// ConversationHasCitations reports whether any stored message of the
 	// conversation already carries citations (DROID.md chat item 3: after a
 	// cited reply, later out-of-context fallbacks stop attaching citations).
-	ConversationHasCitations(conversationID uuid.UUID) (bool, error)
+	ConversationHasCitations(conversationID int64) (bool, error)
 
 	CreateCitations(citations []entity.MessageCitation) error
-	ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.MessageCitation, error)
+	ListCitationsByMessageIDs(messageIDs []int64) ([]entity.MessageCitation, error)
 
 	// SaveFeedback upserts the helpful/not-helpful rating of a BOT message
 	// (DROID.md fix-list: fitur feedback; one row per message — a second
@@ -62,7 +61,7 @@ type ChatRepository interface {
 	SaveFeedback(feedback *entity.Feedback) error
 	// ListFeedbacksByMessageIDs maps each rated BOT message id to its stored
 	// feedback, so history replay knows an answer was already rated.
-	ListFeedbacksByMessageIDs(messageIDs []uuid.UUID) (map[uuid.UUID]entity.Feedback, error)
+	ListFeedbacksByMessageIDs(messageIDs []int64) (map[int64]entity.Feedback, error)
 
 	VectorSearch(embedding pgvector.Vector, limit int) ([]VectorResult, error)
 	// SearchDocumentChunks is the keyword rescue for document retrieval
@@ -89,7 +88,7 @@ type ChatRepository interface {
 	// text may be the message or the "/shortcut"; item 11 titles the history
 	// by the quick-chat category).
 	FindActiveQuickChatByMatch(text string) (*entity.QuickChat, error)
-	IncrementQuickChatUsage(id uuid.UUID) error
+	IncrementQuickChatUsage(id int64) error
 	ListActiveQuickChats() ([]entity.QuickChat, error)
 	// ListQuickChatCategories returns the Master Chat Cepat categories in
 	// canonical chip order (two-level quick chat, item 9).
@@ -101,29 +100,29 @@ type ChatRepository interface {
 	// ListActiveQuickChatsByCategoryID returns the active quick chats of one
 	// Master Chat Cepat category in chip order (DROID.md conversations item
 	// 1: the topic reply embeds the category's quick chats when any exist).
-	ListActiveQuickChatsByCategoryID(categoryID uuid.UUID) ([]entity.QuickChat, error)
+	ListActiveQuickChatsByCategoryID(categoryID int64) ([]entity.QuickChat, error)
 	// ListActiveQuickChatsByTagMatch returns active quick chats whose Master
 	// Chat Cepat tag (quick_chat_categories.name) matches the given category
 	// name. quick_chats.category_id references quick_chat_categories, NOT
 	// categories, so the two are linked by name.
 	ListActiveQuickChatsByTagMatch(categoryName string) ([]entity.QuickChat, error)
-	FindCategoryByID(id uuid.UUID) (*entity.Category, error)
+	FindCategoryByID(id int64) (*entity.Category, error)
 
 	ListUserConversations(nik string, limit int, offset int) ([]entity.Conversation, error)
 	CountUserConversations(nik string) (int64, error)
 	// DeleteConversation removes a conversation and its messages (cascade)
 	// so the user can clear their history (DROID.md).
-	DeleteConversation(id uuid.UUID) error
+	DeleteConversation(id int64) error
 	// FirstUserMessages returns the opening USER message context of each
 	// conversation (text + quick-chat title/category, DROID.md item 11) —
 	// the quick-chat CATEGORY becomes the history title and the message text
 	// (or quick-chat name for shortcuts) becomes the new `message` key.
-	FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]FirstUserMessage, error)
+	FirstUserMessages(conversationIDs []int64) (map[int64]FirstUserMessage, error)
 	// DocumentURLsByChunkIDs maps each chunk id to the current download URL
 	// (documents.file_url) of its document, so history citations keep a
 	// working "Buka dokumen" link (DROID.md item 3: the URL is not frozen in
 	// message_citations).
-	DocumentURLsByChunkIDs(chunkIDs []uuid.UUID) (map[uuid.UUID]string, error)
+	DocumentURLsByChunkIDs(chunkIDs []int64) (map[int64]string, error)
 }
 
 type chatRepository struct {
@@ -136,7 +135,7 @@ func NewChatRepository(db *gorm.DB) ChatRepository {
 	}
 }
 
-func (r *chatRepository) FindConversationByID(id uuid.UUID) (*entity.Conversation, error) {
+func (r *chatRepository) FindConversationByID(id int64) (*entity.Conversation, error) {
 	conversation := new(entity.Conversation)
 	err := r.DB.Where("id = ?", id).First(conversation).Error
 	if err != nil {
@@ -197,7 +196,7 @@ func (r *chatRepository) NextConversationCode() (string, error) {
 	return "CB-" + padSequence(next, 5), nil
 }
 
-func (r *chatRepository) UpdateConversationStats(id uuid.UUID, addMessages int, answered bool) error {
+func (r *chatRepository) UpdateConversationStats(id int64, addMessages int, answered bool) error {
 	status := entity.ConversationUnanswered
 	if answered {
 		status = entity.ConversationAnswered
@@ -210,7 +209,7 @@ func (r *chatRepository) UpdateConversationStats(id uuid.UUID, addMessages int, 
 
 // UpdateConversationTopic stores the once-generated opening-discussion label
 // (DROID.md fix-list history conversations: message = pembahasan awal).
-func (r *chatRepository) UpdateConversationTopic(id uuid.UUID, topic string) error {
+func (r *chatRepository) UpdateConversationTopic(id int64, topic string) error {
 	return r.DB.Model(&entity.Conversation{}).Where("id = ?", id).
 		Update("topic", topic).Error
 }
@@ -218,7 +217,7 @@ func (r *chatRepository) UpdateConversationTopic(id uuid.UUID, topic string) err
 // UpdateConversationCategory records the discussed knowledge category of the
 // latest cited answer (DROID.md fix-list: history title = kategori yang
 // sedang dibahas). The latest cited category wins.
-func (r *chatRepository) UpdateConversationCategory(id uuid.UUID, categoryID uuid.UUID) error {
+func (r *chatRepository) UpdateConversationCategory(id int64, categoryID int64) error {
 	return r.DB.Model(&entity.Conversation{}).Where("id = ?", id).
 		Update("category_id", categoryID).Error
 }
@@ -227,11 +226,11 @@ func (r *chatRepository) CreateMessage(message *entity.Message) error {
 	return r.DB.Create(message).Error
 }
 
-func (r *chatRepository) MarkUserMessageUnanswered(id uuid.UUID, unanswered bool) error {
+func (r *chatRepository) MarkUserMessageUnanswered(id int64, unanswered bool) error {
 	return r.DB.Model(&entity.Message{}).Where("id = ?", id).Update("unanswered", unanswered).Error
 }
 
-func (r *chatRepository) FindMessageByID(id uuid.UUID) (*entity.Message, error) {
+func (r *chatRepository) FindMessageByID(id int64) (*entity.Message, error) {
 	message := new(entity.Message)
 	err := r.DB.Where("id = ?", id).First(message).Error
 	if err != nil {
@@ -244,7 +243,7 @@ func (r *chatRepository) FindMessageByID(id uuid.UUID) (*entity.Message, error) 
 // newest-first from the database then reversed to ascending — the first
 // window of the cursor-paginated detail listing (DROID.md item 2: an empty
 // last_message_id cursor loads the 10 newest messages).
-func (r *chatRepository) LatestMessages(conversationID uuid.UUID, limit int) ([]entity.Message, error) {
+func (r *chatRepository) LatestMessages(conversationID int64, limit int) ([]entity.Message, error) {
 	messages := []entity.Message{}
 	if limit <= 0 {
 		return messages, nil
@@ -260,7 +259,7 @@ func (r *chatRepository) LatestMessages(conversationID uuid.UUID, limit int) ([]
 	return messages, err
 }
 
-func (r *chatRepository) CountMessages(conversationID uuid.UUID) (int64, error) {
+func (r *chatRepository) CountMessages(conversationID int64) (int64, error) {
 	var count int64
 	err := r.DB.Model(&entity.Message{}).Where("conversation_id = ?", conversationID).Count(&count).Error
 	return count, err
@@ -270,7 +269,7 @@ func (r *chatRepository) CountMessages(conversationID uuid.UUID) (int64, error) 
 // (created_at, id) anchor — when zero, the loaded window reaches the start
 // of the transcript and the synthetic welcome is prepended (DROID.md
 // conversations item 2).
-func (r *chatRepository) CountMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID) (int64, error) {
+func (r *chatRepository) CountMessagesBefore(conversationID int64, before time.Time, beforeID int64) (int64, error) {
 	var count int64
 	err := r.DB.Model(&entity.Message{}).
 		Where(
@@ -283,7 +282,7 @@ func (r *chatRepository) CountMessagesBefore(conversationID uuid.UUID, before ti
 
 // ConversationHasCitations reports whether any message of the conversation
 // already produced citations (DROID.md chat item 3).
-func (r *chatRepository) ConversationHasCitations(conversationID uuid.UUID) (bool, error) {
+func (r *chatRepository) ConversationHasCitations(conversationID int64) (bool, error) {
 	var count int64
 	err := r.DB.Raw(`
 		SELECT COUNT(*)
@@ -298,7 +297,7 @@ func (r *chatRepository) ConversationHasCitations(conversationID uuid.UUID) (boo
 // it selects the `limit` messages immediately preceding the anchor message,
 // ordered newest-first then reversed to ascending, so a concurrent insert
 // can never shift the window the way an OFFSET page would.
-func (r *chatRepository) ListMessagesBefore(conversationID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int) ([]entity.Message, error) {
+func (r *chatRepository) ListMessagesBefore(conversationID int64, before time.Time, beforeID int64, limit int) ([]entity.Message, error) {
 	messages := []entity.Message{}
 	if limit <= 0 {
 		return messages, nil
@@ -324,7 +323,7 @@ func (r *chatRepository) CreateCitations(citations []entity.MessageCitation) err
 	return r.DB.Create(&citations).Error
 }
 
-func (r *chatRepository) ListCitationsByMessageIDs(messageIDs []uuid.UUID) ([]entity.MessageCitation, error) {
+func (r *chatRepository) ListCitationsByMessageIDs(messageIDs []int64) ([]entity.MessageCitation, error) {
 	citations := []entity.MessageCitation{}
 	if len(messageIDs) == 0 {
 		return citations, nil
@@ -343,8 +342,8 @@ func (r *chatRepository) SaveFeedback(feedback *entity.Feedback) error {
 	}).Create(feedback).Error
 }
 
-func (r *chatRepository) ListFeedbacksByMessageIDs(messageIDs []uuid.UUID) (map[uuid.UUID]entity.Feedback, error) {
-	feedbacks := map[uuid.UUID]entity.Feedback{}
+func (r *chatRepository) ListFeedbacksByMessageIDs(messageIDs []int64) (map[int64]entity.Feedback, error) {
+	feedbacks := map[int64]entity.Feedback{}
 	if len(messageIDs) == 0 {
 		return feedbacks, nil
 	}
@@ -494,7 +493,7 @@ func (r *chatRepository) FindActiveQuickChatByMatch(text string) (*entity.QuickC
 	return quickChat, nil
 }
 
-func (r *chatRepository) IncrementQuickChatUsage(id uuid.UUID) error {
+func (r *chatRepository) IncrementQuickChatUsage(id int64) error {
 	return r.DB.Model(&entity.QuickChat{}).
 		Where("id = ?", id).
 		Update("usage_count", gorm.Expr("usage_count + 1")).Error
@@ -533,7 +532,7 @@ func (r *chatRepository) FindQuickChatCategoryByName(name string) (*entity.Quick
 
 // ListActiveQuickChatsByCategoryID returns the active quick chats of one
 // Master Chat Cepat category, oldest first (the canonical chip order).
-func (r *chatRepository) ListActiveQuickChatsByCategoryID(categoryID uuid.UUID) ([]entity.QuickChat, error) {
+func (r *chatRepository) ListActiveQuickChatsByCategoryID(categoryID int64) ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
 	err := r.DB.
 		Preload("Category").
@@ -557,7 +556,7 @@ func (r *chatRepository) ListActiveQuickChatsByTagMatch(categoryName string) ([]
 		return nil, err
 	}
 
-	matched := make([]uuid.UUID, 0, len(tags))
+	matched := make([]int64, 0, len(tags))
 	for _, tag := range tags {
 		if tagNameMatchesCategory(tag.Name, categoryName) {
 			matched = append(matched, tag.ID)
@@ -598,7 +597,7 @@ func tagNameMatchesCategory(tagName string, categoryName string) bool {
 
 // FindCategoryByID loads a category row; used to resolve the matched
 // document/FAQ category name for the success-path quick-chat block.
-func (r *chatRepository) FindCategoryByID(id uuid.UUID) (*entity.Category, error) {
+func (r *chatRepository) FindCategoryByID(id int64) (*entity.Category, error) {
 	category := new(entity.Category)
 	if err := r.DB.Where("id = ?", id).First(category).Error; err != nil {
 		return nil, err
@@ -628,7 +627,7 @@ func (r *chatRepository) CountUserConversations(nik string) (int64, error) {
 
 // DeleteConversation removes the conversation row; messages follow via the
 // messages_conversation_id_fk ON DELETE CASCADE constraint.
-func (r *chatRepository) DeleteConversation(id uuid.UUID) error {
+func (r *chatRepository) DeleteConversation(id int64) error {
 	return r.DB.Where("id = ?", id).Delete(&entity.Conversation{}).Error
 }
 
@@ -649,14 +648,14 @@ type FirstUserMessage struct {
 // conversation (first two user rows + quick-chat title/message/category via
 // LEFT JOIN), used to build the history rows (conversations carries no
 // title column; the topic label lives on conversations.topic).
-func (r *chatRepository) FirstUserMessages(conversationIDs []uuid.UUID) (map[uuid.UUID]FirstUserMessage, error) {
-	result := map[uuid.UUID]FirstUserMessage{}
+func (r *chatRepository) FirstUserMessages(conversationIDs []int64) (map[int64]FirstUserMessage, error) {
+	result := map[int64]FirstUserMessage{}
 	if len(conversationIDs) == 0 {
 		return result, nil
 	}
 
 	rows := []struct {
-		ConversationID        uuid.UUID `gorm:"column:conversation_id"`
+		ConversationID        int64   `gorm:"column:conversation_id"`
 		Text                  string    `gorm:"column:text"`
 		QuickChatTitle        *string   `gorm:"column:quick_chat_title"`
 		QuickChatMessage      *string   `gorm:"column:quick_chat_message"`
@@ -699,14 +698,14 @@ func (r *chatRepository) FirstUserMessages(conversationIDs []uuid.UUID) (map[uui
 // DocumentURLsByChunkIDs maps each chunk id to its document's current
 // download URL (documents.file_url) so replayed history citations still link
 // to the live document (DROID.md item 3 download path).
-func (r *chatRepository) DocumentURLsByChunkIDs(chunkIDs []uuid.UUID) (map[uuid.UUID]string, error) {
-	result := map[uuid.UUID]string{}
+func (r *chatRepository) DocumentURLsByChunkIDs(chunkIDs []int64) (map[int64]string, error) {
+	result := map[int64]string{}
 	if len(chunkIDs) == 0 {
 		return result, nil
 	}
 
 	rows := []struct {
-		ChunkID uuid.UUID `gorm:"column:chunk_id"`
+		ChunkID int64  `gorm:"column:chunk_id"`
 		FileURL string    `gorm:"column:file_url"`
 	}{}
 	err := r.DB.Raw(`

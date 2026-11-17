@@ -132,8 +132,8 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		}
 	}
 
-	if needsSchemaReset(db) {
-		fmt.Println("incompatible cilo schema detected (pre-DROID.md layout): dropping and recreating the 14 tables")
+	if needsSchemaReset(db) || hasUUIDIDs(db) {
+		fmt.Println("incompatible cilo schema detected (pre-DROID.md layout / uuid ids): dropping and recreating the tables")
 		if err := db.Migrator().DropTable(knownTables()...); err != nil {
 			log.Fatalf("failed to reset cilo schema: %v", err)
 		}
@@ -309,6 +309,21 @@ func needsSchemaReset(db *gorm.DB) bool {
 		return false
 	}
 	return !db.Migrator().HasColumn(&entity.Message{}, "sender")
+}
+
+// hasUUIDIDs reports whether any cilo table still carries the legacy uuid
+// "id" column (DROID.md fix-list db campion: uuid ganti BIGINT, hanya
+// system_settings yang tetap smallint). GORM AutoMigrate never changes a
+// column type, so the schema is dropped once and recreated with bigint ids —
+// the same dev-database reset policy as needsSchemaReset above.
+func hasUUIDIDs(db *gorm.DB) bool {
+	var count int
+	if err := db.Raw(`SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = 'cilo' AND column_name = 'id' AND data_type = 'uuid'`).
+		Scan(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
 }
 
 // bootstrapCoreRows ensures the two rows the application cannot run without

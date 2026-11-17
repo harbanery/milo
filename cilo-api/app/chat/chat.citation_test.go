@@ -4,15 +4,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-
 	"github.com/cilo-chatbot/cilo-api/entity"
 )
 
+// testIDSeq hands out unique bigint ids for test fixtures (DROID.md
+// fix-list db campion: id bigint, bukan uuid).
+var testIDSeq int64
+
+func nextTestID() int64 {
+	testIDSeq++
+	return testIDSeq
+}
+
 // chunkResult builds a VectorResult for the citation tests.
-func chunkResult(documentID uuid.UUID, pageNumber int, bab string, pasal string, content string, score float64) VectorResult {
+func chunkResult(documentID int64, pageNumber int, bab string, pasal string, content string, score float64) VectorResult {
 	return VectorResult{
-		ID:            uuid.New(),
+		ID:            nextTestID(),
 		DocumentID:    documentID,
 		DocumentTitle: "Panduan Cuti",
 		PageNumber:    pageNumber,
@@ -27,7 +34,7 @@ func chunkResult(documentID uuid.UUID, pageNumber int, bab string, pasal string,
 // merge into a single citation while they share one paragraph (same
 // page/bab/pasal).
 func TestBuildCitationsMergesSameParagraphChunks(t *testing.T) {
-	documentID := uuid.New()
+	documentID := nextTestID()
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Klaim kesehatan wajib menyertakan kuitansi asli.", 0.82),
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Batas pengajuan adalah 14 hari kerja.", 0.79),
@@ -60,7 +67,7 @@ func TestBuildCitationsMergesSameParagraphChunks(t *testing.T) {
 // citations once they come from DIFFERENT paragraphs (different
 // page/bab/pasal).
 func TestBuildCitationsSplitsDifferentParagraphs(t *testing.T) {
-	documentID := uuid.New()
+	documentID := nextTestID()
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Klaim kesehatan wajib menyertakan kuitansi asli.", 0.82),
 		chunkResult(documentID, 15, "Bab V", "Pasal 2", "Cuti tahunan diberikan 12 hari.", 0.77),
@@ -84,7 +91,7 @@ func TestBuildCitationsSplitsDifferentParagraphs(t *testing.T) {
 // shows up in the chat text bubble only; the citation list carries
 // DOCUMENT citations alone.
 func TestBuildCitationsMixesFAQAndDocuments(t *testing.T) {
-	documentID := uuid.New()
+	documentID := nextTestID()
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Klaim kesehatan wajib menyertakan kuitansi asli.", 0.82),
 	}
@@ -112,8 +119,8 @@ func TestBuildCitationsMixesFAQAndDocuments(t *testing.T) {
 // (DROID.md fix-list: multi-source, no longer either/or) and drop the rest.
 func TestSelectRetrievalKeepsFAQsAndChunksTogether(t *testing.T) {
 	chunks := []VectorResult{
-		chunkResult(uuid.New(), 12, "Bab IV", "Pasal 8", "a", 0.82), // 82 >= 50
-		chunkResult(uuid.New(), 15, "Bab V", "Pasal 2", "b", 0.41),  // 41 < 50
+		chunkResult(nextTestID(), 12, "Bab IV", "Pasal 8", "a", 0.82), // 82 >= 50
+		chunkResult(nextTestID(), 15, "Bab V", "Pasal 2", "b", 0.41),  // 41 < 50
 	}
 	faqs := []FaqVectorResult{
 		{Faq: entity.Faq{Status: entity.FaqActive}, Score: 0.74},      // 74 >= 50
@@ -136,10 +143,10 @@ func TestSelectRetrievalKeepsFAQsAndChunksTogether(t *testing.T) {
 // document citation count - merges and hidden chunks renumber the prompt
 // sources, so a single-citation reply must not carry "[1, 2, 4]".
 func TestRenumberCitationMarkersSingleCitation(t *testing.T) {
-	documentID := uuid.New()
-	anchor := uuid.New()
-	other := uuid.New()
-	categoryOf := func(id uuid.UUID) *uuid.UUID { return &id }
+	documentID := nextTestID()
+	anchor := nextTestID()
+	other := nextTestID()
+	categoryOf := func(id int64) *int64 { return &id }
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "a", 0.82),
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "b", 0.79),
@@ -150,7 +157,7 @@ func TestRenumberCitationMarkersSingleCitation(t *testing.T) {
 	}
 	// The 4th prompt source is a cross-category chunk: hidden from the
 	// citations.
-	offTopic := chunkResult(uuid.New(), 3, "Bab I", "Pasal 1", "d", 0.76)
+	offTopic := chunkResult(nextTestID(), 3, "Bab I", "Pasal 1", "d", 0.76)
 	offTopic.CategoryID = categoryOf(other)
 	chunks = append(chunks, offTopic)
 
@@ -169,10 +176,10 @@ func TestRenumberCitationMarkersSingleCitation(t *testing.T) {
 // Markers referencing only hidden sources disappear; ranges expand;
 // out-of-range brackets (legal cites, years) stay verbatim.
 func TestRenumberCitationMarkersMixedSources(t *testing.T) {
-	documentID := uuid.New()
-	anchor := uuid.New()
-	other := uuid.New()
-	categoryOf := func(id uuid.UUID) *uuid.UUID { return &id }
+	documentID := nextTestID()
+	anchor := nextTestID()
+	other := nextTestID()
+	categoryOf := func(id int64) *int64 { return &id }
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "a", 0.82),
 		chunkResult(documentID, 15, "Bab V", "Pasal 2", "b", 0.77),
@@ -181,7 +188,7 @@ func TestRenumberCitationMarkersMixedSources(t *testing.T) {
 		chunks[i].CategoryID = categoryOf(anchor)
 	}
 	// The 3rd prompt source is a cross-category chunk: hidden.
-	offTopic := chunkResult(uuid.New(), 3, "Bab I", "Pasal 1", "c", 0.76)
+	offTopic := chunkResult(nextTestID(), 3, "Bab I", "Pasal 1", "c", 0.76)
 	offTopic.CategoryID = categoryOf(other)
 	chunks = append(chunks, offTopic)
 
@@ -214,7 +221,7 @@ func TestRenumberCitationMarkersMixedSources(t *testing.T) {
 // numbered "[Sumber n]" labels the answer may cite. AKTIF FAQs lead
 // (paling utama), PERLU_TINJAUAN FAQs close, NONAKTIF never appear.
 func TestBuildPromptNumbersDocumentsOnly(t *testing.T) {
-	documentID := uuid.New()
+	documentID := nextTestID()
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "isi dokumen", 0.82),
 	}
@@ -254,7 +261,7 @@ func TestBuildPromptNumbersDocumentsOnly(t *testing.T) {
 // an empty line (uncategorised match) keeps the old layout.
 func TestBuildPromptIncludesCategoryLine(t *testing.T) {
 	chunks := []VectorResult{
-		chunkResult(uuid.New(), 12, "Bab IV", "Pasal 8", "isi dokumen", 0.82),
+		chunkResult(nextTestID(), 12, "Bab IV", "Pasal 8", "isi dokumen", 0.82),
 	}
 	categoryLine := "Kategori pembahasan: Time Management (kategori quick chat: Time Management)"
 
@@ -296,7 +303,7 @@ func TestSelectRetrievalReviewFaqNeedsDocument(t *testing.T) {
 
 	// With a document chunk both FAQs stay (the FAQ knowledge rides along
 	// the document citations).
-	chunks := []VectorResult{chunkResult(uuid.New(), 12, "Bab IV", "Pasal 8", "dokumen", 0.82)}
+	chunks := []VectorResult{chunkResult(nextTestID(), 12, "Bab IV", "Pasal 8", "dokumen", 0.82)}
 	selectedChunks, selectedFaqs = selectRetrieval(chunks, faqs, 50)
 	if len(selectedChunks) != 1 || len(selectedFaqs) != 2 {
 		t.Fatalf("review FAQ may stay alongside a document, got chunks=%d faqs=%d",
@@ -332,18 +339,18 @@ func TestSelectRetrievalPrioritizesActiveFaqs(t *testing.T) {
 // discussed context must NOT be displayed; same-category and uncategorised
 // chunks stay.
 func TestBuildCitationsHidesCrossCategoryChunks(t *testing.T) {
-	anchor := uuid.New()
-	other := uuid.New()
-	categoryOf := func(id uuid.UUID) *uuid.UUID { return &id }
-	documentID := uuid.New()
+	anchor := nextTestID()
+	other := nextTestID()
+	categoryOf := func(id int64) *int64 { return &id }
+	documentID := nextTestID()
 	chunks := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "a", 0.82),
 	}
 	chunks[0].CategoryID = categoryOf(anchor)
-	offTopic := chunkResult(uuid.New(), 3, "Bab I", "Pasal 1", "b", 0.77)
+	offTopic := chunkResult(nextTestID(), 3, "Bab I", "Pasal 1", "b", 0.77)
 	offTopic.CategoryID = categoryOf(other)
 	chunks = append(chunks, offTopic)
-	uncategorised := chunkResult(uuid.New(), 5, "Bab II", "Pasal 2", "c", 0.76)
+	uncategorised := chunkResult(nextTestID(), 5, "Bab II", "Pasal 2", "c", 0.76)
 	chunks = append(chunks, uncategorised)
 
 	citations, sourceMap := buildCitations(chunks, categoryOf(anchor))
@@ -366,15 +373,15 @@ func TestBuildCitationsHidesCrossCategoryChunks(t *testing.T) {
 // they reach the prompt, so the answer context and its citations never mix
 // categories. Uncategorised candidates stay.
 func TestSelectRetrievalDropsCrossCategoryCandidates(t *testing.T) {
-	ctod := uuid.New()
-	peraturan := uuid.New()
-	categoryOf := func(id uuid.UUID) *uuid.UUID { return &id }
+	ctod := nextTestID()
+	peraturan := nextTestID()
+	categoryOf := func(id int64) *int64 { return &id }
 
-	onTopic := chunkResult(uuid.New(), 12, "Bab IV", "Pasal 8", "a", 0.90)
+	onTopic := chunkResult(nextTestID(), 12, "Bab IV", "Pasal 8", "a", 0.90)
 	onTopic.CategoryID = categoryOf(ctod)
-	offTopic := chunkResult(uuid.New(), 3, "Bab I", "Pasal 1", "b", 0.85)
+	offTopic := chunkResult(nextTestID(), 3, "Bab I", "Pasal 1", "b", 0.85)
 	offTopic.CategoryID = categoryOf(peraturan)
-	uncategorised := chunkResult(uuid.New(), 5, "Bab II", "Pasal 2", "c", 0.84)
+	uncategorised := chunkResult(nextTestID(), 5, "Bab II", "Pasal 2", "c", 0.84)
 	chunks := []VectorResult{onTopic, offTopic, uncategorised}
 
 	faqs := []FaqVectorResult{
@@ -424,8 +431,8 @@ func TestSumberLabelNormalizedToPlainMarker(t *testing.T) {
 	}
 
 	chunks := []VectorResult{
-		chunkResult(uuid.New(), 12, "Bab IV", "Pasal 8", "a", 0.82),
-		chunkResult(uuid.New(), 15, "Bab V", "Pasal 2", "b", 0.77),
+		chunkResult(nextTestID(), 12, "Bab IV", "Pasal 8", "a", 0.82),
+		chunkResult(nextTestID(), 15, "Bab V", "Pasal 2", "b", 0.77),
 	}
 	_, sourceMap := buildCitations(chunks, nil)
 
@@ -444,8 +451,8 @@ func TestSumberLabelNormalizedToPlainMarker(t *testing.T) {
 // title. Document-only answers above the threshold keep their citations;
 // a keyword-rescued match answers without citations.
 func TestFinalizeAnswerCitationsFaqAnswerNeedsNoCitations(t *testing.T) {
-	documentID := uuid.New()
-	anchor := uuid.New()
+	documentID := nextTestID()
+	anchor := nextTestID()
 
 	chunk := chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Klaim kesehatan wajib menyertakan kuitansi asli.", 0.82)
 	chunk.CategoryID = &anchor

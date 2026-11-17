@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-
 	"github.com/cilo-chatbot/cilo-api/entity"
 )
 
@@ -24,8 +22,8 @@ func TestRenderQuickChatHintNeverLeaksPlaceholder(t *testing.T) {
 		{Title: "Matriks Eisenhower"},
 	}
 	groups := []QuickChatGroup{
-		{ID: uuid.New(), Name: "Time Management", QuickChats: chats},
-		{ID: uuid.New(), Name: "CTOD"},
+		{ID: 1, Name: "Time Management", QuickChats: chats},
+		{ID: 2, Name: "CTOD"},
 	}
 
 	hint := renderQuickChatHint(fallbackQuickChatHint, chats, groups)

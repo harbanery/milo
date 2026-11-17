@@ -33,7 +33,8 @@ export async function GET(req: Request): Promise<NextResponse> {
   });
 }
 
-const UUID_RE = /^[0-9a-f-]{36}$/i;
+// DROID.md fix-list (db campion): category_id is a BIGINT, not a uuid.
+const ID_RE = /^\d+$/;
 
 function normalizeFaqStatus(status: string | undefined): string | null {
   switch ((status ?? "").trim().toUpperCase()) {
@@ -56,7 +57,7 @@ async function resolveCategory(
 ): Promise<string | null | NextResponse> {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (value === "") return null;
-  if (!UUID_RE.test(value)) {
+  if (!ID_RE.test(value)) {
     return NextResponse.json(
       { success: false, message: "category_id tidak valid" },
       { status: 400 },

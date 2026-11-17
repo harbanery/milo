@@ -5,7 +5,8 @@ import { recordAudit } from "@/server/audit";
 import * as documents from "@/server/db/documents";
 import { guard, ok, requestIP } from "@/server/http";
 
-const UUID_RE = /^[0-9a-f-]{36}$/i;
+// DROID.md fix-list (db campion): id is a BIGINT auto-increment, not a uuid.
+const ID_RE = /^\d+$/;
 
 // POST /api/v1/admin/documents/:id/reindex — drops the old chunks, marks the
 // row PERLU_DIPROSES and queues a reindex job; the worker rebuilds the
@@ -17,7 +18,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/v1/admin/docume
     const claims = auth.claims;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID dokumen tidak valid" }, { status: 400 });
     }
 

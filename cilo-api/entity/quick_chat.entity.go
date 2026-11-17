@@ -2,9 +2,6 @@ package entity
 
 import (
 	"time"
-
-	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // Quick chat status values (DROID.md quick_chats.status enum).
@@ -16,9 +13,10 @@ const (
 // QuickChat mirrors DROID.md table quick_chats: an instant-reply template
 // triggered by a "/" shortcut (shortcut unique, DROID.md flowchart step A.2).
 // Title is the chip label; Message is the instant reply text.
+// DROID.md fix-list (db campion): id is BIGINT auto-increment, not uuid.
 type QuickChat struct {
-	ID         uuid.UUID          `gorm:"column:id;type:uuid;primaryKey" json:"id"`
-	CategoryID *uuid.UUID         `gorm:"column:category_id;type:uuid;index" json:"category_id"`
+	ID         int64              `gorm:"column:id;type:bigint;primaryKey;autoIncrement" json:"id"`
+	CategoryID *int64             `gorm:"column:category_id;type:bigint;index" json:"category_id"`
 	Category   *QuickChatCategory `gorm:"foreignKey:CategoryID;constraint:OnDelete:SET NULL" json:"category,omitempty"`
 	// Shortcut starts with "/" and is unique (case-insensitive partial index
 	// created at migration time).
@@ -32,10 +30,3 @@ type QuickChat struct {
 }
 
 func (QuickChat) TableName() string { return "cilo.quick_chats" }
-
-func (q *QuickChat) BeforeCreate(tx *gorm.DB) error {
-	if q.ID == uuid.Nil {
-		q.ID = uuid.New()
-	}
-	return nil
-}

@@ -8,7 +8,8 @@ import { bumpKBVersion } from "@/server/redis";
 import { guard, ok, requestIP } from "@/server/http";
 import type { Faq } from "@/types";
 
-const UUID_RE = /^[0-9a-f-]{36}$/i;
+// DROID.md fix-list (db campion): id is a BIGINT auto-increment, not a uuid.
+const ID_RE = /^\d+$/;
 
 // PUT /api/v1/admin/faqs/:id — partial update. Question/answer changes push
 // a fresh faq_embed job (the worker owns every Gemini call) and bump
@@ -20,7 +21,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/faqs/[i
     const claims = auth.claims;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID FAQ tidak valid" }, { status: 400 });
     }
 
@@ -70,7 +71,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/faqs/[i
       if (raw === "") {
         categoryId = null;
       } else {
-        if (!UUID_RE.test(raw)) {
+        if (!ID_RE.test(raw)) {
           return NextResponse.json({ success: false, message: "category_id tidak valid" }, { status: 400 });
         }
         if (!(await documents.categoryExists(raw))) {
@@ -119,7 +120,7 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/faqs
     const claims = auth.claims;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID FAQ tidak valid" }, { status: 400 });
     }
 

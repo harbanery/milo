@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -13,15 +12,15 @@ import (
 
 type CategoryRepository interface {
 	FindAll(filter CategoryFilter) ([]entity.Category, int64, error)
-	FindByID(id uuid.UUID) (*entity.Category, error)
-	ExistsByName(name string, excludeID uuid.UUID) (bool, error)
-	ExistsByCode(code string, excludeID uuid.UUID) (bool, error)
-	CountDocuments(categoryID uuid.UUID) (int64, error)
-	CountFaqs(categoryID uuid.UUID) (int64, error)
+	FindByID(id int64) (*entity.Category, error)
+	ExistsByName(name string, excludeID int64) (bool, error)
+	ExistsByCode(code string, excludeID int64) (bool, error)
+	CountDocuments(categoryID int64) (int64, error)
+	CountFaqs(categoryID int64) (int64, error)
 	NextCode() (string, error)
 	Create(category *entity.Category) error
 	Save(category *entity.Category) error
-	Delete(id uuid.UUID) error
+	Delete(id int64) error
 	ListActiveContacts() ([]entity.Category, error)
 }
 
@@ -56,7 +55,7 @@ func (r *categoryRepository) FindAll(filter CategoryFilter) ([]entity.Category, 
 	return categories, total, nil
 }
 
-func (r *categoryRepository) FindByID(id uuid.UUID) (*entity.Category, error) {
+func (r *categoryRepository) FindByID(id int64) (*entity.Category, error) {
 	category := new(entity.Category)
 	err := r.DB.Where("id = ?", id).First(category).Error
 	if err != nil {
@@ -65,9 +64,9 @@ func (r *categoryRepository) FindByID(id uuid.UUID) (*entity.Category, error) {
 	return category, nil
 }
 
-func (r *categoryRepository) ExistsByName(name string, excludeID uuid.UUID) (bool, error) {
+func (r *categoryRepository) ExistsByName(name string, excludeID int64) (bool, error) {
 	query := r.DB.Model(&entity.Category{}).Where("LOWER(name) = ?", name)
-	if excludeID != uuid.Nil {
+	if excludeID != 0 {
 		query = query.Where("id <> ?", excludeID)
 	}
 	var count int64
@@ -75,9 +74,9 @@ func (r *categoryRepository) ExistsByName(name string, excludeID uuid.UUID) (boo
 	return count > 0, err
 }
 
-func (r *categoryRepository) ExistsByCode(code string, excludeID uuid.UUID) (bool, error) {
+func (r *categoryRepository) ExistsByCode(code string, excludeID int64) (bool, error) {
 	query := r.DB.Model(&entity.Category{}).Where("LOWER(code) = ?", code)
-	if excludeID != uuid.Nil {
+	if excludeID != 0 {
 		query = query.Where("id <> ?", excludeID)
 	}
 	var count int64
@@ -104,13 +103,13 @@ func (r *categoryRepository) NextCode() (string, error) {
 	return formatCode(next), nil
 }
 
-func (r *categoryRepository) CountDocuments(categoryID uuid.UUID) (int64, error) {
+func (r *categoryRepository) CountDocuments(categoryID int64) (int64, error) {
 	var count int64
 	err := r.DB.Model(&entity.Document{}).Where("category_id = ?", categoryID).Count(&count).Error
 	return count, err
 }
 
-func (r *categoryRepository) CountFaqs(categoryID uuid.UUID) (int64, error) {
+func (r *categoryRepository) CountFaqs(categoryID int64) (int64, error) {
 	var count int64
 	err := r.DB.Model(&entity.Faq{}).Where("category_id = ?", categoryID).Count(&count).Error
 	return count, err
@@ -124,7 +123,7 @@ func (r *categoryRepository) Save(category *entity.Category) error {
 	return r.DB.Save(category).Error
 }
 
-func (r *categoryRepository) Delete(id uuid.UUID) error {
+func (r *categoryRepository) Delete(id int64) error {
 	return r.DB.Delete(&entity.Category{}, "id = ?", id).Error
 }
 

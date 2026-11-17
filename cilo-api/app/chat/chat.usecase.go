@@ -17,7 +17,6 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
-	"github.com/google/uuid"
 	"github.com/pgvector/pgvector-go"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
@@ -209,14 +208,15 @@ func (u *chatUseCase) groupQuickChats(chats []entity.QuickChat) []QuickChatGroup
 	}
 
 	groups := make([]QuickChatGroup, 0, len(categories)+1)
-	index := make(map[uuid.UUID]int, len(categories)+1)
+	index := make(map[int64]int, len(categories)+1)
 	for _, category := range categories {
 		index[category.ID] = len(groups)
 		groups = append(groups, QuickChatGroup{ID: category.ID, Name: category.Name, QuickChats: []entity.QuickChat{}})
 	}
-	// Synthetic bucket for uncategorized chats, always last.
+	// Synthetic bucket for uncategorized chats, always last (id 0 can never
+	// collide: real bigint ids auto-increment from 1).
 	const uncategorizedKey = "Lainnya"
-	uncategorized := uuid.Nil
+	uncategorized := int64(0)
 	index[uncategorized] = len(groups)
 	groups = append(groups, QuickChatGroup{ID: uncategorized, Name: uncategorizedKey, QuickChats: []entity.QuickChat{}})
 
@@ -370,8 +370,8 @@ func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, 
 	}
 
 	response := ChatResponse{
-		ConversationID: conversation.ID.String(),
-		MessageID:      assistantMessage.ID.String(),
+		ConversationID: strconv.FormatInt(conversation.ID, 10),
+		MessageID:      strconv.FormatInt(assistantMessage.ID, 10),
 		Sender:         entity.SenderBot,
 		Answer:         answer,
 		Text:           answer,
@@ -726,8 +726,8 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	}
 
 	response := ChatResponse{
-		ConversationID: conversation.ID.String(),
-		MessageID:      assistantMessage.ID.String(),
+		ConversationID: strconv.FormatInt(conversation.ID, 10),
+		MessageID:      strconv.FormatInt(assistantMessage.ID, 10),
 		Sender:         entity.SenderBot,
 		Answer:         answer.Answer,
 		Text:           answer.Answer,
@@ -783,8 +783,8 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module strin
 	bubbles := []Bubble{{Type: BubbleText, Text: quickChat.Message}}
 
 	response := ChatResponse{
-		ConversationID: conversation.ID.String(),
-		MessageID:      assistantMessage.ID.String(),
+		ConversationID: strconv.FormatInt(conversation.ID, 10),
+		MessageID:      strconv.FormatInt(assistantMessage.ID, 10),
 		Sender:         entity.SenderBot,
 		Answer:         quickChat.Message,
 		Text:           quickChat.Message,
@@ -806,7 +806,7 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module strin
 
 func (u *chatUseCase) resolveConversation(requester *requesterIdentity, conversationID *string, message string) (*entity.Conversation, error) {
 	if conversationID != nil && strings.TrimSpace(*conversationID) != "" {
-		id, err := uuid.Parse(strings.TrimSpace(*conversationID))
+		id, err := strconv.ParseInt(strings.TrimSpace(*conversationID), 10, 64)
 		if err != nil {
 			return nil, fiber.NewError(fiber.StatusBadRequest, "conversation_id tidak valid")
 		}
@@ -918,7 +918,7 @@ func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold fl
 	// different category than the discussed one. The anchor itself always
 	// survives its own filter, so the selection can never end up empty.
 	if anchor := firstCategoryID(selectedChunks, selectedFaqs); anchor != nil {
-		onCategory := func(id *uuid.UUID) bool {
+		onCategory := func(id *int64) bool {
 			return id == nil || *id == *anchor
 		}
 		keptChunks := make([]VectorResult, 0, len(selectedChunks))
@@ -1017,7 +1017,7 @@ func (u *chatUseCase) keywordChunkMatch(message string, vectorChunks []VectorRes
 		return nil
 	}
 
-	vectorScores := map[uuid.UUID]float64{}
+	vectorScores := map[int64]float64{}
 	for _, chunk := range vectorChunks {
 		vectorScores[chunk.ID] = chunk.Score
 	}
@@ -1131,7 +1131,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	// already comes from an FAQ (status AKTIF or PERLU_TINJAUAN) ships
 	// without citations entirely — see finalizeAnswerCitations.
 	var citations []CitationData
-	var discussedCategory *uuid.UUID
+	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, rescued, confidence, threshold)
 
 	source := entity.SourceFAQ
@@ -1271,7 +1271,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	// without citations entirely — see finalizeAnswerCitations (same rules
 	// as the text path).
 	var citations []CitationData
-	var discussedCategory *uuid.UUID
+	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold)
 
 	source := entity.SourceRAG
@@ -1324,7 +1324,7 @@ func (u *chatUseCase) discussedCategoryLine(chunks []VectorResult, faqs []FaqVec
 	}
 	category, err := u.Repo.FindCategoryByID(*categoryID)
 	if err != nil {
-		u.Log.Warnf("failed to load discussed category %s: %v", categoryID, err)
+		u.Log.Warnf("failed to load discussed category %d: %v", *categoryID, err)
 		return ""
 	}
 	line := "Kategori pembahasan: " + category.Name
@@ -1359,7 +1359,7 @@ func partitionFaqsByStatus(faqs []FaqVectorResult) (active, review []FaqVectorRe
 	return active, review
 }
 
-func firstCategoryID(chunks []VectorResult, faqs []FaqVectorResult) *uuid.UUID {
+func firstCategoryID(chunks []VectorResult, faqs []FaqVectorResult) *int64 {
 	for _, chunk := range chunks {
 		if chunk.CategoryID != nil {
 			return chunk.CategoryID
@@ -1456,7 +1456,7 @@ func trailingContactHint(text string) (string, bool) {
 // contactCardFor resolves the contact card of a live reply (DROID.md
 // fix-list: "untuk kategori terkait"): the discussed category's own contact
 // when it carries one, otherwise the default contact category.
-func (u *chatUseCase) contactCardFor(categoryID *uuid.UUID) *ContactCardData {
+func (u *chatUseCase) contactCardFor(categoryID *int64) *ContactCardData {
 	if categoryID != nil {
 		if category, err := u.Repo.FindCategoryByID(*categoryID); err == nil &&
 			(strings.TrimSpace(category.ContactName) != "" || strings.TrimSpace(category.Phone) != "") {
@@ -1484,7 +1484,7 @@ func (u *chatUseCase) contactCardFor(categoryID *uuid.UUID) *ContactCardData {
 // contactCardForConversation resolves the replayed contact card of an
 // answered message from the conversation's discussed category (fallback:
 // the default contact category), mirroring the live reply.
-func (u *chatUseCase) contactCardForConversation(conversationID uuid.UUID) *ContactCardData {
+func (u *chatUseCase) contactCardForConversation(conversationID int64) *ContactCardData {
 	if conversation, err := u.Repo.FindConversationByID(conversationID); err == nil && conversation.CategoryID != nil {
 		if card := u.contactCardFor(conversation.CategoryID); card != nil {
 			return card
@@ -1677,13 +1677,13 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	}
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
-		"conversation_id": conversation.ID.String(),
+		"conversation_id": strconv.FormatInt(conversation.ID, 10),
 		"source":          reply.Source,
 		"follow_up":       true,
 	})).Info("")
 	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
-		ConversationID: conversation.ID.String(),
-		MessageID:      assistantMessage.ID.String(),
+		ConversationID: strconv.FormatInt(conversation.ID, 10),
+		MessageID:      strconv.FormatInt(assistantMessage.ID, 10),
 		Sender:         entity.SenderBot,
 		Answer:         reply.Answer,
 		Text:           reply.Answer,
@@ -1893,7 +1893,7 @@ func bestConfidence(chunks []VectorResult, faqs []FaqVectorResult) float64 {
 // document (merge key of buildCitations): same page/bab/pasal = one
 // paragraph, a different page/bab/pasal = a different paragraph.
 type paragraphKey struct {
-	documentID uuid.UUID
+	documentID int64
 	pageNumber int
 	bab        string
 	pasal      string
@@ -1919,7 +1919,7 @@ type paragraphKey struct {
 // (1-based; 0 = the source produced no displayed citation, e.g. a merged
 // duplicate chunk or a hidden one). renumberCitationMarkers uses it so the
 // [n] markers inside the answer text always match the citation list.
-func buildCitations(chunks []VectorResult, anchorCategory *uuid.UUID) ([]CitationData, map[int]int) {
+func buildCitations(chunks []VectorResult, anchorCategory *int64) ([]CitationData, map[int]int) {
 	type documentCitation struct {
 		first    VectorResult // title/version/url/page/bab/pasal template
 		contents []string     // raw contents of the merged chunks
@@ -1968,7 +1968,7 @@ func buildCitations(chunks []VectorResult, anchorCategory *uuid.UUID) ([]Citatio
 		}
 		citations = append(citations, CitationData{
 			SourceType:      "document",
-			SourceID:        group.first.ID.String(),
+			SourceID:        strconv.FormatInt(group.first.ID, 10),
 			DocumentTitle:   group.first.DocumentTitle,
 			DocumentVersion: group.first.DocumentVersion,
 			PageNumber:      group.first.PageNumber,
@@ -2139,7 +2139,7 @@ func stripCitationMarkers(text string, maxSource int) string {
 //     (buildCitations) with the [n] markers renumbered to the final list.
 //   - A below-threshold/zero match or a keyword-rescued chunk answers
 //     without citations (markers stripped).
-func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVectorResult, rescued bool, confidence, threshold float64) (string, []CitationData, *uuid.UUID) {
+func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVectorResult, rescued bool, confidence, threshold float64) (string, []CitationData, *int64) {
 	if len(faqs) > 0 {
 		return stripCitationMarkers(text, len(chunks)), []CitationData{}, firstCategoryID(chunks, faqs)
 	}
@@ -2158,7 +2158,7 @@ func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVecto
 // so it must be a contiguous 1..N counter. It used to be the slice index,
 // which left gaps (2, 3, …) whenever an item was skipped (a legacy contact
 // citation), making the numbered chips mismatch the markers in the text.
-func (u *chatUseCase) toCitations(messageID uuid.UUID, answer cachedAnswer) []entity.MessageCitation {
+func (u *chatUseCase) toCitations(messageID int64, answer cachedAnswer) []entity.MessageCitation {
 	citations := make([]entity.MessageCitation, 0, len(answer.Citations))
 	position := 0
 	for _, item := range answer.Citations {
@@ -2177,11 +2177,11 @@ func (u *chatUseCase) toCitations(messageID uuid.UUID, answer cachedAnswer) []en
 			// replayed citation renders blank ("tidak muncul title"). The
 			// column is varchar(255), so long questions are cut.
 			row.DocumentTitle = helper.Truncate(item.Title, 255)
-			if id, err := uuid.Parse(item.SourceID); err == nil {
+			if id, err := strconv.ParseInt(item.SourceID, 10, 64); err == nil {
 				row.FaqID = &id
 			}
 		} else if item.SourceType == "document" {
-			if id, err := uuid.Parse(item.SourceID); err == nil {
+			if id, err := strconv.ParseInt(item.SourceID, 10, 64); err == nil {
 				row.ChunkID = &id
 			}
 		} else {
@@ -2281,14 +2281,14 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
 	}
 
-	conversationIDs := make([]uuid.UUID, 0, len(conversations))
+	conversationIDs := make([]int64, 0, len(conversations))
 	for _, conversation := range conversations {
 		conversationIDs = append(conversationIDs, conversation.ID)
 	}
 	openings, err := u.Repo.FirstUserMessages(conversationIDs)
 	if err != nil {
 		u.Log.Warnf("failed to load conversation openings: %v", err)
-		openings = map[uuid.UUID]FirstUserMessage{}
+		openings = map[int64]FirstUserMessage{}
 	}
 
 	// DROID.md fix-list (history conversations): title = KATEGORI yang
@@ -2305,8 +2305,8 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	} else {
 		u.Log.Warnf("failed to list quick chat categories for history titles: %v", err)
 	}
-	categoryNames := map[uuid.UUID]string{}
-	categoryNameByID := func(id uuid.UUID) string {
+	categoryNames := map[int64]string{}
+	categoryNameByID := func(id int64) string {
 		if name, known := categoryNames[id]; known {
 			return name
 		}
@@ -2420,7 +2420,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		return err
 	}
 
-	conversationID, err := uuid.Parse(c.Params("id"))
+	conversationID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID percakapan tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID percakapan tidak valid")
@@ -2445,7 +2445,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 
 	var messages []entity.Message
 	if cursor := strings.TrimSpace(c.Query("last_message_id")); cursor != "" {
-		anchorID, err := uuid.Parse(cursor)
+		anchorID, err := strconv.ParseInt(cursor, 10, 64)
 		if err != nil {
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "last_message_id tidak valid"))).Warn("")
 			return fiber.NewError(fiber.StatusBadRequest, "last_message_id tidak valid")
@@ -2468,7 +2468,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		}
 	}
 
-	messageIDs := make([]uuid.UUID, 0, len(messages))
+	messageIDs := make([]int64, 0, len(messages))
 	for _, message := range messages {
 		messageIDs = append(messageIDs, message.ID)
 	}
@@ -2483,7 +2483,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	// message_citations, so resolve each document citation's chunk back to
 	// its document's live file_url â€” history replay keeps a working
 	// "Buka dokumen" link like the live chat.
-	chunkIDs := make([]uuid.UUID, 0, len(citations))
+	chunkIDs := make([]int64, 0, len(citations))
 	for _, citation := range citations {
 		if citation.ChunkID != nil {
 			chunkIDs = append(chunkIDs, *citation.ChunkID)
@@ -2492,10 +2492,10 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	documentURLs, err := u.Repo.DocumentURLsByChunkIDs(chunkIDs)
 	if err != nil {
 		u.Log.Warnf("failed to resolve document urls for history citations: %v", err)
-		documentURLs = map[uuid.UUID]string{}
+		documentURLs = map[int64]string{}
 	}
 
-	citationsByMessage := map[uuid.UUID][]CitationData{}
+	citationsByMessage := map[int64][]CitationData{}
 	for _, citation := range citations {
 		data := citationToData(citation)
 		if citation.ChunkID != nil {
@@ -2512,7 +2512,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	feedbacks, err := u.Repo.ListFeedbacksByMessageIDs(messageIDs)
 	if err != nil {
 		u.Log.Warnf("failed to load message feedbacks: %v", err)
-		feedbacks = map[uuid.UUID]entity.Feedback{}
+		feedbacks = map[int64]entity.Feedback{}
 	}
 	for _, message := range messages {
 		messageCitations := citationsByMessage[message.ID]
@@ -2586,7 +2586,7 @@ func (u *chatUseCase) welcomeItem(conversation *entity.Conversation) MessageItem
 	greeting := "Halo" + greetName(conversation.UserName) + welcomeGreetingSuffix
 
 	return MessageItem{
-		ID:        uuid.Nil,
+		ID:        0,
 		Sender:    entity.SenderBot,
 		Text:      greeting + "\n\n" + welcomeIntro,
 		CreatedAt: conversation.CreatedAt,
@@ -2609,7 +2609,7 @@ func (u *chatUseCase) DeleteConversation(c *fiber.Ctx) error {
 		return err
 	}
 
-	conversationID, err := uuid.Parse(c.Params("id"))
+	conversationID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID percakapan tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID percakapan tidak valid")
@@ -2673,7 +2673,7 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 		"rating":     rating,
 	})).Info("")
 
-	messageID, err := uuid.Parse(strings.TrimSpace(request.MessageID))
+	messageID, err := strconv.ParseInt(strings.TrimSpace(request.MessageID), 10, 64)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "message_id tidak valid"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "message_id tidak valid")
@@ -2737,10 +2737,10 @@ func citationToData(citation entity.MessageCitation) CitationData {
 	}
 	if citation.FaqID != nil {
 		data.SourceType = "faq"
-		data.SourceID = citation.FaqID.String()
+		data.SourceID = strconv.FormatInt(*citation.FaqID, 10)
 	} else if citation.ChunkID != nil {
 		data.SourceType = "document"
-		data.SourceID = citation.ChunkID.String()
+		data.SourceID = strconv.FormatInt(*citation.ChunkID, 10)
 	} else {
 		data.SourceType = "contact"
 		data.Title = citation.DocumentTitle
@@ -2755,7 +2755,7 @@ func citationToData(citation entity.MessageCitation) CitationData {
 // the quick-chat hint (labels as inline links), the quick-chat block, then
 // the contact bubble carrying the contact card (item 10 — history detail
 // shows the same contact card as live chat).
-func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []CitationData, conversationID uuid.UUID) []Bubble {
+func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []CitationData, conversationID int64) []Bubble {
 	if message.Sender == entity.SenderUser {
 		return []Bubble{{Type: BubbleText, Text: message.Text}}
 	}

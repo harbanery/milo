@@ -177,11 +177,14 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   loadConversation: async (id) => {
     if (get().loadingConversation) return;
+    // BigInt ids may arrive as numbers (DROID.md fix-list db campion) —
+    // normalize so every store comparison and request field stays string.
+    const conversationId = String(id);
     set({ loadingConversation: true, error: null });
     try {
       // No cursor (DROID.md item 2): the newest window loads directly —
       // there is no page count to discover first.
-      const result = await chatService.conversationDetail(id);
+      const result = await chatService.conversationDetail(conversationId);
       clearFeedbackTimer();
       // DROID.md fix-list: replayed answers may already carry a stored
       // feedback rating — those must never prompt again (false counts).
@@ -193,7 +196,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
       set({
         loadingConversation: false,
-        conversationId: id,
+        conversationId,
         messages: result.messages.map((message) => ({
           ...message,
           bubbles: message.bubbles ?? [],
@@ -264,8 +267,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   deleteConversation: async (id) => {
-    await chatService.deleteConversation(id);
-    if (get().conversationId === id) {
+    await chatService.deleteConversation(String(id));
+    if (get().conversationId === String(id)) {
       clearFeedbackTimer();
       set({
         conversationId: null,

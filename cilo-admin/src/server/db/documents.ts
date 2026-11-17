@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { KEYS, redis } from "../redis";
 import { escapeLike } from "../http";
 import { query } from "../pool";
@@ -88,15 +86,13 @@ export interface CreateDocumentInput {
 }
 
 export async function createDocument(input: CreateDocumentInput): Promise<DocumentItem> {
-  const id = randomUUID();
   const rows = await query<DocumentItem>(
     `INSERT INTO cilo.documents
-       (id, title, category_id, version, description, file_name, s3_key, file_url,
+       (title, category_id, version, description, file_name, s3_key, file_url,
         mime_type, size_bytes, checksum_sha256, status, uploaded_by, created_at, updated_at)
-     VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, 'PERLU_DIPROSES', $12::uuid, NOW(), NOW())
+     VALUES ($1, $2::bigint, $3, $4, $5, $6, $7, $8, $9, $10, 'PERLU_DIPROSES', $11::bigint, NOW(), NOW())
      RETURNING *`,
     [
-      id,
       input.title,
       input.categoryId,
       input.version,
@@ -132,9 +128,9 @@ export async function markPending(id: string): Promise<void> {
 /** Record an ingest_jobs row (DROID.md Â§2B processing history). */
 export async function createIngestJobRow(documentId: string): Promise<void> {
   await query(
-    `INSERT INTO cilo.ingest_jobs (id, document_id, status, attempt, error_message, created_at)
-     VALUES ($1, $2::uuid, 'ANTRE', 0, '', NOW())`,
-    [randomUUID(), documentId]
+    `INSERT INTO cilo.ingest_jobs (document_id, status, attempt, error_message, created_at)
+     VALUES ($1::bigint, 'ANTRE', 0, '', NOW())`,
+    [documentId]
   );
 }
 
@@ -150,17 +146,17 @@ export async function pushIngestJob(
 }
 
 export async function categoryExists(id: string): Promise<boolean> {
-  const rows = await query<{ total: string }>(`SELECT COUNT(*) AS total FROM cilo.categories WHERE id = $1::uuid`, [id]);
+  const rows = await query<{ total: string }>(`SELECT COUNT(*) AS total FROM cilo.categories WHERE id = $1::bigint`, [id]);
   return Number(rows.rows[0]?.total ?? 0) > 0;
 }
 
 export async function categoryCountReferences(id: string): Promise<{ documents: number; faqs: number }> {
   const docs = await query<{ total: string }>(
-    `SELECT COUNT(*) AS total FROM cilo.documents WHERE category_id = $1::uuid AND deleted_at IS NULL`,
+    `SELECT COUNT(*) AS total FROM cilo.documents WHERE category_id = $1::bigint AND deleted_at IS NULL`,
     [id]
   );
   const faqs = await query<{ total: string }>(
-    `SELECT COUNT(*) AS total FROM cilo.faqs WHERE category_id = $1::uuid`,
+    `SELECT COUNT(*) AS total FROM cilo.faqs WHERE category_id = $1::bigint`,
     [id]
   );
   return {

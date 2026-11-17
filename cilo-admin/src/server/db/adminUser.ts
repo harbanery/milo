@@ -29,8 +29,8 @@ export async function ensureAdminUser(ssoId: string): Promise<AdminUserRow> {
   if (existing) return existing;
 
   const rows = await query<AdminUserRow>(
-    `INSERT INTO cilo.users (id, sso_id, nik, name, role, is_active, created_at, updated_at)
-     VALUES (gen_random_uuid(), $1, 'admin:' || $1, 'Super Admin', 'ADMIN', TRUE, NOW(), NOW())
+    `INSERT INTO cilo.users (sso_id, nik, name, role, is_active, created_at, updated_at)
+     VALUES ($1, 'admin:' || $1, 'Super Admin', 'ADMIN', TRUE, NOW(), NOW())
      RETURNING id, sso_id, name, role`,
     [ssoId]
   );

@@ -2,11 +2,11 @@ package audit
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -17,7 +17,7 @@ import (
 // Recorder writes audit log entries; implemented by AuditUseCase.
 type Recorder interface {
 	Record(c *fiber.Ctx, module string, action string, targetID string, status string, detail map[string]any)
-	RecordAdmin(c *fiber.Ctx, adminID uuid.UUID, module string, action string, targetID string, status string, detail map[string]any)
+	RecordAdmin(c *fiber.Ctx, adminID int64, module string, action string, targetID string, status string, detail map[string]any)
 }
 
 type AuditUseCase interface {
@@ -94,7 +94,7 @@ func (u *auditUseCase) Record(c *fiber.Ctx, module string, action string, target
 	entry := buildAuditEntry(c, module, action, targetID, status, detail)
 
 	if claims := middleware.GetClaims(c); claims != nil {
-		if id, err := uuid.Parse(claims.Sub); err == nil {
+		if id, err := strconv.ParseInt(claims.Sub, 10, 64); err == nil {
 			entry.UserID = &id
 		}
 	}
@@ -105,7 +105,7 @@ func (u *auditUseCase) Record(c *fiber.Ctx, module string, action string, target
 }
 
 // RecordAdmin writes an audit entry with an explicit admin actor.
-func (u *auditUseCase) RecordAdmin(c *fiber.Ctx, adminID uuid.UUID, module string, action string, targetID string, status string, detail map[string]any) {
+func (u *auditUseCase) RecordAdmin(c *fiber.Ctx, adminID int64, module string, action string, targetID string, status string, detail map[string]any) {
 	sessionID := helper.GenerateSessionID()
 	logModule := "RECORD AUDIT"
 

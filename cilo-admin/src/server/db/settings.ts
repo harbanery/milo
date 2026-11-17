@@ -34,7 +34,7 @@ export async function updateSettings(
   }
   if (patch.updatedBy !== undefined) {
     values.push(patch.updatedBy);
-    sets.push(`updated_by = $${values.length}::uuid`);
+    sets.push(`updated_by = $${values.length}::bigint`);
   }
 
   const rows = await query<SystemSettings>(

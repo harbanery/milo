@@ -2,9 +2,6 @@ package entity
 
 import (
 	"time"
-
-	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // Feedback stores one user rating of a bot answer (DROID.md fix-list:
@@ -12,12 +9,13 @@ import (
 // never a string enum). One row per bot message (unique message_id, upsert
 // on change); the aggregated puas/tidak-puas counts surface on the admin
 // dashboard as kepuasan/ketidakpuasan.
+// DROID.md fix-list (db campion): id is BIGINT auto-increment, not uuid.
 type Feedback struct {
-	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	ID int64 `gorm:"column:id;type:bigint;primaryKey;autoIncrement" json:"id"`
 	// MessageID references the rated BOT message; deleting the conversation
 	// cascades to its messages and feedback.
-	MessageID uuid.UUID `gorm:"column:message_id;type:uuid;not null;uniqueIndex" json:"message_id"`
-	Message   *Message  `gorm:"foreignKey:MessageID;constraint:OnDelete:CASCADE" json:"-"`
+	MessageID int64    `gorm:"column:message_id;type:bigint;not null;uniqueIndex" json:"message_id"`
+	Message   *Message `gorm:"foreignKey:MessageID;constraint:OnDelete:CASCADE" json:"-"`
 	// NIK identifies the rating employee (DROID.md fix-list: users is
 	// ADMIN-only, employee identity is bypassed from the decoded JWT —
 	// feedbacks.user_id was REPLACED by nik).
@@ -31,10 +29,3 @@ type Feedback struct {
 }
 
 func (Feedback) TableName() string { return "cilo.feedbacks" }
-
-func (f *Feedback) BeforeCreate(tx *gorm.DB) error {
-	if f.ID == uuid.Nil {
-		f.ID = uuid.New()
-	}
-	return nil
-}

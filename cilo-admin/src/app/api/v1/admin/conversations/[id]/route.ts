@@ -4,7 +4,8 @@ import { requireAdmin } from "@/server/auth";
 import * as conversations from "@/server/db/conversations";
 import { guard, ok } from "@/server/http";
 
-const UUID_RE = /^[0-9a-f-]{36}$/i;
+// DROID.md fix-list (db campion): id is a BIGINT auto-increment, not a uuid.
+const ID_RE = /^\d+$/;
 
 // GET /api/v1/admin/conversations/:id — full transcript with citations.
 export async function GET(req: Request, ctx: RouteContext<"/api/v1/admin/conversations/[id]">): Promise<NextResponse> {
@@ -13,7 +14,7 @@ export async function GET(req: Request, ctx: RouteContext<"/api/v1/admin/convers
     if (auth.response) return auth.response;
 
     const { id } = await ctx.params;
-    if (!UUID_RE.test(id)) {
+    if (!ID_RE.test(id)) {
       return NextResponse.json({ success: false, message: "ID percakapan tidak valid" }, { status: 400 });
     }
 

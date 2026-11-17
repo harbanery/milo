@@ -5,7 +5,8 @@ import { recordAudit } from "@/server/audit";
 import * as quickchats from "@/server/db/quickchats";
 import { created, guard, ok, requestIP } from "@/server/http";
 
-const UUID_RE = /^[0-9a-f-]{36}$/i;
+// DROID.md fix-list (db campion): category_id is a BIGINT, not a uuid.
+const ID_RE = /^\d+$/;
 
 // GET /api/v1/admin/quick-chats — plain array (no pagination meta), the same
 // shape cilo-api served.
@@ -62,7 +63,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     let categoryId: string | null = null;
     const rawCategory = (body.category_id ?? "").trim();
     if (rawCategory) {
-      if (!UUID_RE.test(rawCategory)) {
+      if (!ID_RE.test(rawCategory)) {
         return NextResponse.json({ success: false, message: "category_id tidak valid" }, { status: 400 });
       }
       if (!(await quickchats.findCategoryByID(rawCategory))) {

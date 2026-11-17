@@ -2,9 +2,6 @@ package entity
 
 import (
 	"time"
-
-	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // Conversation status values (DROID.md conversations.status enum).
@@ -15,8 +12,9 @@ const (
 )
 
 // Conversation mirrors DROID.md table conversations: one row per chat session.
+// DROID.md fix-list (db campion): id is BIGINT auto-increment, not uuid.
 type Conversation struct {
-	ID uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	ID int64 `gorm:"column:id;type:bigint;primaryKey;autoIncrement" json:"id"`
 	// Code selalu berformat CB-00001; keunikan nilai non-kosong dijamin
 	// partial index conversations_code_unique di config/gorm.go.
 	Code string `gorm:"column:code;type:varchar(20)" json:"code"`
@@ -27,8 +25,8 @@ type Conversation struct {
 	// replayed welcome greeting (no users row exists to join).
 	NIK       string     `gorm:"column:nik;type:varchar(64);not null;index" json:"nik"`
 	UserName  string     `gorm:"column:user_name;type:varchar(255)" json:"user_name"`
-	CategoryID *uuid.UUID `gorm:"column:category_id;type:uuid;index" json:"category_id"`
-	Category   *Category  `gorm:"foreignKey:CategoryID;constraint:OnDelete:SET NULL" json:"category,omitempty"`
+	CategoryID *int64    `gorm:"column:category_id;type:bigint;index" json:"category_id"`
+	Category   *Category `gorm:"foreignKey:CategoryID;constraint:OnDelete:SET NULL" json:"category,omitempty"`
 	// Status: TERJAWAB | SEBAGIAN | TIDAK_TERJAWAB.
 	Status        string `gorm:"column:status;type:varchar(20);default:SEBAGIAN" json:"status"`
 	TotalMessages int    `gorm:"column:total_messages;type:integer;default:0" json:"total_messages"`
@@ -42,10 +40,3 @@ type Conversation struct {
 }
 
 func (Conversation) TableName() string { return "cilo.conversations" }
-
-func (c *Conversation) BeforeCreate(tx *gorm.DB) error {
-	if c.ID == uuid.Nil {
-		c.ID = uuid.New()
-	}
-	return nil
-}

@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -17,8 +16,9 @@ const (
 
 // User mirrors DROID.md table users: the ADMIN account only (DROID.md
 // fix-list). Employees never get a row — their identity rides the JWT.
+// DROID.md fix-list (db campion): id is BIGINT auto-increment, not uuid.
 type User struct {
-	ID    uuid.UUID `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	ID    int64     `gorm:"column:id;type:bigint;primaryKey;autoIncrement" json:"id"`
 	SsoID string    `gorm:"column:sso_id;type:varchar(255);uniqueIndex;not null" json:"sso_id"`
 	// NIK NOT NULL + UNIQUE (DROID.md fix-list "untuk nik table users, not
 	// null dan unique"). Keunikan dijamin index penuh users_nik_unique di
@@ -36,9 +36,6 @@ type User struct {
 func (User) TableName() string { return "cilo.users" }
 
 func (u *User) BeforeCreate(tx *gorm.DB) error {
-	if u.ID == uuid.Nil {
-		u.ID = uuid.New()
-	}
 	if strings.TrimSpace(u.Role) == "" {
 		u.Role = RoleAdmin
 	}

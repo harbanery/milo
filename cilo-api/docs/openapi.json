@@ -64,17 +64,17 @@
         "in": "path",
         "required": true,
         "schema": {
-          "type": "string",
-          "format": "uuid"
-        }
+          "type": "integer",
+          "format": "int64"
+        },
+        "description": "ID bigint (fix-list DROID.md db campion: uuid ganti bigint)."
       },
       "last_message_id": {
         "name": "last_message_id",
         "in": "query",
         "required": false,
         "schema": {
-          "type": "string",
-          "format": "uuid"
+          "type": "string"
         },
         "description": "Kursor paginasi detail percakapan (DROID.md item 2): param page/page_size dihapus — respons selalu 10 pesan urut naik. Tanpa kursor = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). Pesan acuan harus milik percakapan yang sama, selain itu 400."
       }
@@ -150,12 +150,12 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "integer",
+            "format": "int64"
           },
           "category_id": {
-            "type": "string",
-            "format": "uuid",
+            "type": "integer",
+            "format": "int64",
             "nullable": true
           },
           "shortcut": {
@@ -198,10 +198,10 @@
         "description": "Quick chat dua tingkat (item 9): satu kategori Master Chat Cepat beserta quick chat anaknya. Chip kategori tampil lebih dulu; quick chat anak muncul setelah kategori diklik.",
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid",
+            "type": "integer",
+            "format": "int64",
             "nullable": true,
-            "description": "ID quick_chat_categories; null untuk grup sintetis Lainnya"
+            "description": "ID quick_chat_categories; 0 untuk grup sintetis Lainnya"
           },
           "name": {
             "type": "string",
@@ -220,8 +220,8 @@
         "description": "categories row sebagai kartu kontak portal.",
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "integer",
+            "format": "int64"
           },
           "code": {
             "type": "string",
@@ -305,8 +305,7 @@
         "properties": {
           "conversation_id": {
             "type": "string",
-            "format": "uuid",
-            "description": "Kosongkan untuk percakapan baru"
+            "description": "ID bigint sebagai string (fix-list db campion). Kosongkan untuk percakapan baru"
           },
           "message": {
             "type": "string",
@@ -404,11 +403,11 @@
         "properties": {
           "conversation_id": {
             "type": "string",
-            "format": "uuid"
+            "description": "ID bigint sebagai string (fix-list db campion)"
           },
           "message_id": {
             "type": "string",
-            "format": "uuid"
+            "description": "ID bigint sebagai string (fix-list db campion)"
           },
           "sender": {
             "type": "string",
@@ -474,8 +473,7 @@
         "properties": {
           "message_id": {
             "type": "string",
-            "format": "uuid",
-            "description": "id jawaban BOT yang dinilai"
+            "description": "id bigint (sebagai string) jawaban BOT yang dinilai"
           },
           "rating": {
             "type": "boolean",
@@ -491,8 +489,8 @@
         "type": "object",
         "properties": {
           "message_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "integer",
+            "format": "int64"
           },
           "rating": {
             "type": "boolean",
@@ -507,16 +505,16 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "integer",
+            "format": "int64"
           },
           "code": {
             "type": "string",
             "example": "CB-00001"
           },
           "user_id": {
-            "type": "string",
-            "format": "uuid",
+            "type": "integer",
+            "format": "int64",
             "deprecated": true,
             "description": "Dihapus (fix-list DROID.md: user_id diganti nik)."
           },
@@ -536,8 +534,8 @@
             "description": "Alias nik untuk UI admin."
           },
           "category_id": {
-            "type": "string",
-            "format": "uuid",
+            "type": "integer",
+            "format": "int64",
             "nullable": true
           },
           "status": {
@@ -571,12 +569,12 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "integer",
+            "format": "int64"
           },
           "conversation_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "integer",
+            "format": "int64"
           },
           "sender": {
             "type": "string",
@@ -605,13 +603,13 @@
             "description": "Hanya pesan BOT; kosong untuk pesan USER"
           },
           "quick_chat_id": {
-            "type": "string",
-            "format": "uuid",
+            "type": "integer",
+            "format": "int64",
             "nullable": true
           },
           "faq_id": {
-            "type": "string",
-            "format": "uuid",
+            "type": "integer",
+            "format": "int64",
             "nullable": true
           },
           "confidence": {
@@ -654,7 +652,7 @@
           },
           "is_welcome": {
             "type": "boolean",
-            "description": "True pada baris welcome sintetis yang disisipkan saat window menjangkau pesan tersimpan pertama (DROID.md conversations item 2); id-nya UUID nil dan tidak dipakai sebagai kursor last_message_id."
+            "description": "True pada baris welcome sintetis yang disisipkan saat window menjangkau pesan tersimpan pertama (DROID.md conversations item 2); id-nya 0 dan tidak dipakai sebagai kursor last_message_id."
           }
         }
       },
@@ -682,8 +680,8 @@
         "description": "Satu baris riwayat percakapan (api-mobile.md item 4).",
         "properties": {
           "id": {
-            "type": "string",
-            "format": "uuid"
+            "type": "integer",
+            "format": "int64"
           },
           "code": {
             "type": "string",
@@ -1209,7 +1207,7 @@
           "Portal"
         ],
         "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
-        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional). Pesan diurut naik (created_at ASC) dalam window tetap 10 pesan — tanpa kursor respons = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). meta.page selalu 1; awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen dipetakan ulang ke documents.file_url yang masih hidup (item 3). Bila window menjangkau pesan tersimpan pertama, baris welcome sintetis (is_welcome=true, id UUID nil, bubbles [greeting, intro]) disisipkan paling awal — welcome tidak disimpan di DB (DROID.md conversations item 2).",
+        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional). Pesan diurut naik (created_at ASC) dalam window tetap 10 pesan — tanpa kursor respons = 10 pesan TERBARU; ID pesan acuan memuat 10 pesan yang lebih tua dari pesan itu (window stabil (created_at, id), kebal pergeseran saat pesan baru masuk). meta.page selalu 1; awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen dipetakan ulang ke documents.file_url yang masih hidup (item 3). Bila window menjangkau pesan tersimpan pertama, baris welcome sintetis (is_welcome=true, id 0, bubbles [greeting, intro]) disisipkan paling awal — welcome tidak disimpan di DB (DROID.md conversations item 2).",
         "security": [
           {
             "userBearer": []
@@ -1468,7 +1466,7 @@
           "Mobile"
         ],
         "summary": "Detail percakapan (transkrip + sitasi, kursor last_message_id)",
-        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional) — window tetap 10 pesan urut naik; tanpa kursor = 10 pesan terbaru, ID pesan acuan = 10 pesan lebih tua (window stabil, kebal pergeseran offset). Kursor sama dengan endpoint portal. Bila window menjangkau pesan tersimpan pertama, baris welcome sintetis (is_welcome=true, id UUID nil, bubbles [greeting, intro]) disisipkan paling awal — welcome tidak disimpan di DB (DROID.md conversations item 2).",
+        "description": "DROID.md item 2: param `page`/`page_size` dihapus, diganti kursor `last_message_id` (opsional) — window tetap 10 pesan urut naik; tanpa kursor = 10 pesan terbaru, ID pesan acuan = 10 pesan lebih tua (window stabil, kebal pergeseran offset). Kursor sama dengan endpoint portal. Bila window menjangkau pesan tersimpan pertama, baris welcome sintetis (is_welcome=true, id 0, bubbles [greeting, intro]) disisipkan paling awal — welcome tidak disimpan di DB (DROID.md conversations item 2).",
         "security": [
           {
             "userBearer": []

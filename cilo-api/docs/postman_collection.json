@@ -396,7 +396,7 @@
             "header": [],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-kirim-pesan>\",\n  \"rating\": true,\n  \"note\": \"\"\n}"
+              "raw": "{\n  \"message_id\": \"<id-bigint-pesan-BOT-dari-response-kirim-pesan>\",\n  \"rating\": true,\n  \"note\": \"\"\n}"
             },
             "url": "{{base_url}}/v1/chat/feedback",
             "description": "Fix-list DROID.md: feedback puas/tidak puas sebagai BOOLEAN. rating = true (puas) | false (tidak puas); note opsional. message_id harus jawaban BOT dari percakapan milik user login; vote kedua memperbarui rating (upsert per message_id). Agregat kepuasan tampil di dashboard admin."
@@ -553,7 +553,7 @@
             "header": [],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"message_id\": \"<uuid-pesan-BOT-dari-response-chat>\",\n  \"rating\": false,\n  \"note\": \"Jawaban kurang lengkap\"\n}"
+              "raw": "{\n  \"message_id\": \"<id-bigint-pesan-BOT-dari-response-chat>\",\n  \"rating\": false,\n  \"note\": \"Jawaban kurang lengkap\"\n}"
             },
             "url": "{{base_url}}/v1/mobile/feedback",
             "description": "Fix-list DROID.md: feedback puas/tidak puas untuk Flutter. Aturan sama dengan POST /v1/chat/feedback (rating boolean — true = puas, false = tidak puas, upsert per message_id)."
