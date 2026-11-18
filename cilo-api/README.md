@@ -1,6 +1,6 @@
 # cilo-api
 
-REST API for **Cilo**, an HR RAG chatbot. Golang + Fiber v2 + Gorm (PostgreSQL/pgvector) + Redis + Cloudinary + Gemini.
+REST API for **Cilo**, an HR RAG chatbot. Golang + Fiber v2 + Gorm (PostgreSQL/pgvector) + Redis + Cloudinary/MinIO + Gemini.
 
 Since the DROID.md fullstack split, **cilo-admin is a fullstack Next.js app** that talks
 to PostgreSQL/Cloudinary/Redis directly: every `/v1/admin/*` endpoint and the admin
@@ -41,7 +41,11 @@ one-page guides live in the repo's `docs/knowledge/`).
 | `JWT_TTL_HOURS` | `24` | Token TTL |
 | `SSO_DEV_MODE` | `true` | `true` = accept `{email,name,...}` payload; `false` = validate via `SSO_BASE_URL` |
 | `SSO_BASE_URL` / `SSO_API_KEY` | empty | External SSO validation endpoint |
-| `CLOUDINARY_URL` | – | `cloudinary://key:secret@cloud_name` |
+| `CLOUDINARY_URL` | – | `cloudinary://key:secret@cloud_name` — active file storage when set |
+| `MINIO_ENDPOINT` | – | S3-compatible MinIO endpoint `host:port` (fallback when `CLOUDINARY_URL` is empty) |
+| `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | – | MinIO credentials |
+| `MINIO_BUCKET` | – | MinIO bucket for document/chat-image objects |
+| `MINIO_SSL` | `false` | Use TLS for the MinIO endpoint |
 | `GEMINI_API_KEY` | – | Gemini API key (LLM-1, generative) |
 | `GEMINI_MODEL` | `gemini-flash-lite-latest` | Answer model (LLM-1) |
 | `GEMINI_EMBEDDING_API_KEY` | empty | LLM-2 key (falls back to `GEMINI_API_KEY`) |

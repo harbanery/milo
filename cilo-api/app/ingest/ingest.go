@@ -39,20 +39,22 @@ type Job struct {
 // Service processes ingest jobs sequentially and tracks counters mirrored to
 // Redis (chatbot:worker:*) so the fullstack cilo-admin dashboard can read them.
 type Service struct {
-	db         *gorm.DB
-	log        *logrus.Logger
-	gemini     *helper.GeminiClient
-	cloudinary *helper.CloudinaryClient
-	rdb        *redis.Client
+	db      *gorm.DB
+	log     *logrus.Logger
+	gemini  *helper.GeminiClient
+	storage *helper.Storage
+	rdb     *redis.Client
 
 	processed atomic.Int64
 	failed    atomic.Int64
 	lastJobAt atomic.Pointer[time.Time]
 }
 
-// NewService wires the ingest pipeline.
-func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, cloudinary *helper.CloudinaryClient, rdb *redis.Client) *Service {
-	return &Service{db: db, log: log, gemini: gemini, cloudinary: cloudinary, rdb: rdb}
+// NewService wires the ingest pipeline. storage resolves document downloads
+// (DROID.md fix-list minio): minio:// rows are presigned per download, other
+// rows keep the Cloudinary secure-URL + signed-fallback flow.
+func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, storage *helper.Storage, rdb *redis.Client) *Service {
+	return &Service{db: db, log: log, gemini: gemini, storage: storage, rdb: rdb}
 }
 
 // Process runs a single queue job. It never panics the consumer loop: every
@@ -369,20 +371,38 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	return nil
 }
 
-// downloadDocument fetches the document bytes from Cloudinary. The stored
-// secure_url is tried first; when the delivery is refused with 401/403
+// downloadDocument fetches the document bytes from object storage. Rows
+// uploaded to MinIO (DROID.md fix-list minio) carry a durable minio://
+// reference which is presigned with a short lease; Cloudinary rows first
+// try the stored secure_url and, when delivery is refused with 401/403
 // (accounts requiring signed delivery URLs, or authenticated assets â€” the
-// "unexpected status 401 Unauthorized" ingest failure), the download is
-// retried with signed delivery URLs built from the SDK credentials, first
-// assuming a public (upload) asset, then an authenticated one.
+// "unexpected status 401 Unauthorized" ingest failure), retry with signed
+// delivery URLs built from the SDK credentials, first assuming a public
+// (upload) asset, then an authenticated one.
 func (s *Service) downloadDocument(ctx context.Context, doc *entity.Document) ([]byte, error) {
+	if helper.IsMinioObjectURL(doc.FileURL) {
+		downloadURL, err := s.storage.ResolveDocumentURL(ctx, doc.FileURL)
+		if err != nil {
+			return nil, err
+		}
+		data, err := helper.DownloadFile(ctx, downloadURL, helper.MaxDownloadBytes)
+		if err != nil {
+			return nil, fmt.Errorf("minio download for %s failed: %w", doc.FileURL, err)
+		}
+		return data, nil
+	}
+
 	data, err := helper.DownloadFile(ctx, doc.FileURL, helper.MaxDownloadBytes)
 	if err == nil {
 		return data, nil
 	}
 
 	var status *helper.StatusError
-	if s.cloudinary == nil || doc.S3Key == "" ||
+	var cloudinary *helper.CloudinaryClient
+	if s.storage != nil {
+		cloudinary = s.storage.Cloudinary
+	}
+	if cloudinary == nil || doc.S3Key == "" ||
 		!errors.As(err, &status) ||
 		(status.Code != http.StatusUnauthorized && status.Code != http.StatusForbidden) {
 		return nil, err
@@ -401,7 +421,7 @@ func (s *Service) downloadDocument(ctx context.Context, doc *entity.Document) ([
 	}
 
 	for _, deliveryType := range []string{"upload", "authenticated"} {
-		signed, signErr := s.cloudinary.SignedDeliveryURL(publicID, resourceType, deliveryType)
+		signed, signErr := cloudinary.SignedDeliveryURL(publicID, resourceType, deliveryType)
 		if signErr != nil {
 			s.log.Warnf("document=%d signed url (%s/%s) failed: %v", doc.ID, resourceType, deliveryType, signErr)
 			continue

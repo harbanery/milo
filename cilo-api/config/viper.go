@@ -21,6 +21,13 @@ func NewViper() *viper.Viper {
 	config.SetDefault("sso_base_url", "")
 	config.SetDefault("sso_api_key", "")
 	config.SetDefault("cloudinary_url", "")
+	// MINIO_* is the S3-compatible storage fallback (DROID.md fix-list
+	// minio): active only when CLOUDINARY_URL is empty.
+	config.SetDefault("minio_endpoint", "")
+	config.SetDefault("minio_access_key", "")
+	config.SetDefault("minio_secret_key", "")
+	config.SetDefault("minio_bucket", "")
+	config.SetDefault("minio_ssl", false)
 	config.SetDefault("gemini_api_key", "")
 	config.SetDefault("gemini_embedding_api_key", "")
 	config.SetDefault("gemini_model", "gemini-flash-lite-latest")

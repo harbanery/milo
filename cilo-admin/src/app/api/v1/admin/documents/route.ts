@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/server/auth";
 import { recordAudit } from "@/server/audit";
 import * as documents from "@/server/db/documents";
-import { uploadDocument } from "@/server/cloudinary";
+import { documentFolder, uploadDocument, storageLabel } from "@/server/storage";
 import { created, guard, ok, buildMeta, getPagination, requestIP } from "@/server/http";
 
 // GET /api/v1/admin/documents — paged knowledge-base documents.
@@ -36,9 +36,10 @@ const MAX_FILE_SIZE = 10 << 20;
 const ALLOWED_EXTENSIONS = new Set(["pdf", "doc", "docx", "xls", "xlsx", "txt"]);
 
 // POST /api/v1/admin/documents — multipart upload (file, title, category_id,
-// version, description). The file goes to Cloudinary cilo/documents, the row
-// starts as PERLU_DIPROSES and an ingest job is queued for the cilo-api
-// worker (which parses, chunks and embeds it).
+// version, description). The file goes to the active storage provider
+// (Cloudinary cilo/documents, or MinIO chatbot/documents), the row starts as
+// PERLU_DIPROSES and an ingest job is queued for the cilo-api worker (which
+// parses, chunks and embeds it).
 export async function POST(req: Request): Promise<NextResponse> {
   return guard(req, async () => {
     const auth = requireAdmin(req);
@@ -86,15 +87,17 @@ export async function POST(req: Request): Promise<NextResponse> {
 
     let upload;
     try {
-      upload = await uploadDocument(file.name, Buffer.from(await file.arrayBuffer()));
+      upload = await uploadDocument(file.name, Buffer.from(await file.arrayBuffer()), file.type);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Gagal mengunggah file";
+      const provider = storageLabel();
       return NextResponse.json(
         {
           success: false,
-          message: message.includes("Cloudinary")
-            ? message
-            : `Cloudinary menolak unggahan: ${message} (batas ukuran berkas bergantung paket Cloudinary; paket Free maksimal 10 MB)`,
+          message:
+            message.toLowerCase().includes(provider.toLowerCase()) || message.includes("belum dikonfigurasi")
+              ? message
+              : `${provider} menolak unggahan: ${message}`,
         },
         { status: message.includes("belum dikonfigurasi") ? 503 : 422 }
       );
@@ -127,7 +130,7 @@ export async function POST(req: Request): Promise<NextResponse> {
       action: "create_document",
       entityId: document.id,
       actor: claims,
-      detail: { title: document.title, file_name: document.file_name, folder: "cilo/documents" },
+      detail: { title: document.title, file_name: document.file_name, folder: documentFolder() },
       ip: requestIP(req),
     });
 

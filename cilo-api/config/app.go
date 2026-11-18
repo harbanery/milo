@@ -48,11 +48,23 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	// Locals tiap request (pagination page_size, chat threshold/timeout).
 	config.App.Use(middleware.NewSettingMiddleware(config.DB, config.Redis, config.Log))
 
-	// Cloudinary client (chat image uploads; document uploads moved to the
-	// fullstack cilo-admin but the worker still downloads files by URL).
-	cloudinaryClient, err := helper.NewCloudinaryClient(config.Config.GetString("cloudinary_url"))
+	// File storage (DROID.md fix-list minio): Cloudinary when CLOUDINARY_URL
+	// is set, otherwise the S3-compatible MinIO provider from the MINIO_*
+	// values (chat image uploads here; document uploads live in the
+	// fullstack cilo-admin but the worker still downloads files by URL —
+	// rows tagged minio:// are presigned per download).
+	storage, err := helper.NewStorage(
+		config.Config.GetString("cloudinary_url"),
+		config.Config.GetString("minio_endpoint"),
+		config.Config.GetString("minio_access_key"),
+		config.Config.GetString("minio_secret_key"),
+		config.Config.GetString("minio_bucket"),
+		config.Config.GetBool("minio_ssl"),
+	)
 	if err != nil {
-		fmt.Printf("cloudinary disabled: %v\n", err)
+		fmt.Printf("storage disabled: %v\n", err)
+	} else {
+		fmt.Printf("file storage provider: %s\n", storage.Provider())
 	}
 
 	// Gemini client for chat RAG. Two LLMs (DROID.md): LLM-1 generative
@@ -111,14 +123,14 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	// CHAT MODULE (threshold/timeout dari settings ter-cache Redis via
 	// middleware, bukan lagi pembacaan system_settings per request).
 	chatRepository := chat.NewChatRepository(config.DB)
-	chatUseCase := chat.NewChatUseCase(config.DB, config.Log, config.Validate, config.Config, chatRepository, config.Redis, geminiClient, cloudinaryClient)
+	chatUseCase := chat.NewChatUseCase(config.DB, config.Log, config.Validate, config.Config, chatRepository, config.Redis, geminiClient, storage)
 	chatHandler := chat.NewChatHandler(chatUseCase)
 
 	// INGEST WORKER (merged cilo-worker, DROID.md: background process inside
 	// cilo-api). The loop consumes chatbot:worker:ingest from Redis — jobs are pushed
 	// by the fullstack cilo-admin (document ingest/delete + faq_embed); the
 	// counters are mirrored to Redis (chatbot:worker:*) for the admin dashboard.
-	ingestService := ingest.NewService(config.DB, config.Log, geminiClient, cloudinaryClient, config.Redis)
+	ingestService := ingest.NewService(config.DB, config.Log, geminiClient, storage, config.Redis)
 
 	// DROID.md fix-list "takeout seed-nya (tanpa menghapus datanya)": the
 	// boot-time knowledge-base seed is TAKEN OUT — no categories, documents,

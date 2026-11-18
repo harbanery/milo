@@ -11,6 +11,9 @@ import (
 	"github.com/cloudinary/cloudinary-go/v2/asset"
 )
 
+// Cloudinary folder prefixes stay "cilo/*" (DROID.md fix-list minio: only
+// MinIO uses the new "chatbot/*" folders; existing Cloudinary assets and
+// future Cloudinary uploads keep the cilo/* layout).
 const documentFolder = "cilo/documents"
 const chatImageFolder = "cilo/chat-images"
 

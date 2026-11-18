@@ -19,8 +19,18 @@ Monorepo ini berisi 3 aplikasi yang masing-masing punya `Dockerfile` sendiri
 - Satu database **PostgreSQL dengan ekstensi pgvector** yang bisa diakses dari VPS
   (mis. database yang sudah kamu punya, atau lihat langkah 1a).
 - Satu instance **Redis**.
-- Akun Cloudinary (dapat `CLOUDINARY_URL`) dan API key Google AI Studio / Google Cloud
-  untuk Gemini (dapat `GEMINI_API_KEY`).
+- Akun Cloudinary (dapat `CLOUDINARY_URL`) **atau** server MinIO/S3-compatible
+  (mendapat `MINIO_ENDPOINT/ACCESS_KEY/SECRET_KEY/BUCKET` — fix-list DROID.md),
+  dan API key Google AI Studio / Google Cloud untuk Gemini (dapat `GEMINI_API_KEY`).
+
+> **Penyimpanan file (fix-list DROID.md "minio")**: Cloudinary dipakai bila
+> `CLOUDINARY_URL` terisi (folder `cilo/*`); MinIO menjadi penyedia bila
+> `CLOUDINARY_URL` kosong dan data `MINIO_*` terisi — folder `chatbot/documents`
+> & `chatbot/chat-images` (keduanya kosong = upload dokumen/gambar dinonaktifkan).
+> Baris lama tetap dihapus/diunduh sesuai URL-nya, jadi berpindah penyedia
+> tidak mengorbankan file yang sudah ada. Objek MinIO disimpan sebagai referensi
+> permanen `minio://<bucket>/<key>` di database; URL unduhan di-presign singkat
+> saat dibutuhkan (worker ingest, riwayat chat).
 
 > Catatan penting: `cilo-api` menjalankan migrasi (AutoMigrate) saat boot:
 > membuat schema `cilo`, **14 tabel** sesuai DROID.md, lalu memastikan baris
@@ -117,6 +127,11 @@ SSO_DEV_MODE=true
 SSO_BASE_URL=
 SSO_API_KEY=
 CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>
+MINIO_ENDPOINT=                                # opsional: fallback S3-compatible bila CLOUDINARY_URL kosong
+MINIO_ACCESS_KEY=
+MINIO_SECRET_KEY=
+MINIO_BUCKET=
+MINIO_SSL=false                                # true bila endpoint MinIO memakai TLS
 GEMINI_API_KEY=<api-key-google>              # LLM-1 (generatif, menjawab)
 GEMINI_MODEL=gemini-flash-lite-latest        # LLM-1 (generatif); pakai alias -latest
 GEMINI_EMBEDDING_API_KEY=                    # LLM-2 (embedding, mencari); kosong = pakai GEMINI_API_KEY
@@ -184,6 +199,11 @@ Login admin awal: cukup email `ADMIN_EMAIL` di `https://admin.domainmu.com`
 DATABASE_URL=postgresql://user:pass@host:5432/cilo    # sama dengan cilo-api
 REDIS_URL=redis://default:pass@host:6379/0            # sama dengan cilo-api
 CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>
+MINIO_ENDPOINT=                                # fallback S3-compatible bila CLOUDINARY_URL kosong
+MINIO_ACCESS_KEY=
+MINIO_SECRET_KEY=
+MINIO_BUCKET=                                  # bucket-nya dibuat manual di server MinIO
+MINIO_SSL=false
 ADMIN_EMAIL=admin@cilo.id                            # sama dengan cilo-api
 JWT_SECRET=<random-string-panjang>                   # WAJIB sama dengan cilo-api (HS256)
 JWT_TTL_HOURS=24
@@ -342,4 +362,4 @@ browser. Endpoint `/api/v1/logs` di kedua FE dibatasi (≤50 event/request,
 | cilo-admin: `POST https://…/api/v1/logs 404 (Not Found)` di console browser                                                                               | Deployment cilo-admin masih versi lama (endpoint log client ditambahkan belakangan). Klik **Redeploy** di Dokploy agar image di-build ulang dengan route `/api/v1/logs`. Log console client tetap muncul walau 404 (pengiriman best-effort).                                                                                                                                                                                                                                                          |
 | `GET https://static.cloudflareinsights.com/beacon.min.js … net::ERR_BLOCKED_BY_CLIENT`                                                                    | Bukan error aplikasi: skrip analitik Cloudflare (injected otomatis oleh jaringan/CDN) diblokir ekstensi pemblokir iklan di browser Anda. Aman diabaikan; tidak memengaruhi cilo-admin/portal.                                                                                                                                                                                                                                                                                                         |
 | Chat error 500 pada pertanyaan pertama                                                                                                                    | `GEMINI_API_KEY` salah/kadaluarsa (lihat log cilo-api).                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Upload dokumen gagal                                                                                                                                      | `CLOUDINARY_URL` salah format `cloudinary://key:secret@name`.                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Upload dokumen gagal                                                                                                                                      | `CLOUDINARY_URL` salah format `cloudinary://key:secret@name`; bila memakai MinIO: cek `MINIO_ENDPOINT/ACCESS_KEY/SECRET_KEY/BUCKET` terisi lengkap, bucket ada, dan `MINIO_SSL` sesuai (port 9000 biasanya `false`). Ingat prioritas: `CLOUDINARY_URL` terisi = Cloudinary yang dipakai walau `MINIO_*` juga terisi.                                   |

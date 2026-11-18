@@ -1,0 +1,104 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Length 1617 >>
+stream
+BT
+/F1 11 Tf
+13 TL
+50 790 Td
+(PANDUAN CTOD: LAPORAN DAN PEMANFAATAN DATA) Tj T*
+0 Tj T*
+(Pusat Pengendalian Operasi - PT KAI Commuter. Dokumen kedua rangkaian panduan CTOD \(Commuter) Tj T*
+(Train Operation Data\).) Tj T*
+0 Tj T*
+(BAB I. LAPORAN RUTIN) Tj T*
+0 Tj T*
+(Pasal 1. Laporan harian CTOD memuat realisasi perjalanan setiap rangkaian, jumlah penumpang,) Tj T*
+(ketepatan waktu keberangkatan dan kedatangan, serta catatan insiden dan gangguan operasi) Tj T*
+(sepanjang hari berjalan. Laporan harian otomatis tersusun pukul 23.59 WIB dan dapat diakses) Tj T*
+(pegawai pada hari berikutnya.) Tj T*
+0 Tj T*
+(Pasal 2. Laporan pekanan CTOD merangkum tren ketepatan waktu 7 \(tujuh\) hari terakhir,) Tj T*
+(gangguan yang paling sering terjadi beserta lokasi kritisnya, dan ketersediaan armada.) Tj T*
+(Laporan pekanan menjadi dasar rapat evaluasi operasional stasiun setiap Senin pagi.) Tj T*
+0 Tj T*
+(Pasal 3. Laporan bulanan CTOD menyajikan indikator kinerja utama layanan: pencapaian) Tj T*
+(ketepatan waktu, reliabilitas armada, volume penumpang dibanding kapasitas, dan rekapitulasi) Tj T*
+(insiden. Laporan bulanan diterbitkan paling lambat tanggal 5 bulan berikutnya dan menjadi) Tj T*
+(lampiran evaluasi direksi.) Tj T*
+0 Tj T*
+(BAB II. PEMANFAATAN DATA) Tj T*
+0 Tj T*
+(Pasal 4. Data CTOD digunakan untuk evaluasi kinerja layanan, penyusunan grafik perjalanan) Tj T*
+(kereta baru, perencanaan kebutuhan armada dan rangkaian cadangan, serta analisis akar) Tj T*
+(masalah gangguan berulang. Setiap unit pengguna bertanggung jawab mencantumkan sumber data) Tj T*
+(CTOD pada setiap produk analisisnya.) Tj T*
+ET
+
+endstream
+endobj
+7 0 obj
+<< /Length 1567 >>
+stream
+BT
+/F1 11 Tf
+13 TL
+50 790 Td
+(Pasal 5. Pegawai mengakses laporan CTOD melalui portal internal sesuai hak akses jabatan) Tj T*
+(masing-masing. Pegawai stasiun dapat melihat data wilayahnya, pegawai pusat pengendalian) Tj T*
+(operasi dapat melihat data nasional, sedangkan manajemen dapat melihat seluruh data beserta) Tj T*
+(indikator kinerja utamanya.) Tj T*
+0 Tj T*
+(BAB III. TATA KELOLA DATA) Tj T*
+0 Tj T*
+(Pasal 6. Permintaan data CTOD di luar laporan rutin, termasuk data mentah per kejadian atau) Tj T*
+(rekaman historis lebih dari 3 \(tiga\) bulan, diajukan tertulis ke pengelola CTOD di Pusat) Tj T*
+(Pengendalian Operasi dengan menjelaskan tujuan penggunaan. Permintaan diproses paling lambat) Tj T*
+(5 \(lima\) hari kerja.) Tj T*
+0 Tj T*
+(Pasal 7. Data CTOD bersifat internal. Pegawai dilarang menyebarluaskan data operasi,) Tj T*
+(statistik penumpang, atau catatan insiden kepada pihak luar perusahaan tanpa persetujuan) Tj T*
+(tertulis pimpinan. Pelanggaran ketentuan kerahasiaan ini dikenakan sanksi disiplin sesuai) Tj T*
+(peraturan perusahaan.) Tj T*
+0 Tj T*
+(Pasal 8. Kualitas data CTOD dijaga melalui validasi otomatis pada saat perekaman dan koreksi) Tj T*
+(manual oleh petugas pusat pengendalian operasi paling lambat 1 \(satu\) hari setelah kejadian.) Tj T*
+(Pegawai yang menemukan ketidaksesuaian data wajib melaporkannya melalui kanal laporan mutu) Tj T*
+(data pada portal internal.) Tj T*
+0 Tj T*
+(Hubungi Pusat Pengendalian Operasi untuk bantuan lebih lanjut pada jam layanan Senin sampai) Tj T*
+(Jumat pukul 08.00 sampai 17.00 WIB.) Tj T*
+ET
+
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000247 00000 n 
+0000000373 00000 n 
+0000000470 00000 n 
+0000002139 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+3758
+%%EOF

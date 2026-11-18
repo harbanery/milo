@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/cilo-chatbot/cilo-api/app/ingest"
@@ -188,9 +189,17 @@ func main() {
 	// (e.g. an older Dokploy deployment sharing this Redis/DB) keeps winning
 	// the queue race and failing jobs with the old batch-embed code.
 	if len(os.Args) > 1 && os.Args[1] == "-reindex-local" {
-		cloudinary, err := helper.NewCloudinaryClient(os.Getenv("CLOUDINARY_URL"))
+		minioSSL := strings.EqualFold(strings.TrimSpace(os.Getenv("MINIO_SSL")), "true")
+		storage, err := helper.NewStorage(
+			os.Getenv("CLOUDINARY_URL"),
+			os.Getenv("MINIO_ENDPOINT"),
+			os.Getenv("MINIO_ACCESS_KEY"),
+			os.Getenv("MINIO_SECRET_KEY"),
+			os.Getenv("MINIO_BUCKET"),
+			minioSSL,
+		)
 		if err != nil {
-			fmt.Printf("CLOUDINARY_ERROR: %v\n", err)
+			fmt.Printf("STORAGE_ERROR: %v\n", err)
 			os.Exit(1)
 		}
 		gemini := helper.NewGeminiClient(
@@ -205,7 +214,7 @@ func main() {
 		defer rdb.Close()
 		log := logrus.New()
 		log.SetLevel(logrus.InfoLevel)
-		svc := ingest.NewService(db, log, gemini, cloudinary, rdb)
+		svc := ingest.NewService(db, log, gemini, storage, rdb)
 
 		var ids []string
 		if err := db.Raw(`SELECT id::text FROM cilo.documents WHERE deleted_at IS NULL ORDER BY created_at`).Scan(&ids).Error; err != nil {

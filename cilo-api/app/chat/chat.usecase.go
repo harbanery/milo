@@ -138,14 +138,16 @@ type ChatUseCase interface {
 }
 
 type chatUseCase struct {
-	DB         *gorm.DB
-	Log        *logrus.Logger
-	Validate   *validator.Validate
-	Config     *viper.Viper
-	Repo       ChatRepository
-	Redis      *redis.Client
-	Gemini     *helper.GeminiClient
-	Cloudinary *helper.CloudinaryClient
+	DB      *gorm.DB
+	Log     *logrus.Logger
+	Validate *validator.Validate
+	Config  *viper.Viper
+	Repo    ChatRepository
+	Redis   *redis.Client
+	Gemini  *helper.GeminiClient
+	// Storage serves chat image uploads (DROID.md fix-list minio):
+	// Cloudinary when configured, MinIO as the S3-compatible fallback.
+	Storage *helper.Storage
 }
 
 // NewChatUseCase wires the chat flow. Threshold/timeout/page_size come from
@@ -159,17 +161,17 @@ func NewChatUseCase(
 	repo ChatRepository,
 	redis *redis.Client,
 	gemini *helper.GeminiClient,
-	cloudinary *helper.CloudinaryClient,
+	storage *helper.Storage,
 ) ChatUseCase {
 	return &chatUseCase{
-		DB:         db,
-		Log:        log,
-		Validate:   validate,
-		Config:     config,
-		Repo:       repo,
-		Redis:      redis,
-		Gemini:     gemini,
-		Cloudinary: cloudinary,
+		DB:       db,
+		Log:      log,
+		Validate: validate,
+		Config:   config,
+		Repo:     repo,
+		Redis:    redis,
+		Gemini:   gemini,
+		Storage:  storage,
 	}
 }
 
@@ -519,17 +521,20 @@ func (u *chatUseCase) parseChatRequest(c *fiber.Ctx) (string, *string, *chatImag
 	return message, conversationID, &chatImage{FileName: fileHeader.Filename, Mime: mime, Data: data}, nil
 }
 
-// uploadChatImage stores the attachment in Cloudinary and returns its URL.
+// uploadChatImage stores the attachment and returns the DURABLE reference
+// for the message row: a Cloudinary secure URL or a minio:// object
+// reference (presigned fresh on every history read, DROID.md fix-list
+// minio) — the Gemini call receives the image bytes inline, not the URL.
 func (u *chatUseCase) uploadChatImage(ctx context.Context, image *chatImage) (string, error) {
-	if u.Cloudinary == nil {
+	if u.Storage == nil {
 		return "", fiber.NewError(fiber.StatusServiceUnavailable, "Penyimpanan gambar belum dikonfigurasi")
 	}
-	result, err := u.Cloudinary.UploadImage(ctx, image.FileName, bytes.NewReader(image.Data), int64(len(image.Data)))
+	storedRef, _, err := u.Storage.UploadImage(ctx, image.FileName, image.Mime, bytes.NewReader(image.Data), int64(len(image.Data)))
 	if err != nil {
 		u.Log.Errorf("failed to upload chat image: %v", err)
 		return "", fiber.NewError(fiber.StatusBadGateway, "Gagal mengunggah gambar, silakan coba lagi")
 	}
-	return result.SecureURL, nil
+	return storedRef, nil
 }
 
 // SendMessage handles POST /v1/chat and POST /v1/mobile/chat (DROID.md RAG
@@ -2744,11 +2749,16 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		if feedback, rated := feedbacks[message.ID]; rated {
 			messageFeedback = &feedback.Rating
 		}
+		// DROID.md fix-list minio: minio:// image references are presigned
+		// fresh per read so chat history outlives any URL lease; Cloudinary
+		// references are permanent and pass through unchanged. An empty
+		// result simply hides the image (never renders a dead URL).
+		messageImageURL := u.Storage.ResolveImageURL(c.Context(), message.ImageURL)
 		items = append(items, MessageItem{
 			ID:         message.ID,
 			Sender:     message.Sender,
 			Text:       message.Text,
-			ImageURL:   message.ImageURL,
+			ImageURL:   messageImageURL,
 			Source:     message.Source,
 			Confidence: message.Confidence,
 			Unanswered: message.Unanswered,

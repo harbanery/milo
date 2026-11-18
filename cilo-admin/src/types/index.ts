@@ -67,9 +67,9 @@ export interface DocumentItem {
   version: string;
   description: string;
   file_name: string;
-  /** Cloudinary public_id (S3 key equivalent). */
+  /** Storage object key: Cloudinary public_id or MinIO object key. */
   s3_key: string;
-  /** Cloudinary secure download URL. */
+  /** Download URL: Cloudinary secure URL or durable minio:// reference. */
   file_url: string;
   mime_type: string;
   size_bytes: number;

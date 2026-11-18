@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/server/auth";
 import { recordAudit } from "@/server/audit";
 import * as documents from "@/server/db/documents";
-import { cloudinaryResourceType, destroyAsset } from "@/server/cloudinary";
+import { destroyDocumentAsset } from "@/server/storage";
 import { guard, ok, requestIP } from "@/server/http";
 import { query } from "@/server/pool";
 import type { DocumentItem } from "@/types";
@@ -82,8 +82,8 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/documen
   });
 }
 
-// DELETE /api/v1/admin/documents/:id — removes the Cloudinary asset, the
-// chunks and (soft) the row.
+// DELETE /api/v1/admin/documents/:id — removes the stored asset (Cloudinary
+// or MinIO, following the row's file_url), the chunks and (soft) the row.
 export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/documents/[id]">): Promise<NextResponse> {
   return guard(req, async () => {
     const auth = requireAdmin(req);
@@ -103,11 +103,11 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/docu
     if (document.s3_key) {
       const extension = (document.file_name.split(".").pop() ?? "").toLowerCase();
       try {
-        await destroyAsset(document.s3_key, cloudinaryResourceType(extension));
+        await destroyDocumentAsset(document.file_url, document.s3_key, extension);
       } catch (err) {
-        console.error("[documents] cloudinary destroy failed:", err);
+        console.error("[documents] storage destroy failed:", err);
         return NextResponse.json(
-          { success: false, message: "Gagal menghapus file dari Cloudinary" },
+          { success: false, message: "Gagal menghapus file dari penyimpanan" },
           { status: 500 }
         );
       }
