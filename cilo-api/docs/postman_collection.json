@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Cilo API",
-    "description": "Koleksi Postman untuk Cilo API (chatbot HR RAG, skema 14 tabel DROID.md).\n\nCara pakai:\n1. Set variabel `base_url` (default http://localhost:3081).\n2. Jalankan request \"Login Admin\" — token otomatis tersimpan ke `admin_token`.\n3. Jalankan \"Login SSO (dev)\" — token otomatis tersimpan ke `user_token`.\n4. Semua request lain otomatis memakai token yang tersimpan.\n5. Folder Mobile: isi `mobile_token` dengan token eksternal C-Office (body {fullname, email, nik, userRole}) atau pakai `user_token` (ganti nilai bearer di request).\n\nCatatan: respons chat mengirim `data.bubbles[]` (type: text | quick_chats | contact) yang dirender klien sebagai gelembung terpisah. Endpoint kirim pesan tersedia di `POST /v1/chat/messages` (kontrak DROID.md) dan alias `POST /v1/chat/`.\n\nSpesifikasi OpenAPI/Swagger: GET {{base_url}}/swagger (UI) dan {{base_url}}/swagger.json.\n\nSejak fullstack split (DROID.md), seluruh endpoint admin dijalankan oleh server cilo-admin sendiri (prefix /api/v1, mis. POST {{admin_base}}/api/v1/auth/admin/login) — bukan lagi oleh cilo-api.",
+    "description": "Koleksi Postman untuk Cilo API (chatbot HR RAG, skema 14 tabel DROID.md).\n\nCara pakai:\n1. Set variabel `base_url` (default http://localhost:3081).\n2. Jalankan request \"Login SSO (dev)\" — token otomatis tersimpan ke `user_token`.\n3. Semua request lain otomatis memakai token yang tersimpan.\n4. Folder Mobile: isi `mobile_token` dengan token eksternal C-Office (body {fullname, email, nik, userRole}) atau pakai `user_token` (ganti nilai bearer di request).\n\nCatatan: respons chat mengirim `data.bubbles[]` (type: text | quick_chats | quick_chat_groups | contact) yang dirender klien sebagai gelembung terpisah. Endpoint kirim pesan tersedia di `POST /v1/chat/messages` (kontrak DROID.md) dan alias `POST /v1/chat/`.\n\nSpesifikasi OpenAPI/Swagger: GET {{base_url}}/swagger (UI) dan {{base_url}}/swagger.json.\n\nSejak fullstack split (DROID.md), seluruh endpoint admin dijalankan oleh server cilo-admin sendiri (prefix /api/v1, mis. POST {{admin_base}}/api/v1/auth/admin/login) — bukan lagi oleh cilo-api.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -10,32 +10,14 @@
       "value": "http://localhost:3081"
     },
     {
-      "key": "admin_token",
-      "value": ""
-    },
-    {
       "key": "user_token",
       "value": ""
     },
     {
       "key": "mobile_token",
       "value": ""
-    },
-    {
-      "key": "admin_email",
-      "value": "admin@cilo.id"
     }
   ],
-  "auth": {
-    "type": "bearer",
-    "bearer": [
-      {
-        "key": "token",
-        "value": "{{admin_token}}",
-        "type": "string"
-      }
-    ]
-  },
   "item": [
     {
       "name": "Config",
@@ -197,7 +179,7 @@
               "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Bagaimana prosedur pengajuan klaim kesehatan?\"\n}"
             },
             "url": "{{base_url}}/v1/chat/messages",
-            "description": "Kontrak DROID.md. conversation_id null = sesi baru. Respons data.bubbles[] dirender klien sebagai gelembung terpisah (text / quick_chats / contact)."
+            "description": "Kontrak DROID.md. conversation_id null = sesi baru. Respons data.bubbles[] dirender klien sebagai gelembung terpisah (text / quick_chats / quick_chat_groups / contact)."
           }
         },
         {
@@ -340,7 +322,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations?page=1",
-            "description": "Terpaginasi untuk infinite scroll (api-mobile.md): param page (per_page kini dari system_settings, cache Redis), data = {conversations: [...], meta: {total, per_page, page, last_page}}. Fix-list riwayat: title = kategori yang sedang dibahas (kategori sitasi terakhir; di luar konteks → \"Umum\"), message = pembahasan awal — label LLM-1 / pertanyaan pertama, bukan nama kategori."
+            "description": "Terpaginasi untuk infinite scroll (api-mobile.md): param page (page_size kini dari system_settings, cache Redis), data = {conversations: [...], meta: {page, page_size, total, total_pages}}. Fix-list riwayat: title = kategori yang sedang dibahas (kategori sitasi terakhir; di luar konteks → \"Umum\"), message = pembahasan awal — label LLM-1 / pertanyaan pertama, bukan nama kategori."
           }
         },
         {
@@ -652,7 +634,7 @@
               "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Berapa sisa cuti saya tahun ini?\"\n}"
             },
             "url": "{{base_url}}/api/v1/mobile/chatbot/chat",
-            "description": "Kirim pesan teks (api-mobile.md §2). conversation_id null/kosong = sesi baru otomatis. Multipart/form-data untuk gambar: field image (jpg/png/webp maks 5MB) + message opsional + conversation_id opsional."
+            "description": "Kirim pesan teks (api-mobile.md §2). conversation_id null/kosong = sesi baru otomatis. Multipart/form-data untuk gambar: field image (jpg/png/webp maks 5MB) + message opsional + conversation_id opsional. Kegagalan LLM (502/timeout Gemini) TIDAK menggagalkan request — dijawab fallback 200 (apology + quick chat groups + kartu kontak, fix-list DROID.md); 502 hanya untuk gagal unggah gambar."
           },
           "response": [
             {
@@ -747,11 +729,11 @@
               "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal mengunggah gambar, silakan coba lagi\",\n  \"data\": []\n}"
             },
             {
-              "name": "502 — Gagal menghasilkan jawaban",
-              "code": 502,
-              "status": "Bad Gateway",
+              "name": "400 — Gagal membaca gambar",
+              "code": 400,
+              "status": "Bad Request",
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal menghasilkan jawaban, silakan coba lagi\",\n  \"data\": []\n}"
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Gagal membaca gambar\",\n  \"data\": []\n}"
             },
             {
               "name": "503 — Penyimpanan gambar belum dikonfigurasi",
@@ -820,7 +802,7 @@
               "code": 200,
               "status": "OK",
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Fetched conversations\",\n  \"data\": {\n    \"conversations\": [\n      {\n        \"id\": 42,\n        \"code\": \"CHAT-20260115-0001\",\n        \"title\": \"Cuti\",\n        \"message\": \"Berapa sisa cuti saya tahun ini?\",\n        \"status\": \"TERJAWAB\",\n        \"last_message_at\": \"2026-11-15T09:30:00Z\",\n        \"message_count\": 4\n      }\n    ],\n    \"meta\": {\n      \"page\": 1,\n      \"page_size\": 10,\n      \"total\": 25,\n      \"total_pages\": 3\n    }\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Fetched conversations\",\n  \"data\": {\n    \"conversations\": [\n      {\n        \"id\": 42,\n        \"code\": \"CB-00042\",\n        \"title\": \"Cuti\",\n        \"message\": \"Berapa sisa cuti saya tahun ini?\",\n        \"status\": \"TERJAWAB\",\n        \"last_message_at\": \"2026-11-15T09:30:00Z\",\n        \"message_count\": 4\n      }\n    ],\n    \"meta\": {\n      \"page\": 1,\n      \"page_size\": 10,\n      \"total\": 25,\n      \"total_pages\": 3\n    }\n  }\n}"
             },
             {
               "name": "401 — Token tidak ditemukan",
@@ -861,7 +843,7 @@
               "code": 200,
               "status": "OK",
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Fetched conversation\",\n  \"data\": {\n    \"conversation\": {\n      \"id\": 42,\n      \"code\": \"CHAT-20260115-0001\",\n      \"user_id\": 7,\n      \"user\": null,\n      \"category_id\": 2,\n      \"category\": null,\n      \"status\": \"TERJAWAB\",\n      \"total_messages\": 4,\n      \"topic\": \"Berapa sisa cuti saya tahun ini?\",\n      \"started_at\": \"2026-11-15T09:29:00Z\",\n      \"ended_at\": null,\n      \"created_at\": \"2026-11-15T09:29:00Z\"\n    },\n    \"messages\": [\n      {\n        \"id\": 0,\n        \"sender\": \"BOT\",\n        \"text\": \"Halo, Arif! 👋\",\n        \"source\": \"\",\n        \"confidence\": 0,\n        \"unanswered\": false,\n        \"cache_hit\": false,\n        \"created_at\": \"2026-11-15T09:29:00Z\",\n        \"is_welcome\": true,\n        \"bubbles\": [\n          { \"type\": \"text\", \"text\": \"Halo, Arif! 👋\" },\n          { \"type\": \"text\", \"text\": \"Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊\" }\n        ],\n        \"citations\": []\n      }\n    ],\n    \"meta\": {\n      \"page\": 1,\n      \"page_size\": 10,\n      \"total\": 4,\n      \"total_pages\": 1\n    }\n  }\n}"
+              "body": "{\n  \"status\": \"success\",\n  \"message\": \"Fetched conversation\",\n  \"data\": {\n    \"conversation\": {\n      \"id\": 42,\n      \"code\": \"CB-00042\",\n      \"nik\": \"1990\",\n      \"user_name\": \"ARIF RACHMAN\",\n      \"category_id\": 2,\n      \"category\": null,\n      \"status\": \"TERJAWAB\",\n      \"total_messages\": 4,\n      \"topic\": \"Berapa sisa cuti saya tahun ini?\",\n      \"started_at\": \"2026-11-15T09:29:00Z\",\n      \"ended_at\": null,\n      \"created_at\": \"2026-11-15T09:29:00Z\"\n    },\n    \"messages\": [\n      {\n        \"id\": 0,\n        \"sender\": \"BOT\",\n        \"text\": \"Halo, Arif! 👋\",\n        \"source\": \"\",\n        \"confidence\": 0,\n        \"unanswered\": false,\n        \"cache_hit\": false,\n        \"created_at\": \"2026-11-15T09:29:00Z\",\n        \"is_welcome\": true,\n        \"bubbles\": [\n          { \"type\": \"text\", \"text\": \"Halo, Arif! 👋\" },\n          { \"type\": \"text\", \"text\": \"Aku Cilo, asisten kepegawaianmu. Ada yang bisa aku bantu seputar kepegawaian hari ini? Kamu juga bisa kirim foto atau dokumen ya! 😊\" }\n        ],\n        \"citations\": []\n      }\n    ],\n    \"meta\": {\n      \"page\": 1,\n      \"page_size\": 10,\n      \"total\": 4,\n      \"total_pages\": 1\n    }\n  }\n}"
             },
             {
               "name": "400 — ID percakapan tidak valid",
@@ -1005,6 +987,13 @@
               "status": "Bad Request",
               "_postman_previewlanguage": "json",
               "body": "{\n  \"status\": \"error\",\n  \"message\": \"Hanya jawaban asisten yang boleh dinilai\",\n  \"data\": []\n}"
+            },
+            {
+              "name": "400 — Jawaban yang tidak terjawab tidak dapat dinilai",
+              "code": 400,
+              "status": "Bad Request",
+              "_postman_previewlanguage": "json",
+              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Jawaban yang tidak terjawab tidak dapat dinilai\",\n  \"data\": []\n}"
             },
             {
               "name": "404 — Pesan tidak ditemukan",

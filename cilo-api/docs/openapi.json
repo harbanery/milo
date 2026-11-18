@@ -57,7 +57,7 @@
           "type": "integer",
           "default": 1
         },
-        "description": "Halaman (1-based). page_size TIDAK lagi param: baris per halaman diambil dari system_settings (dikenakan cache Redis) — lihat PUT /v1/admin/settings."
+        "description": "Halaman (1-based). page_size TIDAK lagi param: baris per halaman diambil dari system_settings (dikenakan cache Redis) — diubah dari halaman Pengaturan cilo-admin (fullstack) yang menulis tabel system_settings langsung."
       },
       "id": {
         "name": "id",
@@ -131,7 +131,7 @@
           },
           "role": {
             "type": "string",
-            "example": "user"
+            "example": "EMPLOYEE"
           }
         }
       },
@@ -257,6 +257,32 @@
           }
         }
       },
+      "ContactCard": {
+        "type": "object",
+        "description": "Kartu kontak SDM/HR pada respons chat (chat.ContactCardData) — BERBEDA dari schema Contact (baris categories yang ditampilkan GET /portal/contacts): tidak membawa id/code/color/icon.",
+        "properties": {
+          "category_name": {
+            "type": "string",
+            "example": "Kepegawaian & HR"
+          },
+          "contact_name": {
+            "type": "string",
+            "example": "Bapak Budi Santoso"
+          },
+          "phone": {
+            "type": "string",
+            "example": "0812-3456-7890"
+          },
+          "service_hours": {
+            "type": "string",
+            "example": "Senin - Jumat, 08:00 - 17:00 WIB"
+          },
+          "description": {
+            "type": "string",
+            "example": "Layanan administrasi dan konsultasi pegawai."
+          }
+        }
+      },
       "PortalConfig": {
         "type": "object",
         "properties": {
@@ -315,7 +341,7 @@
       },
       "Citation": {
         "type": "object",
-        "description": "message_citations row (metadata dibekukan saat menjawab).",
+        "description": "message_citations row (metadata dibekukan saat menjawab). document: title = judul dokumen, url = documents.file_url yang masih hidup (omitempty). faq: title = pertanyaan FAQ. Kolom position hanya ada di DB, bukan payload API.",
         "properties": {
           "source_type": {
             "type": "string",
@@ -325,7 +351,8 @@
             ]
           },
           "source_id": {
-            "type": "string"
+            "type": "string",
+            "description": "ID bigint chunk dokumen / baris FAQ (sebagai string; omitempty)"
           },
           "document_title": {
             "type": "string"
@@ -342,11 +369,16 @@
           "pasal": {
             "type": "string"
           },
+          "title": {
+            "type": "string",
+            "description": "Label chip sitasi: judul dokumen (document) atau pertanyaan FAQ (faq)"
+          },
           "snippet": {
             "type": "string"
           },
-          "position": {
-            "type": "integer"
+          "url": {
+            "type": "string",
+            "description": "URL unduh dokumen live (hanya source_type document; omitempty)"
           },
           "score": {
             "type": "number"
@@ -391,9 +423,10 @@
             "nullable": true,
             "allOf": [
               {
-                "$ref": "#/components/schemas/Contact"
+                "$ref": "#/components/schemas/ContactCard"
               }
-            ]
+            ],
+            "description": "Kartu kontak (schema ContactCard): type=contact."
           }
         }
       },
@@ -420,8 +453,16 @@
             "type": "string",
             "description": "Gabungan teks semua bubble (untuk cache/riwayat)"
           },
+          "text": {
+            "type": "string",
+            "description": "Mirror answer — nama field DROID.md §4 untuk klien Flutter sederhana"
+          },
           "answered": {
             "type": "boolean"
+          },
+          "unanswered": {
+            "type": "boolean",
+            "description": "Mirror !answered — nama field DROID.md §4"
           },
           "source": {
             "type": "string",
@@ -453,7 +494,7 @@
             "nullable": true,
             "allOf": [
               {
-                "$ref": "#/components/schemas/Contact"
+                "$ref": "#/components/schemas/ContactCard"
               }
             ]
           },
@@ -503,6 +544,7 @@
       },
       "Conversation": {
         "type": "object",
+        "description": "entity.Conversation pada data.conversation detail percakapan.",
         "properties": {
           "id": {
             "type": "integer",
@@ -512,31 +554,29 @@
             "type": "string",
             "example": "CB-00001"
           },
-          "user_id": {
-            "type": "integer",
-            "format": "int64",
-            "deprecated": true,
-            "description": "Dihapus (fix-list DROID.md: user_id diganti nik)."
-          },
           "nik": {
             "type": "string",
             "example": "1990",
-            "description": "NIK pegawai dari bypass token JWT (bukan dari tabel users)."
+            "description": "NIK pegawai dari bypass token JWT (bukan dari tabel users; user_id lama sudah diganti nik)."
           },
           "user_name": {
             "type": "string",
             "nullable": true,
             "description": "Snapshot nama pegawai saat percakapan dibuat (tampilan admin & replay welcome)."
           },
-          "user_nik": {
-            "type": "string",
-            "nullable": true,
-            "description": "Alias nik untuk UI admin."
-          },
           "category_id": {
             "type": "integer",
             "format": "int64",
             "nullable": true
+          },
+          "category": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Contact"
+              }
+            ],
+            "description": "Objek kategori pengetahuan (omitempty — null bila belum ada)."
           },
           "status": {
             "type": "string",
@@ -548,6 +588,10 @@
           },
           "total_messages": {
             "type": "integer"
+          },
+          "topic": {
+            "type": "string",
+            "description": "Label pembahasan awal buatan LLM-1 (menjadi message riwayat; kosong bila belum dibuat)."
           },
           "started_at": {
             "type": "string",
@@ -567,14 +611,12 @@
       },
       "Message": {
         "type": "object",
+        "description": "chat.MessageItem — satu pesan pada transkrip detail percakapan (BUKAN baris DB: kolom internal seperti quick_chat_id/faq_id/api_call/latency_ms/tokens tidak diekspos API).",
         "properties": {
           "id": {
             "type": "integer",
-            "format": "int64"
-          },
-          "conversation_id": {
-            "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "0 pada baris welcome sintetis"
           },
           "sender": {
             "type": "string",
@@ -588,7 +630,7 @@
           },
           "image_url": {
             "type": "string",
-            "description": "URL Cloudinary lampiran gambar pesan USER (DROID.md chat upload image); kosong untuk pesan teks"
+            "description": "URL Cloudinary lampiran gambar pesan USER (DROID.md chat upload image); omitempty — kosong untuk pesan teks"
           },
           "source": {
             "type": "string",
@@ -602,16 +644,6 @@
             ],
             "description": "Hanya pesan BOT; kosong untuk pesan USER"
           },
-          "quick_chat_id": {
-            "type": "integer",
-            "format": "int64",
-            "nullable": true
-          },
-          "faq_id": {
-            "type": "integer",
-            "format": "int64",
-            "nullable": true
-          },
           "confidence": {
             "type": "number",
             "format": "double"
@@ -622,37 +654,32 @@
           "cache_hit": {
             "type": "boolean"
           },
-          "api_call": {
-            "type": "boolean"
-          },
-          "error": {
-            "type": "boolean"
-          },
-          "error_message": {
-            "type": "string"
-          },
-          "latency_ms": {
-            "type": "integer"
-          },
-          "tokens_in": {
-            "type": "integer"
-          },
-          "tokens_out": {
-            "type": "integer"
-          },
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "is_welcome": {
+            "type": "boolean",
+            "description": "True pada baris welcome sintetis yang disisipkan saat window menjangkau pesan tersimpan pertama (DROID.md conversations item 2); id-nya 0 dan tidak dipakai sebagai kursor last_message_id."
+          },
+          "bubbles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bubble"
+            },
+            "description": "Rekonstruksi bubble pesan (welcome, quick-chat hint, blok chips)."
           },
           "citations": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Citation"
-            }
+            },
+            "description": "Sitasi jawaban BOT; selalu [] untuk jawaban unanswered (fallback)."
           },
-          "is_welcome": {
+          "feedback": {
             "type": "boolean",
-            "description": "True pada baris welcome sintetis yang disisipkan saat window menjangkau pesan tersimpan pertama (DROID.md conversations item 2); id-nya 0 dan tidak dipakai sebagai kursor last_message_id."
+            "nullable": true,
+            "description": "Rating puas/tidak-puas tersimpan untuk pesan BOT ini (omitempty — null bila belum dinilai; false tetap terisi agar prompt feedback tidak muncul lagi)."
           }
         }
       },
@@ -809,7 +836,7 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Login/SSO user portal (dev: name+email)",
+        "summary": "Login/SSO user portal (dev: name+email+nik)",
         "requestBody": {
           "required": true,
           "content": {
@@ -1031,9 +1058,7 @@
                     "description": "jpg/png/webp, maksimal 5MB"
                   }
                 },
-                "required": [
-                  "image"
-                ]
+                "description": "message atau image — salah satunya wajib ada (form-data teks tanpa gambar juga diterima; keduanya kosong → 400 Pesan tidak boleh kosong)."
               }
             }
           }
@@ -1059,7 +1084,7 @@
             }
           },
           "502": {
-            "description": "Gagal menghasilkan jawaban (LLM)"
+            "description": "Gagal mengunggah gambar ke Cloudinary (pesannya: \"Gagal mengunggah gambar, silakan coba lagi\"). Kegagalan LLM teks/gambar TIDAK lagi 502 — dijawab fallback 200 (fix-list DROID.md)."
           }
         }
       }
@@ -1102,7 +1127,7 @@
             }
           },
           "502": {
-            "description": "Gagal menghasilkan jawaban (LLM)"
+            "description": "Gagal mengunggah gambar ke Cloudinary (pesannya: \"Gagal mengunggah gambar, silakan coba lagi\"). Kegagalan LLM teks/gambar TIDAK lagi 502 — dijawab fallback 200 (fix-list DROID.md)."
           }
         }
       }
@@ -1146,7 +1171,7 @@
             }
           },
           "400": {
-            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, atau pesan bukan jawaban BOT"
+            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, pesan bukan jawaban BOT, atau jawaban tidak terjawab (fallback/penolakan LLM tidak dapat dinilai)"
           },
           "404": {
             "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"
@@ -1334,9 +1359,7 @@
                     "format": "binary"
                   }
                 },
-                "required": [
-                  "image"
-                ]
+                "description": "message atau image — salah satunya wajib ada (form-data teks tanpa gambar juga diterima; keduanya kosong → 400 Pesan tidak boleh kosong)."
               }
             }
           }
@@ -1358,7 +1381,7 @@
             }
           },
           "502": {
-            "description": "Gagal menghasilkan jawaban (LLM)"
+            "description": "Gagal mengunggah gambar ke Cloudinary (pesannya: \"Gagal mengunggah gambar, silakan coba lagi\"). Kegagalan LLM teks/gambar TIDAK lagi 502 — dijawab fallback 200 (fix-list DROID.md)."
           }
         }
       }
@@ -1402,7 +1425,7 @@
             }
           },
           "400": {
-            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, atau pesan bukan jawaban BOT"
+            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, pesan bukan jawaban BOT, atau jawaban tidak terjawab (fallback/penolakan LLM tidak dapat dinilai)"
           },
           "404": {
             "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"
@@ -1689,9 +1712,7 @@
                     "format": "binary"
                   }
                 },
-                "required": [
-                  "image"
-                ]
+                "description": "message atau image — salah satunya wajib ada (form-data teks tanpa gambar juga diterima; keduanya kosong → 400 Pesan tidak boleh kosong)."
               }
             }
           }
@@ -1760,6 +1781,13 @@
                     "value": {
                       "status": "error",
                       "message": "File gambar kosong",
+                      "data": []
+                    }
+                  },
+                  "gagal membaca gambar": {
+                    "value": {
+                      "status": "error",
+                      "message": "Gagal membaca gambar",
                       "data": []
                     }
                   },
@@ -1846,7 +1874,7 @@
             }
           },
           "502": {
-            "description": "Unggah gambar / pembuatan jawaban gagal",
+            "description": "Unggah gambar ke Cloudinary gagal (kegagalan LLM teks/gambar dijawab fallback 200, bukan 502)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1857,13 +1885,6 @@
                     "value": {
                       "status": "error",
                       "message": "Gagal mengunggah gambar, silakan coba lagi",
-                      "data": []
-                    }
-                  },
-                  "jawaban gagal": {
-                    "value": {
-                      "status": "error",
-                      "message": "Gagal menghasilkan jawaban, silakan coba lagi",
                       "data": []
                     }
                   }
@@ -1949,7 +1970,7 @@
                       "status": "success",
                       "message": "Feedback berhasil disimpan",
                       "data": {
-                        "message_id": "128",
+                        "message_id": 128,
                         "rating": true,
                         "note": "Jawabannya jelas dan cepat"
                       }
@@ -1960,7 +1981,7 @@
             }
           },
           "400": {
-            "description": "Body tidak valid / message_id tidak valid / rating salah / bukan jawaban asisten",
+            "description": "Body tidak valid / message_id tidak valid / rating salah / bukan jawaban asisten / jawaban tidak terjawab (fallback tidak dapat dinilai)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1992,6 +2013,13 @@
                     "value": {
                       "status": "error",
                       "message": "Hanya jawaban asisten yang boleh dinilai",
+                      "data": []
+                    }
+                  },
+                  "jawaban tidak terjawab": {
+                    "value": {
+                      "status": "error",
+                      "message": "Jawaban yang tidak terjawab tidak dapat dinilai",
                       "data": []
                     }
                   }
@@ -2114,7 +2142,7 @@
                         "conversations": [
                           {
                             "id": "42",
-                            "code": "CHAT-20260115-0001",
+                            "code": "CB-00042",
                             "title": "Cuti",
                             "message": "Berapa sisa cuti saya tahun ini?",
                             "status": "TERJAWAB",
