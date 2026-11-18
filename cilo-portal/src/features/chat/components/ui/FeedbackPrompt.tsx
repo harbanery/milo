@@ -5,10 +5,10 @@ import { useChatStore } from "@/features/chat/store";
 
 /**
  * DROID.md fix-list: rating puas/tidak puas sebagai BOOLEAN (true/false).
- * The prompt only renders when the store armed it — an ANSWERED reply that
- * sat without any user response for over 2 minutes. Voting posts POST
- * /v1/chat/feedback; the aggregated kepuasan/ketidakpuasan shows on the
- * admin dashboard.
+ * The prompt only renders when the store armed it — a BOT reply (answered
+ * or unanswered/fallback) that sat without any user response for over 2
+ * minutes. Voting posts POST /v1/chat/feedback; the aggregated
+ * kepuasan/ketidakpuasan shows on the admin dashboard.
  */
 export function FeedbackPrompt() {
   const promptMessageId = useChatStore((state) => state.feedbackPromptMessageId);

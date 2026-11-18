@@ -957,7 +957,7 @@
               "raw": "{\n  \"message_id\": \"128\",\n  \"rating\": true,\n  \"note\": \"Jawabannya jelas dan cepat\"\n}"
             },
             "url": "{{base_url}}/api/v1/mobile/chatbot/feedback",
-            "description": "Beri rating puas/tidak puas (boolean true/false) pada jawaban asisten (api-mobile.md §3). Hanya jawaban asisten (BOT) yang terjawab boleh dinilai; vote kedua memperbarui rating (upsert per message_id)."
+            "description": "Beri rating puas/tidak puas (boolean true/false) pada jawaban asisten (api-mobile.md §3). Jawaban asisten (BOT) — terjawab MAUPUN tidak terjawab/fallback — boleh dinilai (fix-list terbaru DROID.md); vote kedua memperbarui rating (upsert per message_id)."
           },
           "response": [
             {
@@ -987,13 +987,6 @@
               "status": "Bad Request",
               "_postman_previewlanguage": "json",
               "body": "{\n  \"status\": \"error\",\n  \"message\": \"Hanya jawaban asisten yang boleh dinilai\",\n  \"data\": []\n}"
-            },
-            {
-              "name": "400 — Jawaban yang tidak terjawab tidak dapat dinilai",
-              "code": 400,
-              "status": "Bad Request",
-              "_postman_previewlanguage": "json",
-              "body": "{\n  \"status\": \"error\",\n  \"message\": \"Jawaban yang tidak terjawab tidak dapat dinilai\",\n  \"data\": []\n}"
             },
             {
               "name": "404 — Pesan tidak ditemukan",

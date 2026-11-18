@@ -1138,7 +1138,7 @@
           "Portal"
         ],
         "summary": "Nilai jawaban BOT puas/tidak puas (boolean: true | false)",
-        "description": "Fix-list DROID.md: fitur feedback. Satu baris per pesan BOT — vote kedua memperbarui rating (upsert). Agregat kepuasan tampil di dashboard admin. Hanya jawaban asisten DARI PERCAKAPAN MILIK REQUESTER yang boleh dinilai, dan hanya jawaban yang TERJAWAB (flag LLM yes / unanswered=false) — jawaban fallback/penolakan ditolak 400.",
+        "description": "Fix-list DROID.md: fitur feedback. Satu baris per pesan BOT — vote kedua memperbarui rating (upsert). Agregat kepuasan tampil di dashboard admin. Hanya jawaban asisten DARI PERCAKAPAN MILIK REQUESTER yang boleh dinilai — jawaban terjawab MAUPUN tidak terjawab/fallback sama-sama bisa dinilai (fix-list terbaru DROID.md: feedback tetap ditampilkan untuk keduanya).",
         "security": [
           {
             "userBearer": []
@@ -1171,7 +1171,7 @@
             }
           },
           "400": {
-            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, pesan bukan jawaban BOT, atau jawaban tidak terjawab (fallback/penolakan LLM tidak dapat dinilai)"
+            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, atau pesan bukan jawaban BOT"
           },
           "404": {
             "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"
@@ -1425,7 +1425,7 @@
             }
           },
           "400": {
-            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, pesan bukan jawaban BOT, atau jawaban tidak terjawab (fallback/penolakan LLM tidak dapat dinilai)"
+            "description": "Rating wajib boolean (true = puas, false = tidak puas), message_id tidak valid, atau pesan bukan jawaban BOT"
           },
           "404": {
             "description": "Pesan/percakapan tidak ditemukan (atau bukan milik requester)"
@@ -1981,7 +1981,7 @@
             }
           },
           "400": {
-            "description": "Body tidak valid / message_id tidak valid / rating salah / bukan jawaban asisten / jawaban tidak terjawab (fallback tidak dapat dinilai)",
+            "description": "Body tidak valid / message_id tidak valid / rating salah / bukan jawaban asisten",
             "content": {
               "application/json": {
                 "schema": {
@@ -2013,13 +2013,6 @@
                     "value": {
                       "status": "error",
                       "message": "Hanya jawaban asisten yang boleh dinilai",
-                      "data": []
-                    }
-                  },
-                  "jawaban tidak terjawab": {
-                    "value": {
-                      "status": "error",
-                      "message": "Jawaban yang tidak terjawab tidak dapat dinilai",
                       "data": []
                     }
                   }

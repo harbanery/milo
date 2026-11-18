@@ -11,10 +11,10 @@ import { generateId } from "@/utils/helpers";
 export const DETAIL_PAGE_SIZE = 10;
 
 /**
- * DROID.md fix-list: the feedback prompt (bermanfaat/tidak bermanfaat)
- * appears only when an ANSWERED reply sits without any further user
- * response for more than 2 minutes. Sending a new message cancels the
- * pending prompt; a fresh answered reply restarts the timer.
+ * DROID.md fix-list terbaru: the feedback prompt (bermanfaat/tidak
+ * bermanfaat) appears when a BOT reply — ANSWERED or NOT (fallback) — sits
+ * without any further user response for more than 2 minutes. Sending a new
+ * message cancels the pending prompt; a fresh BOT reply restarts the timer.
  */
 export const FEEDBACK_DELAY_MS = 120_000;
 
@@ -56,9 +56,10 @@ interface ChatState {
   /** "bottom": scroll to the newest message; "preserve": keep position. */
   anchor: "bottom" | "preserve";
   /**
-   * DROID.md fix-list: id of the answered BOT message whose feedback prompt
-   * is showing (null = hidden). The prompt appears only after the user
-   * stays silent for FEEDBACK_DELAY_MS.
+   * DROID.md fix-list terbaru: id of the BOT message (answered or
+   * unanswered/fallback) whose feedback prompt is showing (null = hidden).
+   * The prompt appears only after the user stays silent for
+   * FEEDBACK_DELAY_MS.
    */
   feedbackPromptMessageId: string | null;
   /** Already-submitted ratings (messageId -> rating boolean, DROID.md
@@ -147,10 +148,11 @@ export const useChatStore = create<ChatState>()((set, get) => ({
           },
         ],
       }));
-      // DROID.md fix-list: only ANSWERED replies arm the feedback timer —
-      // the prompt shows after 2 minutes of user silence, unless the user
-      // sends another message first.
-      if (reply.answered && !alreadyRated) {
+      // DROID.md fix-list terbaru: EVERY BOT reply arms the feedback timer
+      // (answered and unanswered/fallback alike) — the prompt shows after
+      // 2 minutes of user silence, unless the user sends another message
+      // first.
+      if (!alreadyRated) {
         const messageId = reply.message_id;
         clearFeedbackTimer();
         feedbackTimer = setTimeout(() => {

@@ -1398,7 +1398,8 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 
 	// DROID.md fix-list (flag terjawab): sama dengan jalur teks — bila
 	// LLM-1 menutup dengan [[FLAG: no]], jawaban gambar pun dihitung tidak
-	// terjawab (tanpa sitasi/kartu feedback, kontak ditawarkan).
+	// terjawab (tanpa sitasi, kontak ditawarkan; feedback tetap bisa
+	// dinilai — fix-list terbaru feedback terjawab & tidak terjawab).
 	answerText, answered := extractAnswerFlag(gen.Text)
 	gen.Text = answerText
 	if !answered {
@@ -2850,13 +2851,10 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Hanya jawaban asisten yang boleh dinilai"))).Warn("")
 		return fiber.NewError(fiber.StatusBadRequest, "Hanya jawaban asisten yang boleh dinilai")
 	}
-	// DROID.md fix-list (flag terjawab): feedback hanya tersedia untuk
-	// jawaban yang terjawab (flag yes). Jawaban fallback/penolakan LLM
-	// (unanswered) tidak bisa dinilai.
-	if message.Unanswered {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Jawaban yang tidak terjawab tidak dapat dinilai"))).Warn("")
-		return fiber.NewError(fiber.StatusBadRequest, "Jawaban yang tidak terjawab tidak dapat dinilai")
-	}
+	// DROID.md fix-list terbaru ("untuk feedback, jika baik terjawab maupun
+	// tidak terjawab chatnya lebih baik ditampilkan saja"): jawaban
+	// fallback/penolakan LLM (unanswered) juga boleh dinilai — sinyal
+	// ketidakpuasan atas fallback justru berguna bagi tim HR.
 	conversation, err := u.Repo.FindConversationByID(message.ConversationID)
 	if err != nil || conversation.NIK != requester.NIK {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
