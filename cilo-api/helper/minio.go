@@ -138,6 +138,17 @@ func (m *MinioClient) RemoveObject(ctx context.Context, objectURL string) error 
 	return nil
 }
 
+// IsBareObjectKey reports whether a stored file URL is a scheme-less MinIO
+// object key ("chatbot/documents/...") — written by MinIO-uploading builds
+// that stored the key itself instead of the minio:// reference. The worker
+// presigns such rows against the configured bucket instead of handing them
+// to http.Get (DROID.md fix-list: worker download error
+// `unsupported protocol scheme ""`).
+func IsBareObjectKey(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	return raw != "" && !strings.Contains(raw, "://") && strings.Contains(raw, "/")
+}
+
 // ParseMinioObjectURL splits "minio://<bucket>/<object-key>" into its parts.
 // The object key may itself contain slashes (chatbot/chat-images/...).
 func ParseMinioObjectURL(raw string) (bucket string, objectKey string, ok bool) {

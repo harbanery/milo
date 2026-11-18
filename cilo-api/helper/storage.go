@@ -126,9 +126,18 @@ func (s *Storage) ResolveImageURL(ctx context.Context, storedRef string) string 
 
 // ResolveDocumentURL turns a stored document file URL into a downloadable
 // URL for the ingest worker. minio:// references are presigned with a short
-// lease (documentPresignTTL); everything else (Cloudinary secure URLs) is
-// returned as-is — the worker's signed-URL fallback keeps handling those.
+// lease (documentPresignTTL); BARE object keys (no scheme, DROID.md fix-list
+// worker "unsupported protocol scheme") were stored by builds that saved the
+// key itself — they are presigned against the configured bucket; everything
+// else (Cloudinary secure URLs) is returned as-is — the worker's signed-URL
+// fallback keeps handling those.
 func (s *Storage) ResolveDocumentURL(ctx context.Context, fileURL string) (string, error) {
+	if IsBareObjectKey(fileURL) {
+		if s == nil || s.Minio == nil {
+			return "", fmt.Errorf("document file_url %q is a bare minio object key but the minio provider is not configured", fileURL)
+		}
+		fileURL = BuildMinioObjectURL(s.Minio.Bucket, fileURL)
+	}
 	if !IsMinioObjectURL(fileURL) {
 		return fileURL, nil
 	}

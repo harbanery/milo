@@ -373,14 +373,16 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 
 // downloadDocument fetches the document bytes from object storage. Rows
 // uploaded to MinIO (DROID.md fix-list minio) carry a durable minio://
-// reference which is presigned with a short lease; Cloudinary rows first
-// try the stored secure_url and, when delivery is refused with 401/403
-// (accounts requiring signed delivery URLs, or authenticated assets â€” the
-// "unexpected status 401 Unauthorized" ingest failure), retry with signed
-// delivery URLs built from the SDK credentials, first assuming a public
-// (upload) asset, then an authenticated one.
+// reference — rows written by builds that stored the BARE object key
+// ("chatbot/documents/...", the worker error `unsupported protocol scheme
+// ""`) are treated the same way — both are presigned with a short lease;
+// Cloudinary rows first try the stored secure_url and, when delivery is
+// refused with 401/403 (accounts requiring signed delivery URLs, or
+// authenticated assets â€” the "unexpected status 401 Unauthorized" ingest
+// failure), retry with signed delivery URLs built from the SDK credentials,
+// first assuming a public (upload) asset, then an authenticated one.
 func (s *Service) downloadDocument(ctx context.Context, doc *entity.Document) ([]byte, error) {
-	if helper.IsMinioObjectURL(doc.FileURL) {
+	if helper.IsMinioObjectURL(doc.FileURL) || helper.IsBareObjectKey(doc.FileURL) {
 		downloadURL, err := s.storage.ResolveDocumentURL(ctx, doc.FileURL)
 		if err != nil {
 			return nil, err

@@ -6,6 +6,10 @@ import * as documents from "@/server/db/documents";
 import { documentFolder, uploadDocument, storageLabel } from "@/server/storage";
 import { created, guard, ok, buildMeta, getPagination, requestIP } from "@/server/http";
 
+// DROID.md fix-list (db campion: id bigint, bukan uuid) — same ID shape as
+// the [id] route; category ids are plain digits, never uuid.
+const ID_RE = /^\d+$/;
+
 // GET /api/v1/admin/documents — paged knowledge-base documents.
 export async function GET(req: Request): Promise<NextResponse> {
   return guard(req, async () => {
@@ -15,7 +19,7 @@ export async function GET(req: Request): Promise<NextResponse> {
     const url = new URL(req.url);
     const { page, pageSize } = await getPagination(url);
     const categoryId = url.searchParams.get("category_id")?.trim() ?? "";
-    if (categoryId && !/^[0-9a-f-]{36}$/i.test(categoryId)) {
+    if (categoryId && !ID_RE.test(categoryId)) {
       return NextResponse.json({ success: false, message: "category_id tidak valid" }, { status: 400 });
     }
 
@@ -76,7 +80,7 @@ export async function POST(req: Request): Promise<NextResponse> {
 
     let categoryId: string | null = null;
     if (categoryParam) {
-      if (!/^[0-9a-f-]{36}$/i.test(categoryParam)) {
+      if (!ID_RE.test(categoryParam)) {
         return NextResponse.json({ success: false, message: "category_id tidak valid" }, { status: 400 });
       }
       if (!(await documents.categoryExists(categoryParam))) {

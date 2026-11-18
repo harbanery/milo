@@ -2,6 +2,7 @@ package helper
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -89,4 +90,47 @@ func TestStorageResolveURLs(t *testing.T) {
 	if _, err := storage.ResolveDocumentURL(ctx, "minio://campion/chatbot/documents/a.pdf"); err == nil {
 		t.Fatal("minio document url without a minio client must be an explicit error")
 	}
+}
+
+// DROID.md fix-list (worker minio download "unsupported protocol scheme"):
+// rows whose file_url is a BARE object key ("chatbot/documents/...", stored
+// by builds that saved the key instead of the minio:// reference) must be
+// presigned against the configured bucket — never passed to http.Get.
+func TestStoragePresignsBareObjectKeyRows(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("bare key without a minio client is an explicit error", func(t *testing.T) {
+		if _, err := (&Storage{}).ResolveDocumentURL(ctx, "chatbot/documents/uuid/MAKLUMAT.pdf"); err == nil {
+			t.Fatal("bare object key without the minio provider must fail loudly, not passthrough")
+		}
+	})
+
+	t.Run("bare key presigns against the configured bucket", func(t *testing.T) {
+		client, err := NewMinioClient("s3-dev.kci.id:9000", "access", "secret", "campion", false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		storage := &Storage{Minio: client}
+		resolved, err := storage.ResolveDocumentURL(ctx, "chatbot/documents/uuid/MAKLUMAT.pdf")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		// Presigning is local (no network): the result is a signed GET URL
+		// on the configured endpoint, bucket and object key.
+		if !strings.HasPrefix(resolved, "http://s3-dev.kci.id:9000/campion/chatbot/documents/uuid/MAKLUMAT.pdf") {
+			t.Fatalf("bare key must presign against the configured bucket, got %q", resolved)
+		}
+		if !strings.Contains(resolved, "X-Amz-Signature") {
+			t.Fatalf("presigned url must carry a signature, got %q", resolved)
+		}
+	})
+
+	t.Run("plain file names are not bare object keys", func(t *testing.T) {
+		if IsBareObjectKey("MAKLUMAT.pdf") || IsBareObjectKey("") || IsBareObjectKey("https://x/y.pdf") {
+			t.Fatal("bare key detection must require a slash and no scheme")
+		}
+		if !IsBareObjectKey("chatbot/documents/a.pdf") {
+			t.Fatal("chatbot/documents/a.pdf must be detected as a bare object key")
+		}
+	})
 }
