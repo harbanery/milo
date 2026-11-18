@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -452,6 +453,85 @@ func (g *GeminiClient) GenerateAnswerWithImage(ctx context.Context, systemInstru
 	}
 
 	return answer, nil
+}
+
+// documentExtractionInstruction drives the ingest vision fallback (DROID.md
+// fix-list "contentnya bukan hanya teks tapi juga image yang berisikan
+// teks"): LLM-1 reads scanned pages and rewrites their text verbatim. The
+// [page N] markers matter — the chunker derives page_number metadata from
+// them, so the vision path must emit the same convention as the local PDF
+// parser.
+const documentExtractionInstruction = `Kamu adalah mesin ekstraksi teks dokumen.
+Tulis ulang SELURUH teks yang terlihat pada dokumen berikut, apa adanya dan berurutan.
+- Jangan meringkas, jangan menerjemahkan, jangan menambahkan komentar atau jawaban.
+- Pertahankan penomoran (BAB, Pasal, angka, tanggal, nama) persis seperti tertulis.
+- Tabel ditulis ulang baris per baris dengan pemisah " | ".
+- Mulai setiap halaman dengan baris "[page N]" (N = nomor halaman dokumen, berurutan dari 1).
+- Jika sebuah halaman memang tanpa teks, lewati penandaannya.
+Output HANYA teks hasil ekstraksi.`
+
+// partialExtractionSuffix narrows the extraction to specific pages — used
+// for MIXED PDFs where the local parser already read the text pages and only
+// the scanned/image pages need vision (DROID.md fix-list).
+const partialExtractionSuffix = `
+
+PENTING: ekstrak teks HANYA dari halaman-halaman berikut (abaikan halaman lain
+sepenuhnya): %s. Tetap awali tiap hasil halaman dengan baris "[page N]" sesuai
+nomor halaman dokumen aslinya.`
+
+// ExtractDocumentText feeds a document (typically a scanned/image-only PDF)
+// to LLM-1 as inlineData and returns the extracted plain text, which then
+// flows into the normal chunk + embed pipeline. Extraction only: temperature
+// 0 and no citation flags. An empty pages slice extracts every page; a
+// non-empty one restricts the model to those page numbers (mixed PDFs). The
+// call gets its own slower HTTP client — reading many scanned pages easily
+// outlives the default 90s chat budget — and is bounded by the caller's
+// context.
+func (g *GeminiClient) ExtractDocumentText(ctx context.Context, mimeType string, data []byte, pages []int) (string, error) {
+	if g.APIKey == "" {
+		return "", fmt.Errorf("GEMINI_API_KEY is not configured")
+	}
+
+	instruction := documentExtractionInstruction
+	if len(pages) > 0 {
+		numbers := make([]string, 0, len(pages))
+		for _, number := range pages {
+			numbers = append(numbers, strconv.Itoa(number))
+		}
+		instruction += fmt.Sprintf(partialExtractionSuffix, strings.Join(numbers, ", "))
+	}
+
+	// Shallow copy with a slower HTTP client; the shared instance stays
+	// untouched (chat calls race on it) and keeps its 90s timeout.
+	slow := *g
+	slow.HTTP = &http.Client{Timeout: 5 * time.Minute}
+
+	request := GeminiGenerateRequest{
+		SystemInstruction: &GeminiContent{Parts: []GeminiPart{{Text: instruction}}},
+		Contents: []GeminiContent{
+			{Role: "user", Parts: []GeminiPart{{
+				InlineData: &GeminiInlineData{
+					MimeType: mimeType,
+					Data:     base64.StdEncoding.EncodeToString(data),
+				},
+			}}},
+		},
+		GenerationConfig: GeminiGenerationConfig{
+			Temperature:     0,
+			MaxOutputTokens: 8192,
+		},
+	}
+
+	var response GeminiGenerateResponse
+	if err := slow.postJSON(ctx, slow.endpoint(slow.Model, "generateContent"), slow.APIKey, &request, &response); err != nil {
+		return "", err
+	}
+
+	answer := extractGenerateResult(response)
+	if answer.Text == "" {
+		return "", fmt.Errorf("gemini returned no extracted text")
+	}
+	return answer.Text, nil
 }
 
 // extractGenerateResult joins the candidate texts of a generateContent

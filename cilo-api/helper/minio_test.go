@@ -1,8 +1,10 @@
 package helper
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // DROID.md fix-list (minio): the durable object references stored in the
@@ -49,20 +51,33 @@ func TestBuildMinioObjectURLRoundTrip(t *testing.T) {
 }
 
 func TestNewMinioClientRequiresFullConfig(t *testing.T) {
-	if _, err := NewMinioClient("", "access", "secret", "bucket", false); err == nil {
+	if _, err := NewMinioClient("", "access", "secret", "bucket", false, ""); err == nil {
 		t.Fatal("missing endpoint must be rejected")
 	}
-	if _, err := NewMinioClient("host:9000", "", "secret", "bucket", false); err == nil {
+	if _, err := NewMinioClient("host:9000", "", "secret", "bucket", false, ""); err == nil {
 		t.Fatal("missing access key must be rejected")
 	}
-	if _, err := NewMinioClient("host:9000", "access", "", "bucket", false); err == nil {
+	if _, err := NewMinioClient("host:9000", "access", "", "bucket", false, ""); err == nil {
 		t.Fatal("missing secret key must be rejected")
 	}
-	if _, err := NewMinioClient("host:9000", "access", "secret", "", false); err == nil {
+	if _, err := NewMinioClient("host:9000", "access", "secret", "", false, ""); err == nil {
 		t.Fatal("missing bucket must be rejected")
 	}
-	if _, err := NewMinioClient("host:9000", "access", "secret", "bucket", false); err != nil {
+	if _, err := NewMinioClient("host:9000", "access", "secret", "bucket", false, ""); err != nil {
 		t.Fatalf("complete config must build a client, got %v", err)
+	}
+}
+
+// An empty region falls back to the pinned default so presigning never has
+// to HEAD the bucket first — proven by a LOCAL presign on an endpoint that
+// does not exist (a network round trip would fail the call).
+func TestNewMinioClientDefaultsRegion(t *testing.T) {
+	client, err := NewMinioClient("minio-does-not-exist.invalid:9000", "access", "secret", "bucket", false, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err := client.ResolveObjectURL(context.Background(), BuildMinioObjectURL("bucket", "chatbot/documents/a.pdf"), time.Minute); err != nil {
+		t.Fatalf("presigning must stay local with the default region, got %v", err)
 	}
 }
 

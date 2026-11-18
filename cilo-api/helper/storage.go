@@ -32,7 +32,7 @@ const documentPresignTTL = 15 * time.Minute
 // set but invalid) is an error so misconfiguration is visible at boot
 // instead of surfacing as per-upload 502s. Having neither provider errors
 // too — chat image uploads would 503 and document downloads would fail.
-func NewStorage(cloudinaryURL string, minioEndpoint string, minioAccessKey string, minioSecretKey string, minioBucket string, minioSSL bool) (*Storage, error) {
+func NewStorage(cloudinaryURL string, minioEndpoint string, minioAccessKey string, minioSecretKey string, minioBucket string, minioSSL bool, minioRegion string) (*Storage, error) {
 	storage := &Storage{}
 
 	if strings.TrimSpace(cloudinaryURL) != "" {
@@ -45,7 +45,7 @@ func NewStorage(cloudinaryURL string, minioEndpoint string, minioAccessKey strin
 	minioConfigured := strings.TrimSpace(minioEndpoint) != "" || strings.TrimSpace(minioAccessKey) != "" ||
 		strings.TrimSpace(minioSecretKey) != "" || strings.TrimSpace(minioBucket) != ""
 	if minioConfigured {
-		client, err := NewMinioClient(minioEndpoint, minioAccessKey, minioSecretKey, minioBucket, minioSSL)
+		client, err := NewMinioClient(minioEndpoint, minioAccessKey, minioSecretKey, minioBucket, minioSSL, minioRegion)
 		if err != nil {
 			return nil, err
 		}

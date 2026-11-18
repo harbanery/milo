@@ -13,7 +13,7 @@ func TestNewStorageProviderSelection(t *testing.T) {
 	cloudinaryURL := "cloudinary://key:secret@cloud"
 
 	t.Run("cloudinary wins when both providers are configured", func(t *testing.T) {
-		storage, err := NewStorage(cloudinaryURL, "host:9000", "access", "secret", "bucket", false)
+		storage, err := NewStorage(cloudinaryURL, "host:9000", "access", "secret", "bucket", false, "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -23,7 +23,7 @@ func TestNewStorageProviderSelection(t *testing.T) {
 	})
 
 	t.Run("minio is the fallback provider", func(t *testing.T) {
-		storage, err := NewStorage("", "host:9000", "access", "secret", "bucket", false)
+		storage, err := NewStorage("", "host:9000", "access", "secret", "bucket", false, "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -33,7 +33,7 @@ func TestNewStorageProviderSelection(t *testing.T) {
 	})
 
 	t.Run("cloudinary only", func(t *testing.T) {
-		storage, err := NewStorage(cloudinaryURL, "", "", "", "", false)
+		storage, err := NewStorage(cloudinaryURL, "", "", "", "", false, "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -43,7 +43,7 @@ func TestNewStorageProviderSelection(t *testing.T) {
 	})
 
 	t.Run("no provider configured fails", func(t *testing.T) {
-		if _, err := NewStorage("", "", "", "", "", false); err == nil {
+		if _, err := NewStorage("", "", "", "", "", false, ""); err == nil {
 			t.Fatal("empty storage config must be an error")
 		}
 	})
@@ -52,13 +52,13 @@ func TestNewStorageProviderSelection(t *testing.T) {
 		// Syntactically invalid URL ("invalid port :secret after host") —
 		// the SDK accepts almost anything else, including scheme-less
 		// strings, so only true parse errors surface here.
-		if _, err := NewStorage("cloudinary://key:secret", "", "", "", "", false); err == nil {
+		if _, err := NewStorage("cloudinary://key:secret", "", "", "", "", false, ""); err == nil {
 			t.Fatal("a set-but-invalid CLOUDINARY_URL must surface at boot, not per upload")
 		}
 	})
 
 	t.Run("partial minio config fails at boot", func(t *testing.T) {
-		if _, err := NewStorage("", "host:9000", "access", "", "bucket", false); err == nil {
+		if _, err := NewStorage("", "host:9000", "access", "", "bucket", false, ""); err == nil {
 			t.Fatal("a set-but-incomplete MINIO_* config must surface at boot")
 		}
 	})
@@ -106,7 +106,7 @@ func TestStoragePresignsBareObjectKeyRows(t *testing.T) {
 	})
 
 	t.Run("bare key presigns against the configured bucket", func(t *testing.T) {
-		client, err := NewMinioClient("s3-dev.kci.id:9000", "access", "secret", "campion", false)
+		client, err := NewMinioClient("s3-dev.kci.id:9000", "access", "secret", "campion", false, "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

@@ -197,6 +197,7 @@ func main() {
 			os.Getenv("MINIO_SECRET_KEY"),
 			os.Getenv("MINIO_BUCKET"),
 			minioSSL,
+			os.Getenv("MINIO_REGION"),
 		)
 		if err != nil {
 			fmt.Printf("STORAGE_ERROR: %v\n", err)
@@ -214,7 +215,7 @@ func main() {
 		defer rdb.Close()
 		log := logrus.New()
 		log.SetLevel(logrus.InfoLevel)
-		svc := ingest.NewService(db, log, gemini, storage, rdb)
+		svc := ingest.NewService(db, log, gemini, storage, rdb, !strings.EqualFold(strings.TrimSpace(os.Getenv("INGEST_VISION_FALLBACK")), "false"))
 
 		var ids []string
 		if err := db.Raw(`SELECT id::text FROM cilo.documents WHERE deleted_at IS NULL ORDER BY created_at`).Scan(&ids).Error; err != nil {

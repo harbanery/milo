@@ -60,6 +60,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 		config.Config.GetString("minio_secret_key"),
 		config.Config.GetString("minio_bucket"),
 		config.Config.GetBool("minio_ssl"),
+		config.Config.GetString("minio_region"),
 	)
 	if err != nil {
 		fmt.Printf("storage disabled: %v\n", err)
@@ -130,7 +131,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	// cilo-api). The loop consumes chatbot:worker:ingest from Redis — jobs are pushed
 	// by the fullstack cilo-admin (document ingest/delete + faq_embed); the
 	// counters are mirrored to Redis (chatbot:worker:*) for the admin dashboard.
-	ingestService := ingest.NewService(config.DB, config.Log, geminiClient, storage, config.Redis)
+	ingestService := ingest.NewService(config.DB, config.Log, geminiClient, storage, config.Redis, config.Config.GetBool("ingest_vision_fallback"))
 
 	// DROID.md fix-list "takeout seed-nya (tanpa menghapus datanya)": the
 	// boot-time knowledge-base seed is TAKEN OUT — no categories, documents,

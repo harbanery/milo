@@ -44,6 +44,11 @@ type Service struct {
 	gemini  *helper.GeminiClient
 	storage *helper.Storage
 	rdb     *redis.Client
+	// visionFallback re-extracts scanned/image-only PDFs through Gemini
+	// (LLM-1 multimodal) before chunking (DROID.md fix-list "pdf ternyata
+	// bukan hanya teks tapi juga image"); INGEST_VISION_FALLBACK=false keeps
+	// the old behavior of failing such documents.
+	visionFallback bool
 
 	processed atomic.Int64
 	failed    atomic.Int64
@@ -53,8 +58,8 @@ type Service struct {
 // NewService wires the ingest pipeline. storage resolves document downloads
 // (DROID.md fix-list minio): minio:// rows are presigned per download, other
 // rows keep the Cloudinary secure-URL + signed-fallback flow.
-func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, storage *helper.Storage, rdb *redis.Client) *Service {
-	return &Service{db: db, log: log, gemini: gemini, storage: storage, rdb: rdb}
+func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, storage *helper.Storage, rdb *redis.Client, visionFallback bool) *Service {
+	return &Service{db: db, log: log, gemini: gemini, storage: storage, rdb: rdb, visionFallback: visionFallback}
 }
 
 // Process runs a single queue job. It never panics the consumer loop: every
@@ -286,7 +291,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	s.log.Debugf("document=%d downloaded %s (%d bytes)", doc.ID, doc.FileName, len(data))
 
 	// 2. Parse by file name extension with mime_type fallback.
-	text, err := s.parseDocument(doc, data)
+	text, err := s.parseDocument(ctx, doc, data)
 	if err != nil {
 		return err
 	}
@@ -440,11 +445,22 @@ func (s *Service) downloadDocument(ctx context.Context, doc *entity.Document) ([
 
 // parseDocument picks a parser from the file extension with mime_type
 // fallback (SPEC section 5). Legacy .doc is not parseable â†’ failed with log.
-func (s *Service) parseDocument(doc *entity.Document, data []byte) (string, error) {
+// PDFs with scanned/image pages fall back to Gemini vision extraction
+// (DROID.md fix-list "contentnya bukan hanya teks tapi juga image yang
+// berisikan teks"): text pages keep their local extraction, image pages are
+// re-read by the model, both merge per page.
+func (s *Service) parseDocument(ctx context.Context, doc *entity.Document, data []byte) (string, error) {
 	kind := fileKind(doc.FileName, doc.MimeType)
 	switch kind {
 	case "pdf":
-		return helper.ParsePDF(data)
+		local, err := helper.ParsePDF(data)
+		if err != nil {
+			return "", err
+		}
+		if len(local.EmptyPages) == 0 {
+			return local.Text, nil
+		}
+		return s.extractViaVision(ctx, doc, data, local)
 	case "docx":
 		return helper.ParseDOCX(data)
 	case "xlsx", "xls":
@@ -458,6 +474,51 @@ func (s *Service) parseDocument(doc *entity.Document, data []byte) (string, erro
 	default:
 		return "", fmt.Errorf("unsupported file type %q", kind)
 	}
+}
+
+// minimalVisionText guards against a vision reply that is empty or just an
+// apology ("saya tidak dapat membaca...") — such a document must still fail
+// instead of being indexed with meaningless chunks.
+const minimalVisionText = 40
+
+// extractViaVision is the OCR path for scanned/image-only AND mixed PDFs:
+// the file is handed to LLM-1 (Gemini multimodal) which rewrites the visible
+// text of the requested pages, including the [page N] markers the chunker
+// derives page metadata from. For a full scan the vision text IS the
+// document; for a mixed PDF (local.Text != "") the vision pages replace only
+// their empty counterparts and the local text pages are kept.
+func (s *Service) extractViaVision(ctx context.Context, doc *entity.Document, data []byte, local helper.PDFParseResult) (string, error) {
+	if !s.visionFallback {
+		return "", fmt.Errorf("pdf: %d page(s) without extractable text (scanned/image pdf; vision fallback disabled by INGEST_VISION_FALLBACK=false)", len(local.EmptyPages))
+	}
+	if s.gemini == nil || s.gemini.APIKey == "" {
+		return "", fmt.Errorf("pdf has pages without extractable text and GEMINI_API_KEY is not configured for the vision fallback")
+	}
+
+	if local.Text == "" {
+		s.log.Warnf("document=%d has no extractable text — extracting via Gemini vision (scanned/image pdf, %d bytes)", doc.ID, len(data))
+	} else {
+		s.log.Warnf("document=%d is a mixed pdf: %d text page(s) kept, %d image page(s) via Gemini vision", doc.ID, local.TotalPages-len(local.EmptyPages), len(local.EmptyPages))
+	}
+
+	visionCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	visionText, err := s.gemini.ExtractDocumentText(visionCtx, "application/pdf", data, local.EmptyPages)
+	if err != nil {
+		return "", fmt.Errorf("vision extraction failed: %w", err)
+	}
+
+	final := visionText
+	if local.Text != "" {
+		final = helper.MergePDFPageTexts(local.Text, visionText, local.EmptyPages)
+	}
+
+	if length := len(strings.TrimSpace(final)); length < minimalVisionText {
+		return "", fmt.Errorf("vision extraction returned too little text (%d chars) — document stays failed", length)
+	}
+	s.log.Infof("document=%d vision extraction produced %d chars (%d image page(s))", doc.ID, len(final), len(local.EmptyPages))
+	return final, nil
 }
 
 // fileKind normalizes the file extension, falling back to the mime type.

@@ -21,6 +21,7 @@ APP_ENV=development            # development|production
 DATABASE_URL=postgres://user:pass@host:5432/postgredevdb?schema=cilo&connection_limit=5
 REDIS_URL=redis://default:pass@host:6379/0
 INGEST_WORKER_ENABLED=true     # worker ingest background di dalam cilo-api (merged cilo-worker); false = matikan (mis. replika tambahan)
+INGEST_VISION_FALLBACK=true    # PDF scan/image-only diekstraksi teksnya via Gemini vision (LLM-1) sebelum chunk+embedding; false = GAGAL
 JWT_SECRET=change-me
 JWT_TTL_HOURS=24
 SSO_DEV_MODE=true              # true = terima payload SSO tanpa validasi eksternal (dev)
@@ -32,6 +33,7 @@ MINIO_ACCESS_KEY=akses-minio
 MINIO_SECRET_KEY=secret-minio
 MINIO_BUCKET=nama-bucket
 MINIO_SSL=false                                # true bila endpoint MinIO memakai TLS
+MINIO_REGION=us-east-1                         # signing region MinIO (presign lokal, tanpa HEAD bucket)
 GEMINI_API_KEY=                # LLM-1 (generatif)
 GEMINI_MODEL=gemini-flash-lite-latest  # LLM-1 (generatif)
 GEMINI_EMBEDDING_API_KEY=      # LLM-2 (embedding); kosong = pakai GEMINI_API_KEY
@@ -57,6 +59,7 @@ MINIO_ACCESS_KEY=akses-minio
 MINIO_SECRET_KEY=secret-minio
 MINIO_BUCKET=nama-bucket
 MINIO_SSL=false
+MINIO_REGION=us-east-1
 ADMIN_EMAIL=admin@cilo.id          # harus sama dengan cilo-api
 JWT_SECRET=change-me               # HARUS sama dengan cilo-api (HS256)
 JWT_TTL_HOURS=24
@@ -226,7 +229,7 @@ Endpoint (handler sama dengan portal, identitas dari `resolveRequester`). **Base
 
 Berjalan sebagai goroutine di dalam cilo-api (DROID.md: cilo-worker digabung, tidak dipisah); dimatikan lewat `INGEST_WORKER_ENABLED=false`. Statistiknya dibaca dashboard admin dari **mirror Redis** (`chatbot:worker:processed`/`chatbot:worker:failed`/`chatbot:worker:last_job_at`, heartbeat `chatbot:worker:heartbeat` TTL 15 detik) via `GET /api/v1/admin/worker` di cilo-admin. Shutdown: `SIGTERM` → HTTP server berhenti menerima → loop berhenti setelah job yang sedang berjalan selesai.
 
-- Loop: `BRPOP chatbot:worker:ingest 5s`; job `{"document_id","action"}` action `ingest`|`reindex`|`delete`, atau `{"faq_id","action":"faq_embed"}` (didorong cilo-admin saat FAQ dibuat/diubah). Setiap job mencatat baris `cilo.ingest_jobs` (dokumen): `ANTRE` (saat enqueue) → `BERJALAN` (saat diambil) → `SELESAI`/`GAGAL` (+`error_message`). Setelah job sukses: naikkan `chatbot:kb:version` + gugurkan cache `chatbot:ans:*`; counter processed/failed dan `last_job_at` di-mirror ke Redis.
+- Loop: `BRPOP chatbot:worker:ingest 5s`; job `{"document_id","action"}` action `ingest`|`reindex`|`delete`, atau `{"faq_id","action":"faq_embed"}` (didorong cilo-admin saat FAQ dibuat/diubah). Setiap job mencatat baris `cilo.ingest_jobs` (dokumen): `ANTRE` (saat enqueue) → `BERJALAN` (saat diambil) → `SELESAI`/`GAGAL` (+`error_message`). Setelah job sukses: naikkan `chatbot:kb:version` + gugurkan cache `chatbot:ans:*`; counter processed/failed dan `last_job_at` di-mirror ke Redis. **Fix-list DROID.md (pdf berisi gambar)**: `ParsePDF` melaporkan halaman yang tidak menghasilkan teks (`EmptyPages`). Bila ada (PDF full-scan ATAU **campuran** — sebagian halaman teks, sebagian gambar berisi teks), halaman-halaman itu diserahkan ke **Gemini vision (LLM-1 multimodal, `INGEST_VISION_FALLBACK=true` default)** dengan instruksi ekstraksi verbatim terbatas pada halaman tersebut + penanda `[page N]`; hasil ekstraksi vision **di-merge per halaman** dengan teks lokal (`MergePDFPageTexts`) sehingga urutan & metadata halaman tetap benar, lalu masuk pipeline chunk+embedding seperti biasa. Total teks <40 karakter tetap dianggap gagal. Ekstraksi memakai HTTP client 5 menit (bukan budget 90 detik chat) dan output dibatasi ±8k token — dokumen scan sangat panjang tetap disarankan OCR manual.
 - `ingest`: set document `DIPROSES` → unduh `file_url` via net/http (max 100MB); **bila ditolak 401/403** (akun Cloudinary yang mensyaratkan URL pengiriman bertanda tangan, atau aset `authenticated` — log "unexpected status 401 Unauthorized"), unduh diulang memakai **URL pengiriman bertanda tangan** yang dibangun dari kredensial SDK (`SignedDeliveryURL`: coba delivery type `upload` lalu `authenticated`, pdf = aset `image`, lainnya `raw`) → parse per ekstensi/mime:
   - `pdf`: github.com/ledongthuc/pdf (gabung teks per halaman, catat nomor halaman)
   - `docx`: archive/zip + `word/document.xml`, ambil teks node `<w:t>`, pemisah paragraf `</w:p>`

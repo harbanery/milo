@@ -28,6 +28,9 @@ func NewViper() *viper.Viper {
 	config.SetDefault("minio_secret_key", "")
 	config.SetDefault("minio_bucket", "")
 	config.SetDefault("minio_ssl", false)
+	// Signing region of the MinIO server (presigning stays local with a
+	// known region instead of HEADing the bucket first).
+	config.SetDefault("minio_region", "us-east-1")
 	config.SetDefault("gemini_api_key", "")
 	config.SetDefault("gemini_embedding_api_key", "")
 	config.SetDefault("gemini_model", "gemini-flash-lite-latest")
@@ -43,6 +46,10 @@ func NewViper() *viper.Viper {
 	// Merged cilo-worker (DROID.md): run the ingest loop inside cilo-api.
 	// Set false to disable it (e.g. when scaling API replicas).
 	config.SetDefault("ingest_worker_enabled", true)
+	// DROID.md fix-list (pdf dengan gambar): scanned/image-only PDFs are
+	// re-extracted through Gemini vision before chunking; false restores the
+	// old behavior of failing such documents.
+	config.SetDefault("ingest_vision_fallback", true)
 
 	return config
 }

@@ -35,21 +35,33 @@ type MinioClient struct {
 	Bucket string
 }
 
+// defaultMinioRegion pins the signing region when none is configured: with
+// an unknown region the SDK HEADs the bucket first (a network round trip
+// that breaks presigning when the endpoint is slow/unreachable or blocks
+// HEAD). Self-hosted MinIO always signs with "us-east-1".
+const defaultMinioRegion = "us-east-1"
+
 // NewMinioClient builds a client from the MINIO_* environment values. No
 // network call happens here (same contract as NewCloudinaryClient): a bad
-// endpoint only surfaces on the first object operation.
-func NewMinioClient(endpoint string, accessKey string, secretKey string, bucket string, useSSL bool) (*MinioClient, error) {
+// endpoint only surfaces on the first object operation. An empty region
+// falls back to defaultMinioRegion.
+func NewMinioClient(endpoint string, accessKey string, secretKey string, bucket string, useSSL bool, region string) (*MinioClient, error) {
 	endpoint = strings.TrimSpace(endpoint)
 	accessKey = strings.TrimSpace(accessKey)
 	secretKey = strings.TrimSpace(secretKey)
 	bucket = strings.TrimSpace(bucket)
+	region = strings.TrimSpace(region)
 	if endpoint == "" || accessKey == "" || secretKey == "" || bucket == "" {
 		return nil, fmt.Errorf("MINIO_ENDPOINT/MINIO_ACCESS_KEY/MINIO_SECRET_KEY/MINIO_BUCKET is not configured")
+	}
+	if region == "" {
+		region = defaultMinioRegion
 	}
 
 	sdk, err := minio.New(endpoint, &minio.Options{
 		Creds:  credentials.NewStaticV4(accessKey, secretKey, ""),
 		Secure: useSSL,
+		Region: region,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create minio client for %s: %w", endpoint, err)
