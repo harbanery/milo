@@ -25,12 +25,19 @@ type JwtClaims struct {
 	jwt.RegisteredClaims
 }
 
-// MobileClaims is the external C-Office token body per DROID.md:
+// MobileClaims is the external C-Office token body. Two shapes are accepted
+// (DROID.md fix-list "token jwt yang diambil bypass user"):
 //
-//	{"fullname": "ARIF RACHMAN", "email": "arif.rachman@kci.id", "nik": "1990", "userRole": 2}
+//	lumen-jwt (SSO C-Office asli):
+//	  {"iss": "lumen-jwt", "sub": "1990", "name": "ARIF RACHMAN",
+//	   "iat": ..., "exp": ..., "menu": null, "type": null, "sts": 2345}
+//	legacy coffice-chatbot / DROID.md:
+//	  {"fullname": "ARIF RACHMAN", "email": "arif.rachman@kci.id",
+//	   "nik": "1990", "userRole": 2}
 //
-// The same fields are also accepted nested inside a "data" object, matching
-// the coffice-chatbot external-token shape.
+// lumen-jwt carries the identity in the STANDARD claims: sub = NIK and
+// name = fullname (no email field at all). The same fields are also accepted
+// nested inside a "data" object, matching the coffice-chatbot shape.
 type MobileClaims struct {
 	Fullname string `json:"fullname"`
 	Email    string `json:"email"`
@@ -88,6 +95,24 @@ func DecodeMobileToken(tokenString string) (*MobileClaims, error) {
 		claims.UserRole = int(v)
 	case string:
 		claims.UserRole, _ = strconv.Atoi(v)
+	}
+
+	// lumen-jwt (the real SSO C-Office token) keeps the identity in the
+	// standard claims instead: sub = NIK, name = fullname (no email).
+	// They only apply as FALLBACKS so the legacy flat/nested shapes keep
+	// their exact semantics (DROID.md fix-list token bypass user).
+	if claims.NIK == "" {
+		switch v := raw["sub"].(type) {
+		case string:
+			claims.NIK = strings.TrimSpace(v)
+		case float64:
+			claims.NIK = strconv.FormatInt(int64(v), 10)
+		}
+	}
+	if claims.Fullname == "" {
+		if v, ok := raw["name"].(string); ok {
+			claims.Fullname = strings.TrimSpace(v)
+		}
 	}
 
 	if claims.NIK == "" {

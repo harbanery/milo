@@ -943,7 +943,18 @@ func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold fl
 	// DROID.md fix-list (sitasi sesuai kategori): drop candidates from a
 	// different category than the discussed one. The anchor itself always
 	// survives its own filter, so the selection can never end up empty.
-	if anchor := firstCategoryID(selectedChunks, selectedFaqs); anchor != nil {
+	//
+	// docs/score.md case ("dokumen & FAQ aktif, chunk & embedding ada, tapi
+	// jawaban kadang tidak berasal dari sumbernya"): the anchor used to be
+	// the category of the SINGLE top-scored candidate, so one off-topic
+	// candidate that happened to score highest (generic phrasing, shared
+	// vocabulary) threw away every chunk of the category the question was
+	// actually about — an intermittent, question-dependent miss. The anchor
+	// is now decided by MAJORITY VOTE of the selected candidates (chunks +
+	// FAQs, counted per category); ties fall back to the category of the
+	// higher-scored candidate, and candidates without a category never vote
+	// and always survive.
+	if anchor := majorityCategoryID(selectedChunks, selectedFaqs); anchor != nil {
 		onCategory := func(id *int64) bool {
 			return id == nil || *id == *anchor
 		}
@@ -1517,6 +1528,45 @@ func firstCategoryID(chunks []VectorResult, faqs []FaqVectorResult) *int64 {
 		}
 	}
 	return nil
+}
+
+// majorityCategoryID picks the category anchor of the retrieval selection by
+// counting how many selected candidates each category covers (chunks first,
+// then FAQs — both already ordered by descending score). Ties resolve to the
+// category whose candidate scored higher (earlier in the list); candidates
+// without a category abstain and never anchor the filter.
+func majorityCategoryID(chunks []VectorResult, faqs []FaqVectorResult) *int64 {
+	votes := map[int64]int{}
+	order := []int64{}
+	vote := func(id *int64) {
+		if id == nil {
+			return
+		}
+		if votes[*id] == 0 {
+			order = append(order, *id)
+		}
+		votes[*id]++
+	}
+	for _, chunk := range chunks {
+		vote(chunk.CategoryID)
+	}
+	for _, faq := range faqs {
+		vote(faq.CategoryID)
+	}
+
+	best := int64(0)
+	bestVotes := 0
+	for _, id := range order {
+		// `order` follows score order, so a strict `>` keeps the earlier
+		// (higher scored) category on ties.
+		if votes[id] > bestVotes {
+			best, bestVotes = id, votes[id]
+		}
+	}
+	if bestVotes == 0 {
+		return nil
+	}
+	return &best
 }
 
 // textBubbles splits an answer into one bubble per paragraph.

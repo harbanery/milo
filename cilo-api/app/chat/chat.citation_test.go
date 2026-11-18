@@ -139,6 +139,62 @@ func TestSelectRetrievalKeepsFAQsAndChunksTogether(t *testing.T) {
 	}
 }
 
+// docs/score.md case (DROID.md fix-list: dokumen/FAQ aktif + chunk &
+// embedding ada namun jawaban kadang tidak berasal dari sumbernya): the
+// category anchor must follow the MAJORITY of the selected candidates, not
+// the single top score — one off-topic candidate that happens to score
+// highest must not throw away every chunk of the category the question was
+// actually about.
+func TestSelectRetrievalMajorityCategoryAnchor(t *testing.T) {
+	cuti := nextTestID()
+	pesangon := nextTestID()
+	categoryOf := func(id int64) *int64 { return &id }
+
+	// One off-topic pesangon chunk outscores the on-topic cuti chunks.
+	chunks := []VectorResult{
+		chunkResult(nextTestID(), 3, "Bab I", "Pasal 1", "pesangon", 0.60),
+		chunkResult(nextTestID(), 8, "Bab II", "Pasal 3", "cuti a", 0.55),
+		chunkResult(nextTestID(), 9, "Bab II", "Pasal 5", "cuti c", 0.51),
+		// A category-less chunk never votes and always survives.
+		chunkResult(nextTestID(), 2, "Bab I", "Pasal 2", "tanpa kategori", 0.52),
+	}
+	chunks[0].CategoryID = categoryOf(pesangon)
+	chunks[1].CategoryID = categoryOf(cuti)
+	chunks[2].CategoryID = categoryOf(cuti)
+
+	selectedChunks, _ := selectRetrieval(chunks, nil, 50)
+
+	if len(selectedChunks) != 3 {
+		t.Fatalf("majority cuti anchor must keep the 2 cuti chunks + the category-less chunk, got %d", len(selectedChunks))
+	}
+	for _, chunk := range selectedChunks {
+		if chunk.CategoryID != nil && *chunk.CategoryID == pesangon {
+			t.Fatal("the off-topic top-scored chunk must be dropped by the majority anchor")
+		}
+	}
+}
+
+// A tie (one candidate per category) resolves to the higher-scored
+// candidate's category — the anchor keeps its own chunk, the other drops.
+func TestSelectRetrievalCategoryTieKeepsHigherScore(t *testing.T) {
+	cuti := nextTestID()
+	lembur := nextTestID()
+	categoryOf := func(id int64) *int64 { return &id }
+
+	chunks := []VectorResult{
+		chunkResult(nextTestID(), 8, "Bab II", "Pasal 3", "cuti", 0.62),
+		chunkResult(nextTestID(), 4, "Bab I", "Pasal 1", "lembur", 0.58),
+	}
+	chunks[0].CategoryID = categoryOf(cuti)
+	chunks[1].CategoryID = categoryOf(lembur)
+
+	selectedChunks, _ := selectRetrieval(chunks, nil, 50)
+
+	if len(selectedChunks) != 1 || *selectedChunks[0].CategoryID != cuti {
+		t.Fatalf("tie must keep the higher-scored cuti chunk, got %+v", selectedChunks)
+	}
+}
+
 // DROID.md fix-list: the [n] markers in the answer text must match the FINAL
 // document citation count - merges and hidden chunks renumber the prompt
 // sources, so a single-citation reply must not carry "[1, 2, 4]".

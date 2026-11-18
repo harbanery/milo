@@ -55,6 +55,56 @@ func TestDecodeMobileToken(t *testing.T) {
 		}
 	})
 
+	// DROID.md fix-list (token bypass user): the REAL lumen-jwt SSO C-Office
+	// token carries the identity in the standard claims — sub = NIK,
+	// name = fullname — with no nik/fullname/email fields at all.
+	t.Run("lumen-jwt standard claims body", func(t *testing.T) {
+		token := signLessToken(t, map[string]any{
+			"iss":  "lumen-jwt",
+			"sub":  "1990",
+			"name": "ARIF RACHMAN",
+			"iat":  1794982871,
+			"exp":  1796278871,
+			"menu": nil,
+			"type": nil,
+			"sts":  2345,
+		})
+		claims, err := DecodeMobileToken(token)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if claims.NIK != "1990" || claims.Fullname != "ARIF RACHMAN" {
+			t.Fatalf("unexpected claims: %+v", claims)
+		}
+		if claims.Email != "" {
+			t.Fatalf("lumen-jwt has no email, got %q", claims.Email)
+		}
+	})
+
+	t.Run("numeric sub as nik", func(t *testing.T) {
+		token := signLessToken(t, map[string]any{"iss": "lumen-jwt", "sub": 1990, "name": "BUDI"})
+		claims, err := DecodeMobileToken(token)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if claims.NIK != "1990" {
+			t.Fatalf("numeric sub must map to the nik, got %q", claims.NIK)
+		}
+	})
+
+	t.Run("explicit nik wins over sub", func(t *testing.T) {
+		token := signLessToken(t, map[string]any{
+			"nik": "0199", "sub": "9999", "fullname": "ARIF", "name": "IGNORED",
+		})
+		claims, err := DecodeMobileToken(token)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if claims.NIK != "0199" || claims.Fullname != "ARIF" {
+			t.Fatalf("flat fields must win over standard claims: %+v", claims)
+		}
+	})
+
 	t.Run("missing nik rejected", func(t *testing.T) {
 		token := signLessToken(t, map[string]any{"fullname": "NO NIK", "email": "x@kci.id"})
 		_, err := DecodeMobileToken(token)
