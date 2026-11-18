@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Cilo API",
-    "description": "Koleksi Postman untuk Cilo API (chatbot HR RAG, skema 14 tabel DROID.md).\n\nCara pakai:\n1. Set variabel `base_url` (default http://localhost:3081).\n2. Jalankan request \"Login SSO (dev)\" — token otomatis tersimpan ke `user_token`.\n3. Semua request lain otomatis memakai token yang tersimpan.\n4. Folder Mobile: isi `mobile_token` dengan token eksternal C-Office (body {fullname, email, nik, userRole}) atau pakai `user_token` (ganti nilai bearer di request).\n\nCatatan: respons chat mengirim `data.bubbles[]` (type: text | quick_chats | quick_chat_groups | contact) yang dirender klien sebagai gelembung terpisah. Endpoint kirim pesan tersedia di `POST /v1/chat/messages` (kontrak DROID.md) dan alias `POST /v1/chat/`.\n\nSpesifikasi OpenAPI/Swagger: GET {{base_url}}/swagger (UI) dan {{base_url}}/swagger.json.\n\nSejak fullstack split (DROID.md), seluruh endpoint admin dijalankan oleh server cilo-admin sendiri (prefix /api/v1, mis. POST {{admin_base}}/api/v1/auth/admin/login) — bukan lagi oleh cilo-api.",
+    "description": "Koleksi Postman untuk Cilo API (chatbot HR RAG).\n\nCara pakai: set variabel base_url, jalankan Login SSO (dev) untuk mengisi user_token, lalu semua request lain otomatis memakai token tersebut. Folder Mobile memakai mobile_token (token eksternal C-Office atau user_token).\n\nRespons chat mengirim daftar bubbles yang dirender klien sebagai gelembung terpisah. Spesifikasi lengkap: GET /swagger (UI) dan /swagger.json. Endpoint admin dijalankan oleh aplikasi cilo-admin, bukan cilo-api.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -68,7 +68,7 @@
       "name": "Auth",
       "item": [
         {
-          "name": "Login SSO (dev: nama+email)",
+          "name": "Login SSO (dev: nama+email+nik)",
           "event": [
             {
               "listen": "test",
@@ -151,7 +151,8 @@
               ]
             },
             "method": "GET",
-            "url": "{{base_url}}/v1/portal/welcome"
+            "url": "{{base_url}}/v1/portal/welcome",
+            "description": "Sapaan memakai nama depan user login, diikuti intro dan quick chat."
           }
         },
         {
@@ -179,7 +180,7 @@
               "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Bagaimana prosedur pengajuan klaim kesehatan?\"\n}"
             },
             "url": "{{base_url}}/v1/chat/messages",
-            "description": "Kontrak DROID.md. conversation_id null = sesi baru. Respons data.bubbles[] dirender klien sebagai gelembung terpisah (text / quick_chats / quick_chat_groups / contact)."
+            "description": "conversation_id kosong = sesi baru. Respons berupa bubble yang dirender klien sebagai gelembung terpisah."
           }
         },
         {
@@ -207,7 +208,7 @@
               "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Time Management\"\n}"
             },
             "url": "{{base_url}}/v1/chat/messages",
-            "description": "Pesan = NAMA kategori quick chat (item 1 conversations): dijawab bubble topik dan DISIMPAN ke DB — bubble user nama kategori, bubble sapaan Halo <Nama>! Siap seputar <Kategori> ya, lalu bubble quick_chats Kamu dapat menanyakan ... : disertai chip bila kategorinya punya quick chat (tanpa quick chat: dua bubble teks saja). Coba juga kategori tanpa quick chat untuk membandingkan."
+            "description": "Pesan bernama kategori quick chat dijawab bubble topik: sapaan kategori lalu daftar quick chat anaknya."
           }
         },
         {
@@ -235,7 +236,7 @@
               "raw": "{\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}"
             },
             "url": "{{base_url}}/v1/chat",
-            "description": "conversation_id opsional (isi untuk melanjutkan percakapan). Alur: pintasan /xxx → cache Redis → pencarian pgvector + FAQ → fallback kartu kontak."
+            "description": "conversation_id opsional (isi untuk melanjutkan percakapan). Alur: pintasan, cache, pencarian knowledge base, fallback kartu kontak."
           }
         },
         {
@@ -262,7 +263,8 @@
               "mode": "raw",
               "raw": "{\n  \"message\": \"/salam\"\n}"
             },
-            "url": "{{base_url}}/v1/chat/"
+            "url": "{{base_url}}/v1/chat/",
+            "description": "Balasan instan dari pintasan; penghitung pemakaian naik otomatis."
           }
         },
         {
@@ -304,7 +306,7 @@
               ]
             },
             "url": "{{base_url}}/v1/chat",
-            "description": "Teks (jika ada) tetap menjalankan pencarian konteks (FAQ dulu, baru dokumen); gambar dilampirkan inline ke LLM-1 (multimodal). Tanpa teks, jawaban murni dari gambar. Cache Redis dilewati untuk pesan bergambar."
+            "description": "Form-data dengan field image (jpg/png/webp maks 5MB) dan pesan opsional. Cache dilewati untuk pesan bergambar."
           }
         },
         {
@@ -322,7 +324,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations?page=1",
-            "description": "Terpaginasi untuk infinite scroll (api-mobile.md): param page (page_size kini dari system_settings, cache Redis), data = {conversations: [...], meta: {page, page_size, total, total_pages}}. Fix-list riwayat: title = kategori yang sedang dibahas (kategori sitasi terakhir; di luar konteks → \"Umum\"), message = pembahasan awal — label LLM-1 / pertanyaan pertama, bukan nama kategori."
+            "description": "Param page; baris per halaman dari Pengaturan. title = kategori yang dibahas, message = pembahasan awal."
           }
         },
         {
@@ -340,7 +342,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations/:id",
-            "description": "Ganti :id dengan conversation_id dari response 'Kirim pesan'. DROID.md item 2: param page/page_size dihapus — respons selalu 10 pesan urut naik; tanpa kursor = 10 pesan terbaru. Kursor: tambahkan ?last_message_id=<pesan tertua yang sudah dimuat> untuk memuat 10 pesan yang lebih tua — window stabil (created_at, id), pesan baru yang masuk saat menggulir tidak menggeser urutan/menduplikasi; meta.page selalu 1, awal riwayat terdeteksi dari window pendek (< 10 baris). Sitasi dokumen memakai documents.file_url yang masih hidup (item 3)."
+            "description": "Ganti :id dengan id percakapan. Tanpa kursor = 10 pesan terbaru; kursor memuat 10 pesan lebih tua."
           }
         },
         {
@@ -358,7 +360,7 @@
             },
             "method": "DELETE",
             "url": "{{base_url}}/v1/chat/conversations/:id",
-            "description": "Menghapus percakapan milik user login beserta pesan & sitasinya (cascade, DROID.md)."
+            "description": "Menghapus percakapan milik user login beserta pesan dan sitasinya."
           }
         },
         {
@@ -381,14 +383,14 @@
               "raw": "{\n  \"message_id\": \"<id-bigint-pesan-BOT-dari-response-kirim-pesan>\",\n  \"rating\": true,\n  \"note\": \"\"\n}"
             },
             "url": "{{base_url}}/v1/chat/feedback",
-            "description": "Fix-list DROID.md: feedback puas/tidak puas sebagai BOOLEAN. rating = true (puas) | false (tidak puas); note opsional. message_id harus jawaban BOT dari percakapan milik user login; vote kedua memperbarui rating (upsert per message_id). Agregat kepuasan tampil di dashboard admin."
+            "description": "Rating boolean: true = puas, false = tidak puas. Vote kedua memperbarui. Jawaban terjawab maupun fallback bisa dinilai."
           }
         }
       ]
     },
     {
       "name": "Mobile",
-      "description": "Alias legacy /v1/mobile untuk aplikasi Flutter (DROID.md) — path kanonik ada di folder \"Mobile (Campion)\" (/api/v1/mobile/chatbot, api-mobile.md). Middleware MobileAuth: token eksternal C-Office (body {fullname, email, nik, userRole}) didecode TANPA verifikasi ala coffice-chatbot; fallback ke token internal user ({{user_token}}). Endpoint pertama percakapan baru adalah Welcome. Envelope respons: {status: \"success\"|\"error\", message, data}; error membawa data: [].",
+      "description": "Alias legacy untuk aplikasi Flutter; path kanonik ada di folder Mobile (Campion). Token: token eksternal C-Office atau token internal user.",
       "item": [
         {
           "name": "Welcome percakapan baru (endpoint pertama)",
@@ -405,7 +407,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/welcome",
-            "description": "Isi variabel mobile_token dengan token eksternal C-Office (JWT header.payload.signature, body berisi {fullname, email, nik, userRole} atau nested data). Respons: {greeting ('Halo, Arif! 👋' dari nama depan fullname), intro, quick_chats, quick_chat_groups}. Urutan tampil di aplikasi: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9); quick chat anak muncul setelah kategori diklik."
+            "description": "Sama dengan welcome portal; sapaan memakai nama depan dari token."
           }
         },
         {
@@ -433,7 +435,7 @@
               "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}"
             },
             "url": "{{base_url}}/v1/mobile/chat",
-            "description": "conversation_id null = sesi baru. Respons data.bubbles[] dirender sebagai gelembung terpisah. Alur sama dengan /v1/chat."
+            "description": "Sama dengan kirim pesan portal; conversation_id kosong = sesi baru."
           }
         },
         {
@@ -461,7 +463,7 @@
               "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Time Management\"\n}"
             },
             "url": "{{base_url}}/v1/mobile/chat",
-            "description": "Pesan = NAMA kategori quick chat (item 1 conversations): dijawab bubble topik dan DISIMPAN ke DB — bubble user nama kategori, bubble sapaan Halo <Nama>! Siap seputar <Kategori> ya, lalu bubble quick_chats Kamu dapat menanyakan ... : disertai chip bila kategorinya punya quick chat (tanpa quick chat: dua bubble teks saja). Coba juga kategori tanpa quick chat untuk membandingkan."
+            "description": "Pesan bernama kategori quick chat dijawab bubble topik."
           }
         },
         {
@@ -479,7 +481,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/conversations?page=1",
-            "description": "Terpaginasi untuk infinite scroll (DROID.md). data = {conversations: [...], meta: {page, page_size, total, total_pages}}."
+            "description": "Sama dengan riwayat portal; identitas dari token mobile."
           }
         },
         {
@@ -497,7 +499,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/conversations/:id",
-            "description": "Pesan diurut naik, window tetap 10 pesan (DROID.md item 2: kursor last_message_id). Kursor: ?last_message_id=<pesan tertua yang sudah dimuat> memuat 10 pesan lebih tua (window stabil); tanpa kursor = 10 pesan terbaru. data = {conversation, messages, meta}."
+            "description": "Sama dengan detail portal: window 10 pesan, kursor opsional memuat pesan lebih tua."
           }
         },
         {
@@ -515,7 +517,7 @@
             },
             "method": "DELETE",
             "url": "{{base_url}}/v1/mobile/conversations/:id",
-            "description": "Cascade menghapus pesan + sitasi (DROID.md)."
+            "description": "Menghapus percakapan milik user beserta pesan dan sitasinya."
           }
         },
         {
@@ -538,14 +540,14 @@
               "raw": "{\n  \"message_id\": \"<id-bigint-pesan-BOT-dari-response-chat>\",\n  \"rating\": false,\n  \"note\": \"Jawaban kurang lengkap\"\n}"
             },
             "url": "{{base_url}}/v1/mobile/feedback",
-            "description": "Fix-list DROID.md: feedback puas/tidak puas untuk Flutter. Aturan sama dengan POST /v1/chat/feedback (rating boolean — true = puas, false = tidak puas, upsert per message_id)."
+            "description": "Sama dengan feedback portal."
           }
         }
       ]
     },
     {
       "name": "Mobile (Campion)",
-      "description": "Path KANONIK /api/v1/mobile/chatbot untuk aplikasi Flutter (api-mobile.md: Base URL /api/v1/mobile/chatbot). Handler, token, dan aturan sama dengan folder Mobile (alias legacy) — dipisah sebagai kategorinya sendiri (DROID.md fix-list). Header wajib semua endpoint: {\"Authorization\": \"Bearer <external_token>\", \"Content-Type\": \"application/json\"}. Setiap request menyimpan contoh respons success DAN error dari api-mobile.md (tab Example Responses di Postman).",
+      "description": "Path kanonik aplikasi Flutter. Semua endpoint membutuhkan header Authorization Bearer. Setiap request menyimpan contoh respons sukses dan error.",
       "item": [
         {
           "name": "Welcome percakapan baru (endpoint pertama)",
@@ -562,7 +564,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/api/v1/mobile/chatbot/welcome",
-            "description": "Endpoint pertama saat percakapan baru dimulai (api-mobile.md §1). Token eksternal C-Office (body {fullname, email, nik, userRole} atau nested data) atau token internal user. Nama depan title-case dari fullname: \"ARIF RACHMAN\" → \"Halo, Arif! 👋\". Urutan tampil: greeting → loading sedikit → intro → loading → chip kategori quick chat (item 9)."
+            "description": "Endpoint pertama percakapan baru. Token eksternal C-Office atau internal user; sapaan memakai nama depan."
           },
           "response": [
             {
@@ -634,7 +636,7 @@
               "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Berapa sisa cuti saya tahun ini?\"\n}"
             },
             "url": "{{base_url}}/api/v1/mobile/chatbot/chat",
-            "description": "Kirim pesan teks (api-mobile.md §2). conversation_id null/kosong = sesi baru otomatis. Multipart/form-data untuk gambar: field image (jpg/png/webp maks 5MB) + message opsional + conversation_id opsional. Kegagalan LLM (502/timeout Gemini) TIDAK menggagalkan request — dijawab fallback 200 (apology + quick chat groups + kartu kontak, fix-list DROID.md); 502 hanya untuk gagal unggah gambar."
+            "description": "Sama dengan kirim pesan mobile. Kegagalan AI dijawab fallback 200; 502 hanya untuk gagal unggah gambar."
           },
           "response": [
             {
@@ -776,7 +778,7 @@
               "raw": "{\n  \"conversation_id\": null,\n  \"message\": \"Time Management\"\n}"
             },
             "url": "{{base_url}}/api/v1/mobile/chatbot/chat",
-            "description": "Pesan = NAMA kategori quick chat (item 1 conversations): dijawab bubble topik dan DISIMPAN ke DB — bubble user nama kategori, bubble sapaan Halo <Nama>! Siap seputar <Kategori> ya, lalu bubble quick_chats Kamu dapat menanyakan ... : disertai chip bila kategorinya punya quick chat (tanpa quick chat: dua bubble teks saja)."
+            "description": "Pesan bernama kategori quick chat dijawab bubble topik."
           }
         },
         {
@@ -794,7 +796,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/api/v1/mobile/chatbot/conversations?page=1",
-            "description": "Riwayat percakapan milik pengguna (api-mobile.md §4). Query: page (default 1); page_size diambil dari system settings (default 10, maks 100). data = {conversations: [...], meta: {page, page_size, total, total_pages}}."
+            "description": "Param page; data berisi daftar percakapan dan meta pagination."
           },
           "response": [
             {
@@ -835,7 +837,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/api/v1/mobile/chatbot/conversations/:id",
-            "description": "Detail percakapan berisi jendela 10 pesan terakhir (api-mobile.md §5). Query opsional: last_message_id (id pesan terlama yang sudah dimuat, memuat 10 pesan lebih lama; deteksi top-of-history ketika window < 10). data = {conversation, messages, meta}."
+            "description": "Window 10 pesan terakhir; kursor opsional memuat pesan lebih tua."
           },
           "response": [
             {
@@ -904,7 +906,7 @@
             },
             "method": "DELETE",
             "url": "{{base_url}}/api/v1/mobile/chatbot/conversations/:id",
-            "description": "Hapus percakapan milik pengguna (api-mobile.md §6). Cascade menghapus pesan + sitasi."
+            "description": "Menghapus percakapan milik user beserta pesan dan sitasinya."
           },
           "response": [
             {
@@ -957,7 +959,7 @@
               "raw": "{\n  \"message_id\": \"128\",\n  \"rating\": true,\n  \"note\": \"Jawabannya jelas dan cepat\"\n}"
             },
             "url": "{{base_url}}/api/v1/mobile/chatbot/feedback",
-            "description": "Beri rating puas/tidak puas (boolean true/false) pada jawaban asisten (api-mobile.md §3). Jawaban asisten (BOT) — terjawab MAUPUN tidak terjawab/fallback — boleh dinilai (fix-list terbaru DROID.md); vote kedua memperbarui rating (upsert per message_id)."
+            "description": "Rating boolean; jawaban terjawab maupun fallback bisa dinilai."
           },
           "response": [
             {
