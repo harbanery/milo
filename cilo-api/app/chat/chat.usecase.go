@@ -701,9 +701,19 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		}
 	}
 
+	// DROID.md fix-list terbaru ("kalau sapaan atau hal yang berkaitan
+	// seperti selamat pagi, siang, sore, malam, sampai jumpa tolong
+	// dijawab"): a greeting/farewell is answered conversationally on ANY
+	// turn — a fresh conversation opening with "selamat pagi" must not fall
+	// to the fallback contact card, so the citations requirement below does
+	// not apply to it.
+	if image == nil && isGreeting(message) {
+		return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
+	}
+
 	// DROID.md chat item 3: after a reply with citations has been shown, a
 	// follow-up that is out of context but NOT very random ("terima kasih",
-	// "ada lagi selain time management?") is still ANSWERED â€” briefly, by
+	// "ada lagi selain time management?") is still ANSWERED — briefly, by
 	// LLM-1, without retrieved context and without citations. Very random
 	// questions ("tau nama saya?", "bagaimana dengan cuti" tanpa bahasan
 	// cuti di knowledge base) keep the normal flow and fall back.
@@ -2015,14 +2025,74 @@ func isConversationalFollowUp(message string) bool {
 	return false
 }
 
+// Greeting/farewell detection (DROID.md fix-list terbaru: "kalau sapaan
+// atau hal yang berkaitan seperti selamat pagi, siang, sore, malam, sampai
+// jumpa tolong dijawab"): unlike the courtesy follow-ups, a greeting is
+// answered on ANY turn — including the very first message of a fresh
+// conversation — so a "selamat pagi" opener never lands on the fallback
+// contact card.
+var greetingPhrases = []string{
+	"selamat pagi", "selamat siang", "selamat sore", "selamat malam",
+	"sampai jumpa", "sampai bertemu", "selamat beristirahat",
+	"assalamualaikum", "wassalamualaikum", "good morning", "good afternoon",
+	"good evening", "good night", "see you",
+}
+
+// greetingWords are bare time-of-day/farewell words that carry the greeting
+// intent on their own when the whole message is at most two of them plus a
+// softener ("pagi", "malam ya", "sampai jumpa ya").
+var greetingWords = map[string]struct{}{
+	"pagi": {}, "siang": {}, "sore": {}, "malam": {},
+	"jumpa": {}, "sampai": {}, "selamat": {},
+}
+
+// isGreeting reports whether the message is a greeting or farewell: the
+// same lowercase/letters-only normalization as isConversationalFollowUp,
+// at most 30 characters, and either a known greeting phrase or a one/two
+// word message built from greeting words. Longer or question-like messages
+// ("selamat pagi, saya mau tanya cuti", "jam berapa malam ini tutup")
+// never match, so real questions keep the retrieval flow.
+func isGreeting(message string) bool {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(message) {
+		if (r >= 'a' && r <= 'z') || r == ' ' {
+			builder.WriteRune(r)
+		}
+	}
+	normalized := strings.Join(strings.Fields(builder.String()), " ")
+	if normalized == "" || len([]rune(normalized)) > 30 {
+		return false
+	}
+	for _, phrase := range greetingPhrases {
+		if strings.Contains(normalized, phrase) {
+			return true
+		}
+	}
+	words := strings.Split(normalized, " ")
+	if len(words) > 2 {
+		return false
+	}
+	for _, word := range words {
+		if _, ok := greetingWords[word]; !ok {
+			return false
+		}
+	}
+	return len(words) > 0
+}
+
 // conversationalSystemInstruction guides LLM-1 for the mild follow-ups
-// (DROID.md chat item 3): no document context is attached, so the reply is a
-// short, warm, conversational answer â€” acknowledging thanks, or offering the
-// available quick-chat topics â€” without inventing policy details.
+// (DROID.md chat item 3) and the greetings (fix-list terbaru: "kalau sapaan
+// atau hal yang berkaitan seperti selamat pagi, siang, sore, malam, sampai
+// jumpa tolong dijawab"): no document context is attached, so the reply is
+// a short, warm, conversational answer — returning a greeting, acknowledging
+// thanks, or offering the available quick-chat topics — without inventing
+// policy details.
 const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian internal. " +
 	"Pengguna mengirim pesan basa-basi atau pertanyaan lanjutan di luar dokumen " +
-	"(misalnya berterima kasih, menyepakati, atau menanyakan topik apa lagi yang tersedia). " +
-	"Balas singkat, hangat, dan sopan dalam Bahasa Indonesia. " +
+	"(misalnya menyapa seperti selamat pagi/siang/sore/malam atau sampai jumpa, " +
+	"berterima kasih, menyepakati, atau menanyakan topik apa lagi yang tersedia). " +
+	"Balas singkat, hangat, dan sopan dalam Bahasa Indonesia; sapaan dibalas sapaan " +
+	"yang senada dan perpisahan ditutup dengan hangat. " +
 	"Bila pengguna menanyakan topik lain, tawarkan topik yang tersedia dari daftar yang diberikan. " +
 	"Jangan mengarang kebijakan atau informasi kepegawaian."
 
