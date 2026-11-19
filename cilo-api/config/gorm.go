@@ -236,6 +236,28 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		fmt.Printf("could not create faqs hnsw index: %v\n", err)
 	}
 
+	// DROID.md fix-list ("untuk feedback, walaupun chat/message sudah
+	// dihapus namun data tidak ikut terhapus"): feedbacks.message_id is a
+	// plain column on the entity (no association), but AutoMigrate never
+	// drops constraints created by earlier runs — remove whatever FK is
+	// still attached to cilo.feedbacks so deleting a conversation (cascade
+	// conversations -> messages) no longer reaches the feedback rows. The
+	// kepuasan aggregate on the admin dashboard reads feedbacks directly,
+	// so orphaned ratings keep counting.
+	dropFeedbackFKs := []string{}
+	if err := db.Raw(`SELECT format('ALTER TABLE cilo.feedbacks DROP CONSTRAINT IF EXISTS %I', conname) AS ddl
+		FROM pg_constraint
+		WHERE connamespace = 'cilo'::regnamespace
+		  AND conrelid = 'cilo.feedbacks'::regclass
+		  AND contype = 'f'`).Scan(&dropFeedbackFKs).Error; err != nil {
+		fmt.Printf("could not list feedbacks foreign keys: %v\n", err)
+	}
+	for _, ddl := range dropFeedbackFKs {
+		if err := db.Exec(ddl).Error; err != nil {
+			fmt.Printf("could not drop feedbacks foreign key: %v\n", err)
+		}
+	}
+
 	// (Legacy feedback wordings BERGUNA/TIDAK_BERGUNA and the varchar
 	// PUAS/TIDAK_PUAS enum are normalized by the boolean conversion above.)
 	// Legacy full unique indexes created by earlier AutoMigrate runs (entity

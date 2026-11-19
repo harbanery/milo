@@ -12,10 +12,14 @@ import (
 // DROID.md fix-list (db campion): id is BIGINT auto-increment, not uuid.
 type Feedback struct {
 	ID int64 `gorm:"column:id;type:bigint;primaryKey;autoIncrement" json:"id"`
-	// MessageID references the rated BOT message; deleting the conversation
-	// cascades to its messages and feedback.
-	MessageID int64    `gorm:"column:message_id;type:bigint;not null;uniqueIndex" json:"message_id"`
-	Message   *Message `gorm:"foreignKey:MessageID;constraint:OnDelete:CASCADE" json:"-"`
+	// MessageID references the rated BOT message as a PLAIN column without
+	// a foreign key (DROID.md fix-list: "walaupun chat/message sudah
+	// dihapus namun data [feedback] tidak ikut terhapus") — deleting a
+	// conversation still cascades to its messages and message_citations,
+	// but feedback rows survive as orphans so the kepuasan aggregate on the
+	// admin dashboard keeps every rating ever given. The value stays as the
+	// historical message id (no join is ever run against messages).
+	MessageID int64 `gorm:"column:message_id;type:bigint;not null;uniqueIndex" json:"message_id"`
 	// NIK identifies the rating employee (DROID.md fix-list: users is
 	// ADMIN-only, employee identity is bypassed from the decoded JWT —
 	// feedbacks.user_id was REPLACED by nik).

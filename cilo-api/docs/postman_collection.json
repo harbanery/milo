@@ -360,7 +360,7 @@
             },
             "method": "DELETE",
             "url": "{{base_url}}/v1/chat/conversations/:id",
-            "description": "Menghapus percakapan milik user login beserta pesan dan sitasinya."
+            "description": "Menghapus percakapan milik user login beserta pesan dan sitasinya; rating feedback tetap tersimpan."
           }
         },
         {
@@ -517,7 +517,7 @@
             },
             "method": "DELETE",
             "url": "{{base_url}}/v1/mobile/conversations/:id",
-            "description": "Menghapus percakapan milik user beserta pesan dan sitasinya."
+            "description": "Menghapus percakapan milik user beserta pesan dan sitasinya; rating feedback tetap tersimpan."
           }
         },
         {
@@ -906,7 +906,7 @@
             },
             "method": "DELETE",
             "url": "{{base_url}}/api/v1/mobile/chatbot/conversations/:id",
-            "description": "Menghapus percakapan milik user beserta pesan dan sitasinya."
+            "description": "Menghapus percakapan milik user beserta pesan dan sitasinya; rating feedback tetap tersimpan."
           },
           "response": [
             {

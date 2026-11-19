@@ -1270,7 +1270,7 @@
           "Portal"
         ],
         "summary": "Hapus percakapan",
-        "description": "Menghapus percakapan milik user login beserta pesan dan sitasinya.",
+        "description": "Menghapus percakapan milik user login beserta pesan dan sitasinya; rating feedback tetap tersimpan.",
         "security": [
           {
             "userBearer": []
@@ -1544,7 +1544,7 @@
           "Mobile"
         ],
         "summary": "Hapus percakapan (mobile)",
-        "description": "Menghapus percakapan milik user beserta pesan dan sitasinya.",
+        "description": "Menghapus percakapan milik user beserta pesan dan sitasinya; rating feedback tetap tersimpan.",
         "security": [
           {
             "userBearer": []

@@ -636,8 +636,12 @@ func (r *chatRepository) CountUserConversations(nik string) (int64, error) {
 	return count, err
 }
 
-// DeleteConversation removes the conversation row; messages follow via the
-// messages_conversation_id_fk ON DELETE CASCADE constraint.
+// DeleteConversation removes the conversation row; messages and
+// message_citations follow via the messages_conversation_id_fk ON DELETE
+// CASCADE constraint. Feedback rows are deliberately KEPT (DROID.md
+// fix-list: feedback survives chat/message deletion — no FK on
+// feedbacks.message_id), so the dashboard kepuasan aggregate keeps
+// counting ratings of deleted conversations.
 func (r *chatRepository) DeleteConversation(id int64) error {
 	return r.DB.Where("id = ?", id).Delete(&entity.Conversation{}).Error
 }

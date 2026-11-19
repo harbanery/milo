@@ -65,6 +65,18 @@ func TestExtractAnswerFlag(t *testing.T) {
 			wantYes:  false,
 		},
 		{
+			name:     "flag inline di tengah kalimat tetap dibersihkan",
+			input:    "Cuti tahunan 12 hari [[FLAG: yes]] setelah 12 bulan kerja.",
+			wantText: "Cuti tahunan 12 hari setelah 12 bulan kerja.",
+			wantYes:  true,
+		},
+		{
+			name:     "flag inline no di tengah kalimat",
+			input:    "Mohon maaf [[FLAG: no]] informasi tidak tersedia.",
+			wantText: "Mohon maaf informasi tidak tersedia.",
+			wantYes:  false,
+		},
+		{
 			name:     "teks hanya flag",
 			input:    "[[FLAG: no]]",
 			wantText: "",

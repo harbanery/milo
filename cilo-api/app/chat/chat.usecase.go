@@ -84,6 +84,17 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] marker.
 var answerFlagRegex = regexp.MustCompile(`(?im)^[\t ]*\[\[FLAG[\t ]*:[\t ]*(yes|no)[\t ]*\]\][\t ]*$`)
 
+// inlineAnswerFlagRegex matches the same marker written mid-sentence against
+// the prompt instruction (DROID.md fix-list: "pastikan flagnya tidak muncul
+// saat mau ditampilkan ke response") — scrubbed too so no marker ever leaks
+// into the displayed answer.
+var inlineAnswerFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*(yes|no)[\t ]*\]\]`)
+
+// inlineFlagGapRegex collapses the spaces left around a scrubbed inline
+// marker ("hari [[FLAG: yes]] setelah" -> "hari setelah", not "hari  setelah"
+// nor "harisetelah").
+var inlineFlagGapRegex = regexp.MustCompile(` *\x00 *`)
+
 // extractAnswerFlag strips the LLM-1 answer flag and reports whether the
 // model says it actually answered (DROID.md fix-list: flag terjawab). The
 // refusal wording is free-form AI text ("Mohon maaf, saya tidak yakin
@@ -92,7 +103,22 @@ var answerFlagRegex = regexp.MustCompile(`(?im)^[\t ]*\[\[FLAG[\t ]*:[\t ]*(yes|
 // answered so older cached replies keep working.
 func extractAnswerFlag(text string) (string, bool) {
 	matches := answerFlagRegex.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 {
+		// No line-anchored marker: honor an inline one (if the model wrote
+		// it mid-text) but still scrub every occurrence below.
+		matches = inlineAnswerFlagRegex.FindAllStringSubmatch(text, -1)
+	}
 	cleaned := answerFlagRegex.ReplaceAllString(text, "")
+	// Scrub any inline remainder: mark it first, then collapse the
+	// surrounding spaces into a single one (dropped when neither side had
+	// a space, e.g. "12 hari[[FLAG: yes]],").
+	cleaned = inlineAnswerFlagRegex.ReplaceAllString(cleaned, "\x00")
+	cleaned = inlineFlagGapRegex.ReplaceAllStringFunc(cleaned, func(gap string) string {
+		if strings.Contains(gap, " ") {
+			return " "
+		}
+		return ""
+	})
 	cleaned = strings.TrimSpace(cleaned)
 	if len(matches) == 0 {
 		return cleaned, true
