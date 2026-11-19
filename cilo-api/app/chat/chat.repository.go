@@ -63,6 +63,14 @@ type ChatRepository interface {
 	// feedback, so history replay knows an answer was already rated.
 	ListFeedbacksByMessageIDs(messageIDs []int64) (map[int64]entity.Feedback, error)
 
+	// FindProvenAnswer looks up a previously delivered, citation-backed
+	// answer whose preceding USER message normalizes to the same question
+	// (DROID.md fix-list: "saat user lain mengirimkan keyword yang sama,
+	// maka akan terjawab setidaknya sama"). Only answered RAG turns whose
+	// document citations still resolve to an AKTIF, non-deleted document
+	// qualify; the newest match wins.
+	FindProvenAnswer(question string) (*ProvenAnswerRow, error)
+
 	VectorSearch(embedding pgvector.Vector, limit int) ([]VectorResult, error)
 	// SearchDocumentChunks is the keyword rescue for document retrieval
 	// (DROID.md fix-list: citation dokumen belum akurat): when the vector
@@ -355,6 +363,70 @@ func (r *chatRepository) ListFeedbacksByMessageIDs(messageIDs []int64) (map[int6
 		feedbacks[row.MessageID] = row
 	}
 	return feedbacks, nil
+}
+
+// ProvenAnswerRow is a previously delivered BOT answer eligible for replay
+// across users (DROID.md fix-list: same normalized question → at least the
+// same answer).
+type ProvenAnswerRow struct {
+	MessageID      int64   `gorm:"column:message_id"`
+	ConversationID int64   `gorm:"column:conversation_id"`
+	Text           string  `gorm:"column:text"`
+	Source         string  `gorm:"column:source"`
+	Confidence     float64 `gorm:"column:confidence"`
+}
+
+// FindProvenAnswer pairs every BOT message with the USER message that
+// immediately preceded it in the same conversation, keeps the pairs whose
+// question normalizes (lowercase, whitespace collapsed) to the incoming
+// one, and returns the BEST answered RAG reply that still has a document
+// citation resolving to an AKTIF, non-deleted document. "Best" implements
+// the DROID.md fix-list "setidaknya sama atau lebih ditingkatkan
+// akurasinya **bukan berdasarkan rating tapi confidence**": candidates
+// rank by confidence (highest first), then newest — feedback ratings play
+// no part. Contact-intent and refusal turns never qualify (unanswered /
+// error are filtered here; the contact-hint texts are rejected by the
+// usecase).
+func (r *chatRepository) FindProvenAnswer(question string) (*ProvenAnswerRow, error) {
+	var row ProvenAnswerRow
+	err := r.DB.Raw(`
+		SELECT bot.id AS message_id, bot.conversation_id, bot.text, bot.source,
+		       COALESCE(bot.confidence, 0) AS confidence
+		FROM cilo.messages bot
+		JOIN LATERAL (
+			SELECT m.text AS question
+			FROM cilo.messages m
+			WHERE m.conversation_id = bot.conversation_id
+			  AND m.sender = 'USER'
+			  AND m.id < bot.id
+			ORDER BY m.id DESC
+			LIMIT 1
+		) q ON TRUE
+		WHERE bot.sender = 'BOT'
+		  AND bot.unanswered = false
+		  AND bot.error = false
+		  AND bot.source = 'RAG'
+		  AND LOWER(BTRIM(REGEXP_REPLACE(q.question, '\s+', ' ', 'g'))) =
+		      LOWER(BTRIM(REGEXP_REPLACE(?, '\s+', ' ', 'g')))
+		  AND EXISTS (
+			SELECT 1
+			FROM cilo.message_citations mc
+			JOIN cilo.document_chunks ch ON ch.id = mc.chunk_id
+			JOIN cilo.documents d ON d.id = ch.document_id
+			WHERE mc.message_id = bot.id
+			  AND mc.chunk_id IS NOT NULL
+			  AND d.status = 'AKTIF'
+			  AND d.deleted_at IS NULL
+		  )
+		ORDER BY COALESCE(bot.confidence, 0) DESC, bot.id DESC
+		LIMIT 1`, question).Scan(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	if row.MessageID == 0 {
+		return nil, nil
+	}
+	return &row, nil
 }
 
 // VectorSearch runs the cosine similarity search over document_chunks.embedding

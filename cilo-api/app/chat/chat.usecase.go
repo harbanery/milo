@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -165,13 +166,13 @@ type ChatUseCase interface {
 }
 
 type chatUseCase struct {
-	DB      *gorm.DB
-	Log     *logrus.Logger
+	DB       *gorm.DB
+	Log      *logrus.Logger
 	Validate *validator.Validate
-	Config  *viper.Viper
-	Repo    ChatRepository
-	Redis   *redis.Client
-	Gemini  *helper.GeminiClient
+	Config   *viper.Viper
+	Repo     ChatRepository
+	Redis    *redis.Client
+	Gemini   *helper.GeminiClient
 	// Storage serves chat image uploads (DROID.md fix-list minio):
 	// Cloudinary when configured, MinIO as the S3-compatible fallback.
 	Storage *helper.Storage
@@ -699,6 +700,10 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 	var answer cachedAnswer
 	var hit bool
+	// DROID.md fix-list (jawaban terbukti lintas user): a replayed proven
+	// answer costs no Gemini call either — mirror the cache-hit bookkeeping
+	// (cache_hit, no tokens).
+	replayed := false
 	if image != nil {
 		// Image answers are request-specific: the Redis answer cache is
 		// bypassed (DROID.md chat upload image).
@@ -719,16 +724,21 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(embedQuery))
 		answer, hit = u.readAnswerCache(c.Context(), cacheKey)
 		if !hit {
-			answer, err = u.generateAnswer(c.Context(), settings, message, embedQuery, conversation.CategoryID)
-			if err != nil {
-				// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
-				// lagi memutus request â€” chat menjawab dengan fallback error
-				// saja. Fallback error TIDAK di-cache: kegagalannya
-				// transien, pertanyaan yang sama pantas dicoba lagi.
-				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-				answer = u.buildErrorFallbackFor(err, conversation.CategoryID)
+			if proven := u.lookupProvenAnswer(message); proven != nil {
+				answer = *proven
+				replayed = true
+				u.writeAnswerCache(context.Background(), cacheKey, *proven)
 			} else {
-				u.writeAnswerCache(context.Background(), cacheKey, answer)
+				answer, err = u.generateAnswer(c.Context(), settings, message, embedQuery, conversation.CategoryID)
+				if err != nil {
+					// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
+					// lagi memutus request — chat menjawab dengan fallback
+					// error saja; fallback error TIDAK di-cache.
+					u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
+					answer = u.buildErrorFallbackFor(err, conversation.CategoryID)
+				} else {
+					u.writeAnswerCache(context.Background(), cacheKey, answer)
+				}
 			}
 		} else {
 			// DROID.md source enum: a cached reply is always tagged CACHE.
@@ -743,12 +753,13 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		Source:         answer.Source,
 		Confidence:     answer.Confidence,
 		Unanswered:     !answer.Answered,
-		CacheHit:       hit,
+		CacheHit:       hit || replayed,
 		LatencyMs:      int(time.Since(started).Milliseconds()),
 	}
-	if !hit {
+	if !hit && !replayed {
 		// A fresh generation (or a failed one) touched the Gemini API;
-		// a cache hit replays a stored answer, so it costs no tokens.
+		// a cache hit / proven replay reuses a stored answer, so it costs
+		// no tokens.
 		assistantMessage.APICall = true
 		assistantMessage.TokensIn = answer.TokensIn
 		assistantMessage.TokensOut = answer.TokensOut
@@ -890,6 +901,65 @@ func (u *chatUseCase) resolveConversation(requester *requesterIdentity, conversa
 		return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat percakapan")
 	}
 	return conversation, nil
+}
+
+// lookupProvenAnswer replays a previously delivered, citation-backed answer
+// for the same normalized question (DROID.md fix-list: "apabila ada chat
+// yang sudah terjawab dan sesuai kategori & sitasi ... saat user lain
+// mengirimkan keyword yang sama, maka akan terjawab setidaknya sama"). The
+// Redis answer cache only lives 600s and keys on the history-enriched
+// query; the durable store is messages + message_citations themselves —
+// any answered RAG turn whose document citations are still AKTIF
+// qualifies (FindProvenAnswer). The replay re-freezes the citations onto
+// the new BOT message, so the answer and its sources stay identical.
+func (u *chatUseCase) lookupProvenAnswer(message string) *cachedAnswer {
+	row, err := u.Repo.FindProvenAnswer(message)
+	if err != nil {
+		u.Log.Warnf("proven answer lookup failed: %v", err)
+		return nil
+	}
+	if row == nil {
+		return nil
+	}
+	// Contact-intent answers are user-specific (their closing paragraph
+	// freezes a contact hint for that conversation) — never replay them.
+	if _, hasContact := trailingContactHint(row.Text); hasContact {
+		return nil
+	}
+	citations, err := u.Repo.ListCitationsByMessageIDs([]int64{row.MessageID})
+	if err != nil {
+		u.Log.Warnf("failed to load proven citations: %v", err)
+		return nil
+	}
+	chunkIDs := make([]int64, 0, len(citations))
+	for _, citation := range citations {
+		if citation.ChunkID != nil {
+			chunkIDs = append(chunkIDs, *citation.ChunkID)
+		}
+	}
+	documentURLs, err := u.Repo.DocumentURLsByChunkIDs(chunkIDs)
+	if err != nil {
+		u.Log.Warnf("failed to resolve proven citation urls: %v", err)
+		documentURLs = map[int64]string{}
+	}
+	replayed := make([]CitationData, 0, len(citations))
+	for _, citation := range citations {
+		data := citationToData(citation)
+		if citation.ChunkID != nil {
+			if url, known := documentURLs[*citation.ChunkID]; known && url != "" {
+				data.URL = url
+			}
+		}
+		replayed = append(replayed, data)
+	}
+	return &cachedAnswer{
+		Answer:     row.Text,
+		Answered:   true,
+		Source:     entity.SourceCache,
+		Confidence: row.Confidence,
+		Bubbles:    textBubbles(row.Text),
+		Citations:  replayed,
+	}
 }
 
 func (u *chatUseCase) readAnswerCache(ctx context.Context, key string) (cachedAnswer, bool) {
@@ -1173,6 +1243,68 @@ func (u *chatUseCase) hybridizeChunks(message string, vectorChunks []VectorResul
 	return merged
 }
 
+// rerankTopK bounds how many best-first candidates the optional LLM-1
+// reranker re-scores (docs/score.md §3.4: "Ambil top-6/8 kandidat ... lalu
+// minta LLM-1 memilih").
+const rerankTopK = 8
+
+// rerankEnabled reports whether the LLM-1 reranker is on. DROID.md fix-list
+// ("golden set & rerank bisa disediakan tanpa perlu env"): rerank runs by
+// DEFAULT — no env needed; set RAG_RERANK_ENABLED=false|0 to turn it off
+// (cost control). docs/score.md §7 checklist "Reranker LLM-1 atas top-8
+// kandidat".
+func rerankEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("RAG_RERANK_ENABLED"))) {
+	case "false", "0":
+		return false
+	default:
+		return true
+	}
+}
+
+// rerankCandidates re-scores the top candidates with LLM-1 before selection
+// (docs/score.md §3.4: usually +10–20 precision points — the single case
+// where a generic off-topic chunk wins the vector score gets corrected
+// here). Best-effort: any failure or empty reply keeps the retrieval order,
+// and the candidates below the reranked head stay in their original order
+// behind it.
+func (u *chatUseCase) rerankCandidates(ctx context.Context, message string, chunks []VectorResult) []VectorResult {
+	if !rerankEnabled() || strings.TrimSpace(message) == "" || len(chunks) <= 2 {
+		return chunks
+	}
+	top := chunks
+	if len(top) > rerankTopK {
+		top = top[:rerankTopK]
+	}
+	candidates := make([]string, 0, len(top))
+	for _, chunk := range top {
+		candidates = append(candidates, fmt.Sprintf("%s (halaman %d, chunk %d)\n%s",
+			chunk.DocumentTitle, chunk.PageNumber, chunk.ChunkIndex, chunk.Content))
+	}
+	rerankCtx, cancel := context.WithTimeout(ctx, minGenerationTimeout)
+	defer cancel()
+	ranked, err := u.Gemini.Rerank(rerankCtx, message, candidates)
+	if err != nil {
+		u.Log.Warnf("rerank failed, keeping retrieval order: %v", err)
+		return chunks
+	}
+	if len(ranked) == 0 {
+		return chunks
+	}
+	reordered := make([]VectorResult, 0, len(chunks))
+	inHead := make(map[int]bool, len(ranked))
+	for _, index := range ranked {
+		reordered = append(reordered, top[index])
+		inHead[index] = true
+	}
+	for index := range top {
+		if !inHead[index] {
+			reordered = append(reordered, top[index])
+		}
+	}
+	return append(reordered, chunks[len(top):]...)
+}
+
 // buildEmbedQuery enriches the question with the last conversation turns
 // for the EMBEDDING ONLY (docs/score.md §3.5: perbaiki query, bukan hanya
 // dokumen). A dangling follow-up ("kalau untuk anak kedua?") carries no
@@ -1269,6 +1401,11 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 			faqs = results
 		}
 	}
+
+	// docs/score.md §3.4 (opsional, RAG_RERANK_ENABLED): LLM-1 re-scores the
+	// top candidates before selection — the biggest precision win when the
+	// top vector hit is generic but off-topic.
+	chunks = u.rerankCandidates(ctx, message, chunks)
 
 	// DROID.md fix-list (multi-source citations): every FAQ and document
 	// chunk above the threshold is cited together; see selectRetrieval.
@@ -1419,6 +1556,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 			}
 			// Same selection rules as the text path (DROID.md fix-list:
 			// every candidate above the threshold is used together).
+			// docs/score.md §3.4: the optional LLM-1 reranker applies to the
+			// image path's accompanying text too.
+			chunks = u.rerankCandidates(ctx, message, chunks)
 			matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
 			// DROID.md fix-list (citation dokumen belum akurat): the
 			// keyword rescue applies to the image path too.

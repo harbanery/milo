@@ -42,3 +42,37 @@ func TestIsGeminiLocationUnsupported(t *testing.T) {
 		})
 	}
 }
+
+// docs/score.md §3.4 (opsional reranker LLM-1): ParseRerankReply turns the
+// model's bare ranked number list into 0-based indexes, dropping junk,
+// out-of-range numbers, and duplicates.
+func TestParseRerankReply(t *testing.T) {
+	cases := []struct {
+		name   string
+		reply  string
+		count  int
+		want   []int
+	}{
+		{"ranked list", "3,1,5", 6, []int{2, 0, 4}},
+		{"spaced multi-line", " 2, 4 \n", 5, []int{1, 3}},
+		{"prose wrapper kept digits only", "Jawaban: 1,3", 4, []int{0, 2}},
+		{"none relevant", "0", 5, []int{}},
+		{"out of range dropped", "1,9,2", 2, []int{0, 1}},
+		{"duplicates dropped", "2,2,1", 3, []int{1, 0}},
+		{"garbage", "maaf tidak bisa", 3, []int{}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ParseRerankReply(tc.reply, tc.count)
+			if len(got) != len(tc.want) {
+				t.Fatalf("ParseRerankReply(%q, %d) = %v, want %v", tc.reply, tc.count, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("ParseRerankReply(%q, %d) = %v, want %v", tc.reply, tc.count, got, tc.want)
+				}
+			}
+		})
+	}
+}

@@ -9,7 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -264,6 +267,22 @@ func main() {
 		return
 	}
 
+	// 5c. -golden [path]: evaluate the golden set end-to-end on retrieval
+	// (docs/score.md §4.2 + §7 checklist "Ukur dulu" & "Kalibrasi threshold
+	// dari golden set"): hit-rate@1, recall@4, OOT fallback rate, and a
+	// suggested threshold window derived from the measured scores.
+	if len(os.Args) > 1 && os.Args[1] == "-golden" {
+		path := "../docs/knowledge/golden-set.md"
+		if _, err := os.Stat(path); err != nil {
+			path = "docs/knowledge/golden-set.md"
+		}
+		if len(os.Args) > 2 {
+			path = os.Args[2]
+		}
+		runGoldenEval(db, threshold, path)
+		return
+	}
+
 	// 6. live probe searches
 	questions := os.Args[1:]
 	if len(questions) == 0 {
@@ -309,4 +328,296 @@ func main() {
 			fmt.Printf("  #%d score=%.1f [%s#%d] %.60s\n", i+1, h.Score, h.Title, h.Idx, h.Head)
 		}
 	}
+}
+
+// goldenRow is one parsed golden-set line (docs/knowledge/golden-set.md):
+// "N. pertanyaan | kunci jawaban | sumber yang benar".
+type goldenRow struct {
+	Number    int
+	Question  string
+	Key       string
+	Source    string
+	Fragments []string // expected document-title fragments (from `dok "..."` / `dok TM`)
+	ExpectsFAQ     bool
+	ExpectsFallback bool
+}
+
+// goldenLineRegex matches the numbered golden-set rows; header/blank/fenced
+// lines never carry the "N. a | b | c" shape.
+var goldenLineRegex = regexp.MustCompile(`^\s*(\d+)\.\s+(.+?)\s+\|\s+(.+?)\s+\|\s+(.+?)\s*$`)
+
+// docRefRegex extracts every document reference in the loose "sumber"
+// column: a quoted title `dok "Panduan CTOD..."` (group 1) or a bare token
+// `dok TM` (group 2).
+var docRefRegex = regexp.MustCompile(`(?i)\bdok\s+(?:"([^"]*)"|([^\s|]+))`)
+
+// parseGoldenSet reads the golden-set markdown into rows. The `dok` column
+// is loose prose, so expected sources are extracted as: every quoted
+// fragment after `dok` (ellipsis "..." trimmed — the file abbreviates long
+// titles), plus a bare `dok TM` token (matched against "time management"
+// titles). "FALLBACK" marks out-of-topic rows; a mention of "FAQ" means an
+// FAQ hit also counts as correct.
+func parseGoldenSet(content string) []goldenRow {
+	rows := []goldenRow{}
+	for _, line := range strings.Split(content, "\n") {
+		match := goldenLineRegex.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		number, _ := strconv.Atoi(match[1])
+		// The OOT marker lives loose: some rows put "FALLBACK" in the key
+		// column ("... | FALLBACK | —"), others in the source column
+		// ("... | — | FALLBACK (data pribadi...)") — check both.
+		oot := strings.Contains(strings.ToUpper(match[3]), "FALLBACK") ||
+			strings.Contains(strings.ToUpper(match[4]), "FALLBACK")
+		row := goldenRow{
+			Number:    number,
+			Question:  match[2],
+			Key:       match[3],
+			Source:    match[4],
+			ExpectsFAQ: strings.Contains(strings.ToUpper(match[4]), "FAQ"),
+			ExpectsFallback: oot,
+		}
+		for _, ref := range docRefRegex.FindAllStringSubmatch(match[4], -1) {
+			raw := ref[1]
+			if raw == "" {
+				raw = ref[2]
+			}
+			if fragment := normalizeTitleFragment(raw); fragment != "" {
+				row.Fragments = append(row.Fragments, fragment)
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// normalizeTitleFragment lowercases a golden-set title fragment and strips
+// trailing ellipses ("Panduan CTOD: Laporan..." → "panduan ctod: laporan").
+func normalizeTitleFragment(fragment string) string {
+	fragment = strings.ToLower(strings.TrimSpace(fragment))
+	for strings.HasSuffix(fragment, "...") || strings.HasSuffix(fragment, "…") {
+		fragment = strings.TrimSuffix(strings.TrimSuffix(fragment, "..."), "…")
+	}
+	return strings.TrimSpace(fragment)
+}
+
+// titleMatchesFragments reports whether an AKTIF document title satisfies
+// any expected fragment: containment either way, with short fragments (<4
+// chars, e.g. "tm") mapped to their known long form first — a 2-char
+// substring would match unrelated titles.
+func titleMatchesFragments(title string, fragments []string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(title))
+	for _, fragment := range fragments {
+		if fragment == "" {
+			continue
+		}
+		needle := fragment
+		switch needle {
+		case "tm":
+			needle = "time management"
+		case "pp":
+			needle = "peraturan perusahaan"
+		}
+		if len(needle) >= 4 {
+			if strings.Contains(normalized, needle) || strings.Contains(needle, normalized) {
+				return true
+			}
+			continue
+		}
+		if needle == normalized || strings.Contains(normalized, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// runGoldenEval embeds every golden-set question with LLM-2, runs the same
+// cosine search the live pipeline starts from (top-6 chunks AKTIF + top-3
+// FAQ AKTIF/PERLU_TINJAUAN), and aggregates the docs/score.md §4.3 metrics.
+// Vector-only by design: the live pipeline's hybrid boost and category
+// anchor can only promote exact-term/same-category hits, so vector numbers
+// are the pessimistic floor. It also derives a threshold calibration window
+// (§6): the lowest top-1 score among correctly-hit in-context questions vs
+// the highest top-1 score among out-of-topic questions.
+func runGoldenEval(db *gorm.DB, threshold int, path string) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Printf("GOLDEN_READ_ERROR: %v\n", err)
+		os.Exit(1)
+	}
+	rows := parseGoldenSet(string(raw))
+	if len(rows) == 0 {
+		fmt.Printf("GOLDEN_PARSE_ERROR: tidak ada baris 'N. pertanyaan | kunci | sumber' di %s\n", path)
+		os.Exit(1)
+	}
+
+	// Known document titles — to warn when the golden set references
+	// documents that no longer exist in the knowledge base.
+	var titles []string
+	if err := db.Raw(`SELECT title FROM cilo.documents WHERE deleted_at IS NULL`).Scan(&titles).Error; err != nil {
+		fmt.Printf("GOLDEN_DOC_LIST_ERROR: %v\n", err)
+	}
+	for _, row := range rows {
+		for _, fragment := range row.Fragments {
+			found := false
+			for _, title := range titles {
+				if titleMatchesFragments(title, []string{fragment}) {
+					found = true
+					break
+				}
+			}
+			if !found && !row.ExpectsFallback {
+				fmt.Printf("GOLDEN_WARN: #%d merujuk dokumen %q yang tidak ada di DB — sesuaikan golden-set.md dengan KB aktif\n", row.Number, fragment)
+			}
+		}
+	}
+
+	client := helper.NewGeminiClient(
+		os.Getenv("GEMINI_API_KEY"),
+		os.Getenv("GEMINI_EMBEDDING_API_KEY"),
+		os.Getenv("GEMINI_MODEL"),
+		os.Getenv("GEMINI_EMBEDDING_MODEL"),
+		os.Getenv("GEMINI_BASE_URL"),
+	)
+
+	type chunkHit struct {
+		Title string  `gorm:"column:title"`
+		Score float64 `gorm:"column:score"`
+	}
+	type faqHit struct {
+		Question string  `gorm:"column:question"`
+		Score    float64 `gorm:"column:score"`
+	}
+
+	inContext, oot := 0, 0
+	hit1, recall4 := 0, 0
+	fallbackOK := 0
+	minCorrectTop1 := -1.0 // percent
+	maxOOTTop1 := -1.0     // percent
+
+	fmt.Printf("GOLDEN_EVAL: %d baris (threshold saat ini %d)\n", len(rows), threshold)
+	for _, row := range rows {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		vec, embErr := client.EmbedQuery(ctx, row.Question)
+		cancel()
+		if embErr != nil {
+			fmt.Printf("#%d EMBED_ERROR: %v\n", row.Number, embErr)
+			continue
+		}
+		vector := pgvector.NewVector(vec)
+		chunks := []chunkHit{}
+		if err := db.Raw(`
+			SELECT d.title, (1 - (c.embedding <=> ?)) * 100 AS score
+			FROM cilo.document_chunks c
+			JOIN cilo.documents d ON d.id = c.document_id
+			WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.embedding IS NOT NULL
+			ORDER BY c.embedding <=> ?
+			LIMIT 6`, vector, vector).Scan(&chunks).Error; err != nil {
+			fmt.Printf("#%d SEARCH_ERROR: %v\n", row.Number, err)
+			continue
+		}
+		faqs := []faqHit{}
+		if err := db.Raw(`
+			SELECT question, (1 - (embedding <=> ?)) * 100 AS score
+			FROM cilo.faqs
+			WHERE status IN ('AKTIF','PERLU_TINJAUAN') AND embedding IS NOT NULL
+			ORDER BY embedding <=> ?
+			LIMIT 3`, vector, vector).Scan(&faqs).Error; err != nil {
+			fmt.Printf("#%d FAQ_SEARCH_ERROR: %v\n", row.Number, err)
+		}
+
+		top1 := -1.0
+		top1Correct := false
+		if len(chunks) > 0 {
+			top1 = chunks[0].Score
+			top1Correct = chunks[0].Score >= float64(threshold) &&
+				len(row.Fragments) > 0 && titleMatchesFragments(chunks[0].Title, row.Fragments)
+		}
+		faqTop1 := -1.0
+		if len(faqs) > 0 {
+			faqTop1 = faqs[0].Score
+		}
+		if !top1Correct && row.ExpectsFAQ && faqTop1 >= float64(threshold) {
+			top1Correct = true
+			top1 = faqTop1
+		}
+
+		if row.ExpectsFallback {
+			oot++
+			strongest := math.Max(top1, faqTop1)
+			if strongest > maxOOTTop1 {
+				maxOOTTop1 = strongest
+			}
+			if strongest < float64(threshold) {
+				fallbackOK++
+				fmt.Printf("#%2d OOT ok       (top1=%.1f) %s\n", row.Number, strongest, row.Question)
+			} else {
+				fmt.Printf("#%2d OOT RISK    (top1=%.1f >= threshold) %s\n", row.Number, strongest, row.Question)
+			}
+			continue
+		}
+
+		inContext++
+		if top1Correct {
+			hit1++
+			if minCorrectTop1 < 0 || top1 < minCorrectTop1 {
+				minCorrectTop1 = top1
+			}
+		}
+		recall := top1Correct
+		for i, chunk := range chunks {
+			if i >= 4 {
+				break
+			}
+			if chunk.Score >= float64(threshold) && len(row.Fragments) > 0 &&
+				titleMatchesFragments(chunk.Title, row.Fragments) {
+				recall = true
+				break
+			}
+		}
+		if !recall && row.ExpectsFAQ && faqTop1 >= float64(threshold) {
+			recall = true
+		}
+		if recall {
+			recall4++
+		}
+		status := "MISS"
+		if top1Correct {
+			status = "hit@1"
+		} else if recall {
+			status = "recall@4"
+		}
+		firstTitle := "(kosong)"
+		if len(chunks) > 0 {
+			firstTitle = chunks[0].Title
+		}
+		fmt.Printf("#%2d %-10s (top1=%.1f) %s → %s\n", row.Number, status, top1, row.Question, firstTitle)
+		time.Sleep(150 * time.Millisecond)
+	}
+
+	fmt.Println("\nGOLDEN_SUMMARY (skor vektor murni — lantai pesimis; hybrid + anchor kategori hanya bisa menaikkan):")
+	if inContext > 0 {
+		fmt.Printf("  in-context      : %d pertanyaan\n", inContext)
+		fmt.Printf("  hit-rate@1      : %d/%d (%.0f%%) — target ≥ 70%%\n", hit1, inContext, float64(hit1)/float64(inContext)*100)
+		fmt.Printf("  recall@4        : %d/%d (%.0f%%) — target ≥ 90%%\n", recall4, inContext, float64(recall4)/float64(inContext)*100)
+	}
+	if oot > 0 {
+		fmt.Printf("  OOT fallback ok : %d/%d — false-answer risk pada %d pertanyaan (target ≤ 5%% in-context)\n",
+			fallbackOK, oot, oot-fallbackOK)
+	}
+	if minCorrectTop1 >= 0 && maxOOTTop1 >= 0 {
+		lo := int(maxOOTTop1) + 1
+		hi := int(minCorrectTop1)
+		if lo <= hi {
+			fmt.Printf("  kalibrasi threshold: skor top-1 benar terendah %.1f, OOT tertinggi %.1f → threshold optimal %d..%d (rasio dampak terbaik)\n",
+				minCorrectTop1, maxOOTTop1, lo, hi)
+		} else {
+			fmt.Printf("  kalibrasi threshold: OVERLAP (benar terendah %.1f < OOT tertinggi %.1f) — threshold tidak bisa memisahkan; perbaiki data (§5) atau aktifkan reranker\n",
+				minCorrectTop1, maxOOTTop1)
+		}
+	} else if minCorrectTop1 >= 0 {
+		fmt.Printf("  kalibrasi threshold: benar terendah %.1f (tanpa baris OOT) — jaga threshold di bawah angka ini\n", minCorrectTop1)
+	}
+	fmt.Println("  catatan: answer accuracy (≥ 85%) tetap diverifikasi manual dari jawaban bot + sitasi (§4.2)")
 }

@@ -455,6 +455,83 @@ func (g *GeminiClient) GenerateAnswerWithImage(ctx context.Context, systemInstru
 	return answer, nil
 }
 
+// rerankSystemInstruction drives the optional LLM-1 reranker (docs/score.md
+// §3.4 / §7 checklist "(Opsional) Reranker LLM-1 atas top-8 kandidat"):
+// given a question and numbered candidate excerpts, LLM-1 picks which ones
+// actually answer it, best first. Reply is a bare comma-separated number
+// list so parsing stays trivial.
+const rerankSystemInstruction = `Kamu menilai relevansi potongan dokumen terhadap sebuah pertanyaan kepegawaian.
+Balas HANYA daftar nomor kandidat yang benar-benar menjawab pertanyaan, diurutkan dari yang paling relevan, dipisah koma, tanpa teks lain.
+Contoh jawaban: 3,1,5
+Bila tidak ada kandidat yang relevan, balas hanya: 0`
+
+// ParseRerankReply extracts the ranked 0-based candidate indexes from a
+// reranker reply ("3,1,5" → [2,0,4]). Numbers outside 1..count and
+// duplicates are dropped; an empty result means "keep the original order"
+// (the model either refused or found nothing — the caller decides).
+func ParseRerankReply(reply string, count int) []int {
+	cleaned := strings.Map(func(r rune) rune {
+		switch {
+		case r >= '0' && r <= '9', r == ',', r == ' ', r == '\n', r == '\t':
+			return r
+		default:
+			return -1
+		}
+	}, reply)
+	ranked := []int{}
+	seen := map[int]bool{}
+	for _, part := range strings.Split(cleaned, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 1 || n > count || seen[n-1] {
+			continue
+		}
+		seen[n-1] = true
+		ranked = append(ranked, n-1)
+	}
+	return ranked
+}
+
+// Rerank asks LLM-1 which of the numbered candidate excerpts actually answer
+// the question (docs/score.md §3.4) and returns their 0-based indexes in
+// ranked order. One extra generateContent call per question — enabled
+// selectively by cilo-api (RAG_RERANK_ENABLED); any failure surfaces as an
+// error so the caller can keep the retrieval order (best-effort).
+func (g *GeminiClient) Rerank(ctx context.Context, question string, candidates []string) ([]int, error) {
+	if g.APIKey == "" {
+		return nil, fmt.Errorf("GEMINI_API_KEY is not configured")
+	}
+
+	var builder strings.Builder
+	fmt.Fprintf(&builder, "Pertanyaan: %s\n\nKandidat:\n", question)
+	for i, candidate := range candidates {
+		fmt.Fprintf(&builder, "[%d] %s\n\n", i+1, candidate)
+	}
+
+	var response GeminiGenerateResponse
+	request := GeminiGenerateRequest{
+		SystemInstruction: &GeminiContent{Parts: []GeminiPart{{Text: rerankSystemInstruction}}},
+		Contents: []GeminiContent{
+			{Role: "user", Parts: []GeminiPart{{Text: builder.String()}}},
+		},
+		GenerationConfig: GeminiGenerationConfig{
+			Temperature:     0,
+			MaxOutputTokens: 64,
+		},
+	}
+	if err := g.postJSON(ctx, g.endpoint(g.Model, "generateContent"), g.APIKey, &request, &response); err != nil {
+		return nil, err
+	}
+	answer := extractGenerateResult(response)
+	if answer.Text == "" {
+		return nil, fmt.Errorf("gemini rerank returned an empty answer")
+	}
+	return ParseRerankReply(answer.Text, len(candidates)), nil
+}
+
 // documentExtractionInstruction drives the ingest vision fallback (DROID.md
 // fix-list "contentnya bukan hanya teks tapi juga image yang berisikan
 // teks"): LLM-1 reads scanned pages and rewrites their text verbatim. The
