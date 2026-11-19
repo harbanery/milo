@@ -144,6 +144,8 @@ const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Tebalkan kata-kata penting pada jawaban (istilah kunci, angka, ketentuan) memakai penanda **tebal** markdown, seperlunya saja. " +
 	"Gunakan HANYA konteks yang diberikan untuk menjawab dan tetap berada dalam kategori topik yang sedang dibahas — " +
 	"sesuaikan dengan kategori pembahasan yang dicantumkan pada konteks, baik kategori master data maupun kategori quick chat. " +
+	"Guardrail RAG: validasi dan saring setiap fakta terhadap konteks yang diberikan sebelum menulisnya — " +
+	"yang tidak didukung konteks tidak boleh keluar; arahkan jawaban agar tetap aman, akurat, dan sesuai kebijakan perusahaan. " +
 	"Sebutkan nomor sumber seperti [1] pada bagian jawaban yang relevan HANYA bila kamu menjawab dari konteks dokumen berlabel [n]; " +
 	"FAQ adalah konteks pendukung TANPA nomor sumber — bila jawabanmu bersumber FAQ, jangan tulis nomor sumber sama sekali. " +
 	"Saat menjawab dari konteks dokumen, salin kalimat ketentuannya PERSIS sama dengan tulisan pada dokumen (verbatim), " +
@@ -223,7 +225,7 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 		return err
 	}
 
-	quickChats, err := u.Repo.ListActiveQuickChats()
+	quickChats, err := u.Repo.ListRankedQuickChats()
 	if err != nil {
 		u.Log.Errorf("failed to list quick chats for welcome: %v", err)
 		quickChats = []entity.QuickChat{}
@@ -235,8 +237,8 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 	response := WelcomeResponse{
 		Greeting:        greeting,
 		Intro:           intro,
-		QuickChats:      quickChats,
-		QuickChatGroups: u.groupQuickChats(quickChats),
+		QuickChats:      limitQuickChats(quickChats),
+		QuickChatGroups: u.chatQuickChatGroups(quickChats),
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"greeting":    greeting,
@@ -245,19 +247,34 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 	return helper.OK(c, "ok", response)
 }
 
-// groupQuickChats builds the two-level quick-chat payload (item 9): one
-// QuickChatGroup per Master Chat Cepat category, ordered by the category's
-// canonical (sort_order, name) order, each carrying its active quick chats.
-// Chats without a category land in a trailing "Lainnya" group.
-func (u *chatUseCase) groupQuickChats(chats []entity.QuickChat) []QuickChatGroup {
-	if len(chats) == 0 {
-		return []QuickChatGroup{}
-	}
+// chatQuickChatDisplayLimit caps the quick-chat chips the CHAT surfaces
+// render (DROID.md fix-list terbaru: "hanya menampilkan 5 data saja (untuk
+// admin sesuaikan)") — both the flat quick-chat list and each quick-chat
+// group. Admin pages keep their own paged listing in cilo-admin.
+const chatQuickChatDisplayLimit = 5
 
-	categories, err := u.Repo.ListQuickChatCategories()
+// limitQuickChats slices a ranked quick-chat list to the display limit.
+func limitQuickChats(chats []entity.QuickChat) []entity.QuickChat {
+	if len(chats) > chatQuickChatDisplayLimit {
+		return chats[:chatQuickChatDisplayLimit]
+	}
+	return chats
+}
+
+// chatQuickChatGroups builds the two-level quick-chat payload ranked and
+// capped for the CHAT surfaces (DROID.md fix-list terbaru): the top-5
+// categories by real usage (asked-and-answered turns, summed usage_count,
+// then sort_order), each carrying its top-5 quick chats in the same
+// per-chat ranking. rankedChats is the full ListRankedQuickChats result the
+// caller already fetched (nil fetches it here).
+func (u *chatUseCase) chatQuickChatGroups(rankedChats []entity.QuickChat) []QuickChatGroup {
+	categories, err := u.Repo.ListRankedQuickChatCategories()
 	if err != nil {
 		u.Log.Warnf("failed to list quick chat categories for grouping: %v", err)
 		categories = []entity.QuickChatCategory{}
+	}
+	if len(categories) > chatQuickChatDisplayLimit {
+		categories = categories[:chatQuickChatDisplayLimit]
 	}
 
 	groups := make([]QuickChatGroup, 0, len(categories)+1)
@@ -273,13 +290,18 @@ func (u *chatUseCase) groupQuickChats(chats []entity.QuickChat) []QuickChatGroup
 	index[uncategorized] = len(groups)
 	groups = append(groups, QuickChatGroup{ID: uncategorized, Name: uncategorizedKey, QuickChats: []entity.QuickChat{}})
 
-	for _, chat := range chats {
+	for _, chat := range rankedChats {
 		key := uncategorized
 		if chat.CategoryID != nil {
 			key = *chat.CategoryID
 		}
 		if at, ok := index[key]; ok {
-			groups[at].QuickChats = append(groups[at].QuickChats, chat)
+			// Per-group display cap: the input is already ranked, so the
+			// first 5 per group are that group's top 5 (DROID.md fix-list
+			// terbaru: "hanya menampilkan 5 data saja").
+			if len(groups[at].QuickChats) < chatQuickChatDisplayLimit {
+				groups[at].QuickChats = append(groups[at].QuickChats, chat)
+			}
 		}
 	}
 
@@ -297,19 +319,19 @@ func (u *chatUseCase) groupQuickChats(chats []entity.QuickChat) []QuickChatGroup
 	return result
 }
 
-// loadQuickChatGroups lists the active quick chats and groups them by their
-// Master Chat Cepat categories. Shared by every reply that shows the
-// two-level quick-chat chips without retrieved context (the fallback and the
-// conversational follow-up, DROID.md item 3). Repository errors degrade to
-// an empty slice — the reply then simply ships without the chips.
+// loadQuickChatGroups lists the ranked quick chats and groups them for the
+// reply chips. Shared by every reply that shows the two-level quick-chat
+// chips without retrieved context (the fallback and the conversational
+// follow-up, DROID.md item 3). Repository errors degrade to an empty slice —
+// the reply then simply ships without the chips.
 func (u *chatUseCase) loadQuickChatGroups() []QuickChatGroup {
-	quickChats := []entity.QuickChat{}
-	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
-		quickChats = list
+	rankedChats := []entity.QuickChat{}
+	if list, err := u.Repo.ListRankedQuickChats(); err == nil {
+		rankedChats = list
 	} else {
 		u.Log.Warnf("failed to list quick chats for reply chips: %v", err)
 	}
-	return u.groupQuickChats(quickChats)
+	return u.chatQuickChatGroups(rankedChats)
 }
 
 // greetName renders the ", Arif" suffix from a full name (empty when absent).
@@ -363,17 +385,18 @@ func (u *chatUseCase) buildTopicBubbles(requester *requesterIdentity, category *
 	quickChats := []entity.QuickChat{}
 	if category != nil {
 		categoryName = category.Name
-		if list, err := u.Repo.ListActiveQuickChatsByCategoryID(category.ID); err == nil {
-			quickChats = list
+		if list, err := u.Repo.ListRankedQuickChatsByCategoryID(category.ID); err == nil {
+			quickChats = limitQuickChats(list)
 		} else {
 			u.Log.Warnf("failed to list quick chats for topic: %v", err)
 		}
-	} else if list, err := u.Repo.ListActiveQuickChats(); err == nil {
+	} else if list, err := u.Repo.ListRankedQuickChats(); err == nil {
 		for _, chat := range list {
 			if chat.CategoryID == nil {
 				quickChats = append(quickChats, chat)
 			}
 		}
+		quickChats = limitQuickChats(quickChats)
 	} else {
 		u.Log.Warnf("failed to list quick chats for topic: %v", err)
 	}
@@ -1537,6 +1560,8 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 	"atau jelaskan apa yang terlihat pada gambar dan kaitkan dengan topik kepegawaian bila relevan, " +
 	"tetap dalam kategori topik yang sedang dibahas — sesuaikan dengan kategori pembahasan yang dicantumkan pada konteks, " +
 	"baik kategori master data maupun kategori quick chat. " +
+	"Guardrail RAG: setiap fakta harus lolos validasi terhadap konteks yang diberikan — yang tidak didukung konteks tidak boleh keluar; " +
+	"jawaban tetap aman, akurat, dan sesuai kebijakan perusahaan. " +
 	"Jika konteks dokumen diberikan, gunakan juga konteks tersebut; sebutkan nomor sumber seperti [1] HANYA bila kamu menjawab dari konteks dokumen berlabel [n] — " +
 	"FAQ adalah konteks pendukung TANPA nomor sumber, jadi bila jawabanmu bersumber FAQ jangan tulis nomor sumber sama sekali. " +
 	"Saat mengutip ketentuan dari konteks dokumen, salin kalimatnya PERSIS sama dengan tulisan pada dokumen (verbatim), " +
@@ -2008,13 +2033,18 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module string, settings helper.AppSettings, conversation *entity.Conversation, userMessage *entity.Message) error {
 	started := time.Now()
 	topics := ""
-	if categories, err := u.Repo.ListQuickChatCategories(); err == nil && len(categories) > 0 {
-		names := make([]string, 0, len(categories))
-		for _, category := range categories {
-			names = append(names, category.Name)
+	if groups := u.loadQuickChatGroups(); len(groups) > 0 {
+		names := make([]string, 0, len(groups))
+		for _, group := range groups {
+			if group.Name != "Lainnya" || len(group.QuickChats) > 0 {
+				names = append(names, group.Name)
+			}
 		}
-		topics = strings.Join(names, ", ")
-	} else {
+		if len(names) > 0 {
+			topics = strings.Join(names, ", ")
+		}
+	}
+	if topics == "" {
 		topics = "belum ada topik quick chat"
 	}
 	prompt := "Pesan pengguna: " + strings.TrimSpace(userMessage.Text) +
@@ -2143,8 +2173,8 @@ func (u *chatUseCase) buildErrorFallbackFor(err error, conversationCategory *int
 // Umum maka menghubungi nomor default").
 func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCategory *int64) (cachedAnswer, error) {
 	quickChats := []entity.QuickChat{}
-	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
-		quickChats = list
+	if list, err := u.Repo.ListRankedQuickChats(); err == nil {
+		quickChats = limitQuickChats(list)
 	} else {
 		u.Log.Warnf("failed to list quick chats for fallback: %v", err)
 	}
@@ -2156,7 +2186,7 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 	// hint takes the quick-chat CATEGORY/GROUP data, not the flat quick
 	// chats (fix-list: "data yang diambil quick chat category/group bukan
 	// quick chat") — clients render the chips from the reply itself.
-	groups := u.groupQuickChats(quickChats)
+	groups := u.loadQuickChatGroups()
 	chatHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 	bubbles := []Bubble{
 		{Type: BubbleText, Text: apology},
@@ -2199,8 +2229,8 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 // offered.
 func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *int64, confidence float64, tokensIn int, tokensOut int) cachedAnswer {
 	quickChats := []entity.QuickChat{}
-	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
-		quickChats = list
+	if list, err := u.Repo.ListRankedQuickChats(); err == nil {
+		quickChats = limitQuickChats(list)
 	} else {
 		u.Log.Warnf("failed to list quick chats for refused answer: %v", err)
 	}
@@ -2209,7 +2239,7 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 	// ever leaves the API — mobile cannot translate it); the hint takes the
 	// quick-chat CATEGORY/GROUP data, not the flat quick chats (fix-list:
 	// "data yang diambil quick chat category/group bukan quick chat").
-	groups := u.groupQuickChats(quickChats)
+	groups := u.loadQuickChatGroups()
 	chatHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 	bubbles := textBubbles(refusalText)
 	bubbles = append(bubbles, Bubble{Type: BubbleText, Text: chatHint, QuickChatGroups: groups})
@@ -2814,7 +2844,7 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	// pertama yang bukan pilihan kategori (pesan kedua dipakai bila pembuka
 	// adalah pilihan kategori).
 	tags := []entity.QuickChatCategory{}
-	if list, err := u.Repo.ListQuickChatCategories(); err == nil {
+	if list, err := u.Repo.ListRankedQuickChatCategories(); err == nil {
 		tags = list
 	} else {
 		u.Log.Warnf("failed to list quick chat categories for history titles: %v", err)
@@ -3278,8 +3308,8 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 
 	if message.Unanswered {
 		quickChats := []entity.QuickChat{}
-		if list, err := u.Repo.ListActiveQuickChats(); err == nil {
-			quickChats = list
+		if list, err := u.Repo.ListRankedQuickChats(); err == nil {
+			quickChats = limitQuickChats(list)
 		} else {
 			u.Log.Warnf("failed to list quick chats for history fallback: %v", err)
 		}
@@ -3302,7 +3332,7 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		// like the live reply — no placeholder ever leaves the API — with
 		// the quick-chat CATEGORY/GROUP data (fix-list: "data yang diambil
 		// quick chat category/group bukan quick chat").
-		groups := u.groupQuickChats(quickChats)
+		groups := u.loadQuickChatGroups()
 		replayedHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 
 		bubbles := make([]Bubble, 0, 5)
@@ -3370,12 +3400,15 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		parts := splitParagraphs(message.Text)
 		if len(parts) == 2 && strings.HasPrefix(parts[1], "Kamu dapat menanyakan ") {
 			quickChats := []entity.QuickChat{}
-			if list, err := u.Repo.ListActiveQuickChats(); err == nil {
+			if list, err := u.Repo.ListRankedQuickChats(); err == nil {
 				for _, chat := range list {
 					if strings.Contains(parts[1], chat.Title) {
 						quickChats = append(quickChats, chat)
 					}
 				}
+				// The frozen hint lists at most the display-limit titles, so
+				// the replayed chip row can never exceed it either.
+				quickChats = limitQuickChats(quickChats)
 			} else {
 				u.Log.Warnf("failed to list quick chats for topic replay: %v", err)
 			}

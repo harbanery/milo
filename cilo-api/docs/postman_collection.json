@@ -152,7 +152,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/portal/welcome",
-            "description": "Sapaan memakai nama depan user login, diikuti intro dan quick chat."
+            "description": "Sapaan memakai nama depan user login, diikuti intro dan quick chat (maks 5 grup/chip, urut paling sering ditanyakan dan terjawab)."
           }
         },
         {

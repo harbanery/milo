@@ -4,6 +4,7 @@ import { requireAdmin } from "@/server/auth";
 import { recordAudit } from "@/server/audit";
 import * as categories from "@/server/db/categories";
 import * as documents from "@/server/db/documents";
+import { mirrorMasterDelete, mirrorMasterRename } from "@/server/db/categorySync";
 import { guard, ok, requestIP } from "@/server/http";
 
 // DROID.md fix-list (db campion): id is a BIGINT auto-increment, not a uuid.
@@ -70,6 +71,13 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/categor
 
     const updated = await categories.updateCategory(id, patch);
 
+    // DROID.md fix-list terbaru: a master-category rename mirrors into the
+    // quick chat categories (name-linked, no FK); status stays unmirrored —
+    // cilo-api hides the chat chips of a NONAKTIF master category live.
+    if (typeof patch.name === "string" && patch.name !== category.name) {
+      await mirrorMasterRename(category.name, updated.name);
+    }
+
     await recordAudit({
       module: "PENGATURAN",
       action: "update_category",
@@ -116,6 +124,11 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/cate
     }
 
     await categories.deleteCategory(id);
+
+    // DROID.md fix-list terbaru: deleting a master category removes its
+    // mirrored quick chat category too; the FK unties its quick chats
+    // (SET NULL) so they survive in the chat's "Lainnya" bucket.
+    await mirrorMasterDelete(category.name);
 
     await recordAudit({
       module: "PENGATURAN",

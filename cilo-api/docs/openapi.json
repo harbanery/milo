@@ -314,7 +314,7 @@
           },
           "quick_chat_groups": {
             "type": "array",
-            "description": "Quick chat dua tingkat: kategori dulu, klik memunculkan quick chat anak. Daftar flat tetap disertakan untuk klien sederhana.",
+            "description": "Quick chat dua tingkat: kategori dulu, klik memunculkan quick chat anak. Maks 5 grup dan 5 chip per grup, diurut dari yang paling sering ditanyakan dan terjawab, lalu usage count, lalu sort order. Daftar flat tetap disertakan untuk klien sederhana.",
             "items": {
               "$ref": "#/components/schemas/QuickChatGroup"
             }

@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/server/auth";
 import { recordAudit } from "@/server/audit";
 import * as categories from "@/server/db/categories";
+import { mirrorMasterCreate } from "@/server/db/categorySync";
 import { buildMeta, created, getPagination, guard, ok, requestIP } from "@/server/http";
 
 // GET /api/v1/admin/categories — paged list ordered by name.
@@ -63,6 +64,11 @@ export async function POST(req: Request): Promise<NextResponse> {
       icon: (body.icon ?? "").trim(),
       isDefault: Boolean(body.is_default),
     });
+
+    // DROID.md fix-list terbaru: a master-category CRUD mirrors into the
+    // quick chat categories (no FK between them — the name is the link).
+    // Status is not mirrored; cilo-api filters chat visibility live.
+    await mirrorMasterCreate(category.name);
 
     await recordAudit({
       module: "PENGATURAN",
