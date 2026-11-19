@@ -631,15 +631,59 @@ func (r *chatRepository) ListRankedQuickChats() ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
 	// Category preloaded: the two-level quick chat (item 9) groups the chips
 	// by their Master Chat Cepat category.
-	err := r.DB.Preload("Category", func(db *gorm.DB) *gorm.DB {
-		return db.Order("cilo.quick_chat_categories.sort_order ASC, cilo.quick_chat_categories.name ASC")
-	}).Table("cilo.quick_chats qc").
-		Joins("LEFT JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id").
-		Where("qc.status = ?", entity.QuickChatActive).
-		Where("qc.category_id IS NULL OR NOT " + quickChatCategoryHiddenExpr("qcc")).
-		Order(quickChatAskedAnsweredExpr + " DESC, qc.usage_count DESC, qc.created_at ASC, qc.id ASC").
-		Find(&quickChats).Error
-	return quickChats, err
+	err := r.DB.Raw(`
+		SELECT qc.*
+		FROM cilo.quick_chats qc
+		LEFT JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id
+		WHERE qc.status = ?
+		  AND (qc.category_id IS NULL OR NOT `+quickChatCategoryHiddenExpr("qcc")+`)
+		ORDER BY `+quickChatAskedAnsweredExpr+` DESC, qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
+		entity.QuickChatActive).Scan(&quickChats).Error
+	if err != nil {
+		return nil, err
+	}
+	r.attachQuickChatCategories(quickChats)
+	return quickChats, nil
+}
+
+// attachQuickChatCategories fills each quick chat's Category pointer in one
+// extra query — the raw-SQL ranking queries around here cannot use gorm
+// Preload (the alias-hungry FROM/ORDER fragments get re-quoted by the query
+// builder — the SQLSTATE 42P01 "missing FROM-clause entry" the DROID.md
+// fix-list reported for `qc`/`qcc`), so the association is attached here
+// instead, mirroring the old Preload("Category") payload.
+func (r *chatRepository) attachQuickChatCategories(chats []entity.QuickChat) {
+	if len(chats) == 0 {
+		return
+	}
+	ids := make([]int64, 0, len(chats))
+	seen := map[int64]bool{}
+	for i := range chats {
+		if chats[i].CategoryID != nil && !seen[*chats[i].CategoryID] {
+			seen[*chats[i].CategoryID] = true
+			ids = append(ids, *chats[i].CategoryID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	categories := []entity.QuickChatCategory{}
+	if err := r.DB.Where("id IN ?", ids).
+		Order("cilo.quick_chat_categories.sort_order ASC, cilo.quick_chat_categories.name ASC").
+		Find(&categories).Error; err != nil {
+		// The repository carries no logger; degrade silently — the chips
+		// still render, only their category object stays nil.
+		return
+	}
+	byID := make(map[int64]*entity.QuickChatCategory, len(categories))
+	for i := range categories {
+		byID[categories[i].ID] = &categories[i]
+	}
+	for i := range chats {
+		if chats[i].CategoryID != nil {
+			chats[i].Category = byID[*chats[i].CategoryID]
+		}
+	}
 }
 
 // ListRankedQuickChatCategories returns the Master Chat Cepat categories
@@ -649,15 +693,16 @@ func (r *chatRepository) ListRankedQuickChats() ([]entity.QuickChat, error) {
 // category (fix-list terbaru) never surface.
 func (r *chatRepository) ListRankedQuickChatCategories() ([]entity.QuickChatCategory, error) {
 	categories := []entity.QuickChatCategory{}
-	err := r.DB.Table("cilo.quick_chat_categories qcc").
-		Where("NOT " + quickChatCategoryHiddenExpr("qcc")).
-		Order(`(SELECT COUNT(*) FROM cilo.messages m
+	err := r.DB.Raw(`
+		SELECT qcc.*
+		FROM cilo.quick_chat_categories qcc
+		WHERE NOT ` + quickChatCategoryHiddenExpr("qcc") + `
+		ORDER BY (SELECT COUNT(*) FROM cilo.messages m
 			JOIN cilo.quick_chats qc2 ON qc2.id = m.quick_chat_id
 			WHERE qc2.category_id = qcc.id AND m.sender = 'USER' AND m.unanswered = false) DESC,
 			(SELECT COALESCE(SUM(qc3.usage_count), 0) FROM cilo.quick_chats qc3
 			WHERE qc3.category_id = qcc.id AND qc3.status = 'AKTIF') DESC,
-			qcc.sort_order ASC, qcc.name ASC`).
-		Find(&categories).Error
+			qcc.sort_order ASC, qcc.name ASC`).Scan(&categories).Error
 	return categories, err
 }
 
@@ -667,15 +712,20 @@ func (r *chatRepository) ListRankedQuickChatCategories() ([]entity.QuickChatCate
 // NONAKTIF master category serves no chips either (fix-list terbaru).
 func (r *chatRepository) ListRankedQuickChatsByCategoryID(categoryID int64) ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
-	err := r.DB.
-		Preload("Category").
-		Table("cilo.quick_chats qc").
-		Joins("JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id").
-		Where("qc.status = ? AND qc.category_id = ?", entity.QuickChatActive, categoryID).
-		Where("NOT " + quickChatCategoryHiddenExpr("qcc")).
-		Order(quickChatAskedAnsweredExpr + " DESC, qc.usage_count DESC, qc.created_at ASC, qc.id ASC").
-		Find(&quickChats).Error
-	return quickChats, err
+	err := r.DB.Raw(`
+		SELECT qc.*
+		FROM cilo.quick_chats qc
+		JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id
+		WHERE qc.status = ?
+		  AND qc.category_id = ?
+		  AND NOT `+quickChatCategoryHiddenExpr("qcc")+`
+		ORDER BY `+quickChatAskedAnsweredExpr+` DESC, qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
+		entity.QuickChatActive, categoryID).Scan(&quickChats).Error
+	if err != nil {
+		return nil, err
+	}
+	r.attachQuickChatCategories(quickChats)
+	return quickChats, nil
 }
 
 // FindQuickChatCategoryByName loads one Master Chat Cepat category by exact
