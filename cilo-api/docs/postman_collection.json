@@ -324,7 +324,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations?page=1",
-            "description": "Param page; baris per halaman dari Pengaturan. title = kategori yang dibahas, message = pembahasan awal."
+            "description": "Param page, page_size opsional (default 10), dan search (topik, kode, atau isi pesan). title = kategori yang dibahas, message = pembahasan awal."
           }
         },
         {
@@ -342,7 +342,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations/:id",
-            "description": "Ganti :id dengan id percakapan. Tanpa kursor = 10 pesan terbaru; kursor memuat 10 pesan lebih tua."
+            "description": "Ganti :id dengan id percakapan. Tanpa kursor = 10 pesan terbaru; kursor memuat 10 pesan lebih tua (window tetap)."
           }
         },
         {

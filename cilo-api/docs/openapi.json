@@ -53,6 +53,25 @@
         },
         "description": "Halaman (1-based). Baris per halaman diatur dari halaman Pengaturan admin."
       },
+      "page_size": {
+        "name": "page_size",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "integer",
+          "default": 10
+        },
+        "description": "Baris per halaman. Default 10, maks 100 (bukan dari Pengaturan admin)."
+      },
+      "search": {
+        "name": "search",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Kata kunci pencarian riwayat: topik, kode percakapan, atau isi pesan."
+      },
       "id": {
         "name": "id",
         "in": "path",
@@ -70,7 +89,7 @@
         "schema": {
           "type": "string"
         },
-        "description": "Kursor paginasi: mengambil 10 pesan lebih tua dari pesan beracuan. Tanpa kursor = 10 pesan terbaru."
+        "description": "Kursor paginasi: 10 pesan lebih tua dari pesan beracuan. Tanpa kursor = 10 pesan terbaru."
       }
     },
     "schemas": {
@@ -1183,7 +1202,7 @@
           "Portal"
         ],
         "summary": "Riwayat percakapan user login",
-        "description": "Terpaginasi (param page; baris per halaman dari Pengaturan). title = kategori yang dibahas, message = pembahasan awal.",
+        "description": "Terpaginasi (page, page_size opsional default 10) plus pencarian search atas topik, kode, atau isi pesan. title = kategori yang dibahas, message = pembahasan awal.",
         "security": [
           {
             "userBearer": []
@@ -1192,6 +1211,12 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          },
+          {
+            "$ref": "#/components/parameters/search"
           }
         ],
         "responses": {
@@ -1437,7 +1462,7 @@
           "Mobile"
         ],
         "summary": "Riwayat percakapan (mobile)",
-        "description": "Sama dengan riwayat portal; identitas diambil dari token mobile.",
+        "description": "Sama dengan riwayat portal (page, page_size opsional, search); identitas diambil dari token mobile.",
         "security": [
           {
             "userBearer": []
@@ -1446,6 +1471,12 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/page"
+          },
+          {
+            "$ref": "#/components/parameters/page_size"
+          },
+          {
+            "$ref": "#/components/parameters/search"
           }
         ],
         "responses": {
@@ -1487,7 +1518,7 @@
           "Mobile"
         ],
         "summary": "Detail percakapan (mobile)",
-        "description": "Sama dengan detail portal: kursor opsional, window 10 pesan urut naik, welcome sintetis di awal.",
+        "description": "Sama dengan detail portal: kursor opsional, window tetap 10 pesan urut naik, welcome sintetis di awal.",
         "security": [
           {
             "userBearer": []

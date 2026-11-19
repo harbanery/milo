@@ -65,10 +65,16 @@ const (
 	// historyDefaultTitle is the history-list title of conversations outside
 	// the knowledge context (DROID.md fix-list: "Umum").
 	historyDefaultTitle = "Umum"
-	// detailWindow is the fixed message window of the cursor-paginated
-	// conversation detail (DROID.md item 2: 10 messages per load; the
-	// page/page_size params are taken out in favor of last_message_id).
+	// detailWindow is the FIXED message window of the cursor-paginated
+	// conversation detail (DROID.md item 2 + fix-list terbaru: default 10,
+	// bukan dari system_settings, TANPA param page_size — the cursor stays
+	// last_message_id).
 	detailWindow = 10
+	// conversationListDefaultPageSize is the literal default of the history
+	// list's page_size param (DROID.md fix-list terbaru: "default 10, bukan
+	// dari system_settings" — an explicit param overrides, settings never
+	// do).
+	conversationListDefaultPageSize = 10
 )
 
 // flagInstruction is appended to every context-bearing LLM-1 system prompt
@@ -2863,9 +2869,11 @@ func sanitizeTopicLabel(label string) string {
 }
 
 // ListConversations handles GET /v1/chat/conversations and
-// GET /v1/mobile/conversations (DROID.md: paginated for infinite scroll â€”
-// `page` query param; page_size comes from system_settings via the setting
-// middleware, standard meta envelope).
+// GET /v1/mobile/conversations (DROID.md: paginated for infinite scroll —
+// `page` query param, standard meta envelope). DROID.md fix-list terbaru:
+// the `page_size` query param defaults to a literal 10 — NOT from
+// system_settings — and `search` filters the history by topic label,
+// conversation code, or any message text.
 func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "LIST CONVERSATIONS"
@@ -2876,20 +2884,29 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 		return err
 	}
 
-	page, pageSize := helper.GetPagination(c)
+	page, _ := helper.GetPagination(c)
+	// DROID.md fix-list terbaru ("page size (default 10, bukan dari
+	// system_settings)"): the window size comes ONLY from the explicit
+	// page_size param; absent/invalid → literal 10.
+	pageSize := int64(conversationListDefaultPageSize)
+	if override, ok := queryPageSize(c.Query("page_size")); ok {
+		pageSize = override
+	}
+	search := strings.TrimSpace(c.Query("search"))
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
 		"nik":       requester.NIK,
 		"page":      page,
 		"page_size": pageSize,
+		"search":    search,
 	})).Info("")
 
-	total, err := u.Repo.CountUserConversations(requester.NIK)
+	total, err := u.Repo.CountUserConversations(requester.NIK, search)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
 	}
 
-	conversations, err := u.Repo.ListUserConversations(requester.NIK, int(pageSize), helper.PaginationOffset(page, pageSize))
+	conversations, err := u.Repo.ListUserConversations(requester.NIK, int(pageSize), helper.PaginationOffset(page, pageSize), search)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat riwayat percakapan")
@@ -3016,14 +3033,15 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 }
 
 // GetConversation handles GET /v1/chat/conversations/:id and
-// GET /v1/mobile/conversations/:id (DROID.md item 2: cursor pagination â€”
-// the page/page_size params are taken out in favor of the optional
-// `last_message_id` param). Messages are returned in ascending order in a
-// fixed window of 10: an empty cursor loads the 10 NEWEST messages, and
-// passing the OLDEST loaded message's id loads the 10 messages strictly
-// older than it â€” a stable (created_at, id) window immune to the offset
-// shifts caused by messages arriving mid-scroll. Clients detect the top of
-// the history by a short window (fewer than 10 rows).
+// GET /v1/mobile/conversations/:id (DROID.md item 2: cursor pagination —
+// the optional `last_message_id` param drives the window). Messages are
+// returned in ascending order in a FIXED window of `detailWindow` (10)
+// messages — DROID.md fix-list terbaru: default 10 & bukan dari
+// system_settings, TANPA page_size param: an empty cursor loads the 10
+// NEWEST messages, and passing the OLDEST loaded message's id loads the 10
+// messages strictly older than it — a stable (created_at, id) window
+// immune to the offset shifts caused by messages arriving mid-scroll.
+// Clients detect the top of the history by a short window (< 10 rows).
 func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "GET CONVERSATION"
@@ -3192,6 +3210,24 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		Messages:     items,
 		Meta:         helper.BuildMeta(1, detailWindow, total),
 	})
+}
+
+// queryPageSize parses an explicit page_size query param (DROID.md fix-list
+// terbaru) clamped to 1..100; ok=false means "not present/invalid — use the
+// default" (the system setting for the list, 10 for the detail window).
+func queryPageSize(raw string) (int64, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 1 {
+		return 0, false
+	}
+	if n > 100 {
+		n = 100
+	}
+	return n, true
 }
 
 // welcomeItem synthesizes the welcome turn (greeting + intro) that opened

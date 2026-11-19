@@ -127,8 +127,8 @@ type ChatRepository interface {
 	ListActiveQuickChatsByTagMatch(categoryName string) ([]entity.QuickChat, error)
 	FindCategoryByID(id int64) (*entity.Category, error)
 
-	ListUserConversations(nik string, limit int, offset int) ([]entity.Conversation, error)
-	CountUserConversations(nik string) (int64, error)
+	ListUserConversations(nik string, limit int, offset int, search string) ([]entity.Conversation, error)
+	CountUserConversations(nik string, search string) (int64, error)
 	// DeleteConversation removes a conversation and its messages (cascade)
 	// so the user can clear their history (DROID.md).
 	DeleteConversation(id int64) error
@@ -805,11 +805,13 @@ func (r *chatRepository) FindCategoryByID(id int64) (*entity.Category, error) {
 
 // ListUserConversations returns one newest-first page of the employee's
 // conversation history keyed on NIK (DROID.md fix-list: users is ADMIN-only,
-// conversations.user_id was replaced by nik).
-func (r *chatRepository) ListUserConversations(nik string, limit int, offset int) ([]entity.Conversation, error) {
+// conversations.user_id was replaced by nik). search (DROID.md fix-list
+// terbaru: "tambahkan params ... search") filters case-insensitively over
+// the conversation topic label, its CB-##### code, or ANY of its messages'
+// text; empty search returns the plain history.
+func (r *chatRepository) ListUserConversations(nik string, limit int, offset int, search string) ([]entity.Conversation, error) {
 	conversations := []entity.Conversation{}
-	err := r.DB.
-		Where("nik = ?", nik).
+	err := r.conversationScope(nik, search).
 		Order("COALESCE(started_at, created_at) DESC, id DESC").
 		Limit(limit).
 		Offset(offset).
@@ -817,10 +819,24 @@ func (r *chatRepository) ListUserConversations(nik string, limit int, offset int
 	return conversations, err
 }
 
-func (r *chatRepository) CountUserConversations(nik string) (int64, error) {
+func (r *chatRepository) CountUserConversations(nik string, search string) (int64, error) {
 	var count int64
-	err := r.DB.Model(&entity.Conversation{}).Where("nik = ?", nik).Count(&count).Error
+	err := r.conversationScope(nik, search).Count(&count).Error
 	return count, err
+}
+
+// conversationScope is the shared NIK + search filter of the history list.
+func (r *chatRepository) conversationScope(nik string, search string) *gorm.DB {
+	db := r.DB.Model(&entity.Conversation{}).Where("nik = ?", nik)
+	if pattern := strings.ToLower(strings.TrimSpace(search)); pattern != "" {
+		pattern = "%" + pattern + "%"
+		db = db.Where(`(LOWER(COALESCE(topic, '')) LIKE ?
+			OR LOWER(code) LIKE ?
+			OR EXISTS (SELECT 1 FROM cilo.messages msg
+				WHERE msg.conversation_id = cilo.conversations.id
+				  AND LOWER(msg.text) LIKE ?))`, pattern, pattern, pattern)
+	}
+	return db
 }
 
 // DeleteConversation removes the conversation row; messages and
