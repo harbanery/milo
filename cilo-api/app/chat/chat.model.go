@@ -101,6 +101,11 @@ type cachedAnswer struct {
 	// (DROID.md fix-list history conversations: conversations.category_id
 	// tracks the discussed category so the history title is the category).
 	CategoryID *int64 `json:"category_id,omitempty"`
+	// FaqID is set when the answer came DIRECTLY from an AKTIF FAQ
+	// (DROID.md fix-list terbaru: "prioritas dari jawaban faq yang
+	// statusnya aktif") — persisted to messages.faq_id so admin analytics
+	// can tell FAQ-answered turns from RAG ones.
+	FaqID *int64 `json:"faq_id,omitempty"`
 	// Tokens consumed by the LLM call that originally produced this answer
 	// (DROID.md chat flow step 5). They are persisted with the cache so the
 	// BOT message of a fresh generation records its own cost; a cache-hit

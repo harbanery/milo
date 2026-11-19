@@ -66,6 +66,34 @@ func scanChunkMeta(para string, state *ChunkMeta) string {
 	return para
 }
 
+// LatestHeadingInText walks text paragraph by paragraph and returns the
+// BAB/Pasal location state in effect at `limit` runes in (limit <= 0 reads
+// the whole text) — the same paragraph-leading headings ChunkTextWithMeta
+// tracks at ingest. DROID.md fix-list ("tolong sitasinya, baik bab, pasal,
+// atau halaman, tolong akurat dengan jawabannya yang diterima juga"): a
+// single chunk can span several Pasal/BAB headings while its stored
+// Bab/Pasal reflect where the chunk OPENS, so the citation re-stamps
+// itself with the heading actually in effect inside the quoted snippet.
+// Inline references ("sebagaimana dimaksud dalam Pasal 3") never match —
+// only paragraph-leading headings count, mirroring scanChunkMeta.
+func LatestHeadingInText(text string, limit int) (bab, pasal string) {
+	if limit > 0 {
+		if runes := []rune(text); len(runes) > limit {
+			text = string(runes[:limit])
+		}
+	}
+	for _, para := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(para)
+		if m := babHeadingRegex.FindStringSubmatch(trimmed); m != nil {
+			bab = "BAB " + strings.ToUpper(m[1])
+		}
+		if m := pasalHeadingRegex.FindStringSubmatch(trimmed); m != nil {
+			pasal = "Pasal " + m[1]
+		}
+	}
+	return bab, pasal
+}
+
 // ChunkTextWithMeta splits plain text into overlapping chunks (same
 // boundaries as ChunkText) while tracking the location each chunk starts at:
 // page markers are consumed into PageNumber, and BAB/Pasal headings carry

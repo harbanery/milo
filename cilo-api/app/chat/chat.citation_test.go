@@ -500,12 +500,15 @@ func TestSumberLabelNormalizedToPlainMarker(t *testing.T) {
 	}
 }
 
-// DROID.md fix-list: an answer that already comes from an FAQ (status AKTIF
-// or PERLU_TINJAUAN) ships WITHOUT citations — the FAQ text lives in the
-// chat bubble, the [n] markers copied from the document sources are
-// stripped, and the discussed category stays anchored for the history
-// title. Document-only answers above the threshold keep their citations;
-// a keyword-rescued match answers without citations.
+// DROID.md fix-list terbaru: an answer that already comes from an AKTIF
+// FAQ ships WITHOUT citations ("menurut aturan faq status aktif" —
+// PERLU_TINJAUAN dropped from the rule) — the FAQ text lives in the chat
+// bubble, the [n] markers copied from the document sources are stripped,
+// and the discussed category stays anchored for the history title. An
+// answer supported by PERLU_TINJAUAN FAQs only KEEPS its document
+// citations (the chunks cross-check the under-review knowledge).
+// Document-only answers above the threshold keep their citations; a
+// keyword-rescued match answers without citations.
 func TestFinalizeAnswerCitationsFaqAnswerNeedsNoCitations(t *testing.T) {
 	documentID := nextTestID()
 	anchor := nextTestID()
@@ -520,25 +523,34 @@ func TestFinalizeAnswerCitationsFaqAnswerNeedsNoCitations(t *testing.T) {
 	// without a number), so a 1-chunk context can only produce a [1] marker.
 	answer := "Jawaban dari FAQ [1] sesuai dokumen."
 
-	for name, faqs := range map[string][]FaqVectorResult{
-		"AKTIF":          {activeFaq},
-		"PERLU_TINJAUAN": {reviewFaq},
-	} {
-		text, citations, discussed := finalizeAnswerCitations(answer, chunks, faqs, false, 0.91, 50)
-		if len(citations) != 0 {
-			t.Fatalf("%s: FAQ-sourced answer must carry no citations, got %d", name, len(citations))
-		}
-		if strings.Contains(text, "[1]") {
-			t.Fatalf("%s: citation markers must be stripped from an FAQ answer, got %q", name, text)
-		}
-		if discussed == nil || *discussed != anchor {
-			t.Fatalf("%s: discussed category must stay anchored for the history title, got %v", name, discussed)
-		}
+	// AKTIF FAQ: no citations at all, markers stripped.
+	text, citations, discussed := finalizeAnswerCitations(answer, chunks, []FaqVectorResult{activeFaq}, false, 0.91, 50)
+	if len(citations) != 0 {
+		t.Fatalf("AKTIF FAQ answer must carry no citations, got %d", len(citations))
+	}
+	if strings.Contains(text, "[1]") {
+		t.Fatalf("AKTIF FAQ answer must strip citation markers, got %q", text)
+	}
+	if discussed == nil || *discussed != anchor {
+		t.Fatalf("AKTIF FAQ answer must anchor the discussed category, got %v", discussed)
+	}
+
+	// PERLU_TINJAUAN FAQ (fix-list terbaru: tinjauan left the no-citation
+	// rule): the document citations stay and the marker survives.
+	text, citations, discussed = finalizeAnswerCitations(answer, chunks, []FaqVectorResult{reviewFaq}, false, 0.91, 50)
+	if len(citations) != 1 || citations[0].SourceType != "document" {
+		t.Fatalf("PERLU_TINJAUAN answer must keep its document citations, got %+v", citations)
+	}
+	if !strings.Contains(text, "[1]") {
+		t.Fatalf("PERLU_TINJAUAN answer must keep its renumbered marker, got %q", text)
+	}
+	if discussed == nil || *discussed != anchor {
+		t.Fatalf("PERLU_TINJAUAN answer must anchor the discussed category, got %v", discussed)
 	}
 
 	// Document-only answers above the threshold keep their citation and
 	// the renumbered marker.
-	text, citations, discussed := finalizeAnswerCitations("Jawaban dokumen [1].", chunks, nil, false, 0.82, 50)
+	text, citations, discussed = finalizeAnswerCitations("Jawaban dokumen [1].", chunks, nil, false, 0.82, 50)
 	if len(citations) != 1 || citations[0].SourceType != "document" {
 		t.Fatalf("document-only answer must cite the document, got %+v", citations)
 	}

@@ -236,7 +236,7 @@
               "raw": "{\n  \"message\": \"Bagaimana aturan cuti tahunan di perusahaan?\"\n}"
             },
             "url": "{{base_url}}/v1/chat",
-            "description": "conversation_id opsional (isi untuk melanjutkan percakapan). Alur: pintasan, cache, jawaban terbukyi dari percakapan lain, pencarian knowledge base, fallback kartu kontak."
+            "description": "conversation_id opsional (isi untuk melanjutkan percakapan). Alur: pintasan, cache, jawaban FAQ aktif langsung, jawaban terbukyi dari percakapan lain, pencarian knowledge base, fallback kartu kontak."
           }
         },
         {

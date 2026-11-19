@@ -120,3 +120,36 @@ func TestChunkTextWithMetaMarkerOnlyTextYieldsNoChunks(t *testing.T) {
 		t.Fatalf("chunks = %d, want 0 for marker-only text", len(got))
 	}
 }
+
+// LatestHeadingInText re-stamps a citation with the heading in effect
+// INSIDE the quoted snippet (DROID.md fix-list: "sitasi akurat dengan
+// jawaban yang diterima") — a chunk stores where it opens, but one chunk
+// can span several BAB/Pasal headings.
+func TestLatestHeadingInText(t *testing.T) {
+	text := "Pasal 8\n\nKlaim kesehatan wajib menyertakan kuitansi asli.\n\nPasal 9\n\nBatas pengajuan 14 hari kerja.\n\nSesuai Pasal 3 ayat (2), sisa cuti dibayar."
+
+	// Whole text: the LAST paragraph-leading heading wins (Pasal 9); the
+	// inline "Pasal 3" reference never flips the state.
+	bab, pasal := LatestHeadingInText(text, 0)
+	if bab != "" || pasal != "Pasal 9" {
+		t.Errorf("whole text = (%q, %q); want (\"\", \"Pasal 9\") — inline references ignored", bab, pasal)
+	}
+
+	// Limited to the first paragraph's region: still Pasal 8.
+	_, pasal = LatestHeadingInText(text, 60)
+	if pasal != "Pasal 8" {
+		t.Errorf("limited to head = %q; want Pasal 8 (heading before the cut)", pasal)
+	}
+
+	// BAB headings canonicalize like the chunker ("bab ii" -> "BAB II").
+	bab, pasal = LatestHeadingInText("bab ii\n\nIsi bab.\n\nPasal 12\n\nIsi pasal.", 0)
+	if bab != "BAB II" || pasal != "Pasal 12" {
+		t.Errorf("canonical = (%q, %q); want (BAB II, Pasal 12)", bab, pasal)
+	}
+
+	// No headings at all: both empty so callers keep their chunk metadata.
+	bab, pasal = LatestHeadingInText("Teks biasa tanpa heading.", 0)
+	if bab != "" || pasal != "" {
+		t.Errorf("heading-less text = (%q, %q); want empty", bab, pasal)
+	}
+}

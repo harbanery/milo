@@ -134,9 +134,11 @@ func extractAnswerFlag(text string) (string, bool) {
 // the given context and the DISCUSSED CATEGORY — adjusted to BOTH the
 // master-data category and the quick chat category stated in the context
 // (buildPrompt's "Kategori pembahasan" line) — only document sources
-// labeled [n] may be cited with a number, and an FAQ-sourced answer
-// (status AKTIF or PERLU_TINJAUAN) carries no source number at all — the
-// backend strips any marker that slips through (finalizeAnswerCitations).
+// labeled [n] may be cited with a number, an FAQ-sourced answer (status
+// AKTIF) carries no source number at all — the backend strips any marker
+// that slips through (finalizeAnswerCitations) — and document-sourced
+// answers quote the document VERBATIM unless the user asks for an
+// opinion/summary/conclusion (fix-list terbaru).
 const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
 	"Tebalkan kata-kata penting pada jawaban (istilah kunci, angka, ketentuan) memakai penanda **tebal** markdown, seperlunya saja. " +
@@ -144,6 +146,8 @@ const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"sesuaikan dengan kategori pembahasan yang dicantumkan pada konteks, baik kategori master data maupun kategori quick chat. " +
 	"Sebutkan nomor sumber seperti [1] pada bagian jawaban yang relevan HANYA bila kamu menjawab dari konteks dokumen berlabel [n]; " +
 	"FAQ adalah konteks pendukung TANPA nomor sumber — bila jawabanmu bersumber FAQ, jangan tulis nomor sumber sama sekali. " +
+	"Saat menjawab dari konteks dokumen, salin kalimat ketentuannya PERSIS sama dengan tulisan pada dokumen (verbatim), " +
+	"KECUALI pengguna meminta opini, rangkuman, atau kesimpulan — baru boleh meringkas dengan kalimatmu sendiri. " +
 	"Jika konteks tidak cukup, katakan dengan jujur bahwa kamu tidak yakin. " +
 	"Jangan mengarang informasi di luar konteks." +
 	flagInstruction
@@ -754,6 +758,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		Confidence:     answer.Confidence,
 		Unanswered:     !answer.Answered,
 		CacheHit:       hit || replayed,
+		FaqID:          answer.FaqID,
 		LatencyMs:      int(time.Since(started).Milliseconds()),
 	}
 	if !hit && !replayed {
@@ -1012,9 +1017,10 @@ func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer c
 // when a document chunk is selected too (the chunk cross-checks their
 // knowledge inside the prompt); NONAKTIF FAQs never appear (the
 // vector search already excludes them). Matched FAQs feed the ANSWER TEXT
-// only — they never become citations, and an FAQ-sourced answer of either
-// status (AKTIF or PERLU_TINJAUAN) carries no citations at all
-// (finalizeAnswerCitations).
+// only — they never become citations, and an AKTIF-FAQ-sourced answer
+// carries no citations at all (the AKTIF ones are answered directly on
+// the text path via faqDirectAnswer; finalizeAnswerCitations covers the
+// image path).
 func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold float64) ([]VectorResult, []FaqVectorResult) {
 	selectedFaqs := []FaqVectorResult{}
 	for _, status := range []string{entity.FaqActive, entity.FaqNeedsReview} {
@@ -1411,6 +1417,17 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	// chunk above the threshold is cited together; see selectRetrieval.
 	matchedChunks, matchedFaqs := selectRetrieval(chunks, faqs, threshold)
 
+	// DROID.md fix-list terbaru ("prioritas dari jawaban faq yang
+	// statusnya aktif, baru jawaban dari rag"): an AKTIF FAQ that cleared
+	// the threshold answers DIRECTLY with its stored, admin-authored answer
+	// — deterministic, no LLM-1 call, no citations (fix-list: "jawaban
+	// sudah dari faq (menurut aturan faq status aktif) maka tidak perlu
+	// sitasi"). RAG only runs when no AKTIF FAQ matched; PERLU_TINJAUAN
+	// FAQs stay supporting context for the LLM-1 path below.
+	if faq := bestActiveFaq(matchedFaqs); faq != nil {
+		return faqDirectAnswer(*faq), nil
+	}
+
 	// DROID.md fix-list (citation dokumen belum akurat): bila kemiripan
 	// vektor tidak melolohkan chunk apa pun namun pertanyaan memuat istilah
 	// yang harfiah ada di dokumen AKTIF, chunk itu tetap dipakai.
@@ -1457,8 +1474,9 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	// several documents at once; same-document chunks of one paragraph merge
 	// into a single citation, cross-category candidates never make it here
 	// (selectRetrieval drops them before the prompt), and an answer that
-	// already comes from an FAQ (status AKTIF or PERLU_TINJAUAN) ships
-	// without citations entirely — see finalizeAnswerCitations.
+	// already comes from an AKTIF FAQ ships without citations entirely —
+	// see finalizeAnswerCitations (AKTIF FAQs on the text path are answered
+	// directly by faqDirectAnswer and never reach this point).
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, rescued, confidence, threshold)
@@ -1521,6 +1539,8 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 	"baik kategori master data maupun kategori quick chat. " +
 	"Jika konteks dokumen diberikan, gunakan juga konteks tersebut; sebutkan nomor sumber seperti [1] HANYA bila kamu menjawab dari konteks dokumen berlabel [n] — " +
 	"FAQ adalah konteks pendukung TANPA nomor sumber, jadi bila jawabanmu bersumber FAQ jangan tulis nomor sumber sama sekali. " +
+	"Saat mengutip ketentuan dari konteks dokumen, salin kalimatnya PERSIS sama dengan tulisan pada dokumen (verbatim), " +
+	"KECUALI pengguna meminta opini, rangkuman, atau kesimpulan — baru boleh meringkas dengan kalimatmu sendiri. " +
 	"Jangan mengarang informasi." +
 	flagInstruction
 
@@ -1602,9 +1622,10 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	// chat text, never as citations); same-document chunks of one paragraph
 	// merge into a single citation, cross-category candidates never make it
 	// here (selectRetrieval drops them before the prompt), and an answer
-	// that already comes from an FAQ (status AKTIF or PERLU_TINJAUAN) ships
-	// without citations entirely — see finalizeAnswerCitations (same rules
-	// as the text path).
+	// that already comes from an AKTIF FAQ ships without citations
+	// entirely — see finalizeAnswerCitations (same rules as the text path;
+	// here the model may still answer from an AKTIF FAQ context next to
+	// the photo, since the image itself may be the question).
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold)
@@ -2247,6 +2268,39 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 	return header + "Konteks:\n" + strings.TrimRight(builder.String(), "\n")
 }
 
+// bestActiveFaq picks the highest-scoring AKTIF FAQ of the retrieval
+// (DROID.md fix-list terbaru: "prioritas dari jawaban faq yang statusnya
+// aktif, baru jawaban dari rag"). PERLU_TINJAUAN FAQs never qualify —
+// they only support the RAG path as prompt context.
+func bestActiveFaq(faqs []FaqVectorResult) *FaqVectorResult {
+	var best *FaqVectorResult
+	for i := range faqs {
+		if faqs[i].Status != entity.FaqActive {
+			continue
+		}
+		if best == nil || faqs[i].Score > best.Score {
+			best = &faqs[i]
+		}
+	}
+	return best
+}
+
+// faqDirectAnswer turns an AKTIF FAQ match into the delivered answer as-is
+// (DROID.md fix-list terbaru): the stored admin-authored wording ships
+// verbatim in bubbles, no LLM-1 call (tokens 0), no citations, source=FAQ,
+// and the FAQ's own category anchors the conversation history title.
+func faqDirectAnswer(faq FaqVectorResult) cachedAnswer {
+	return cachedAnswer{
+		Answer:     faq.Answer,
+		Answered:   true,
+		Source:     entity.SourceFAQ,
+		Confidence: faq.Score,
+		Bubbles:    textBubbles(faq.Answer),
+		CategoryID: faq.CategoryID,
+		FaqID:      &faq.ID,
+	}
+}
+
 // bestConfidence returns the highest similarity score (0-1, 2 decimals).
 func bestConfidence(chunks []VectorResult, faqs []FaqVectorResult) float64 {
 	best := 0.0
@@ -2353,10 +2407,24 @@ func buildCitations(chunks []VectorResult, anchorCategory *int64) ([]CitationDat
 		// snippet joins the paragraph's chunk contents WITHOUT repeating the
 		// chunker's 150-rune overlap, and the 300-rune cut backs off to a
 		// word boundary with an ellipsis so the quote never stops mid-word.
-		snippet := helper.TruncateWords(
-			helper.JoinChunkContents(group.contents, helper.ChunkOverlapChars), 300)
+		joined := helper.JoinChunkContents(group.contents, helper.ChunkOverlapChars)
+		snippet := helper.TruncateWords(joined, 300)
 		if snippet == "" {
 			snippet = helper.TruncateWords(group.first.DocumentTitle, 300)
+		}
+		// DROID.md fix-list ("sitasi akurat dengan jawaban yang diterima"):
+		// a chunk carries the BAB/Pasal of where it OPENS, but one chunk can
+		// span several headings — re-stamp the citation with the heading in
+		// effect inside the quoted snippet so bab/pasal match the text the
+		// user actually reads (fallback: the chunk's stored metadata).
+		bab, pasal := group.first.Bab, group.first.Pasal
+		if refinedBab, refinedPasal := helper.LatestHeadingInText(joined, len([]rune(snippet))); refinedBab != "" || refinedPasal != "" {
+			if refinedBab != "" {
+				bab = refinedBab
+			}
+			if refinedPasal != "" {
+				pasal = refinedPasal
+			}
 		}
 		citations = append(citations, CitationData{
 			SourceType:      "document",
@@ -2364,8 +2432,8 @@ func buildCitations(chunks []VectorResult, anchorCategory *int64) ([]CitationDat
 			DocumentTitle:   group.first.DocumentTitle,
 			DocumentVersion: group.first.DocumentVersion,
 			PageNumber:      group.first.PageNumber,
-			Bab:             group.first.Bab,
-			Pasal:           group.first.Pasal,
+			Bab:             bab,
+			Pasal:           pasal,
 			Title:           group.first.DocumentTitle,
 			Snippet:         snippet,
 			URL:             group.first.DocumentURL,
@@ -2542,19 +2610,22 @@ func stripCitationMarkers(text string, maxSource int) string {
 // and the discussed category (history-title anchor). Shared by the text
 // and image paths so the rules can never drift apart:
 //
-//   - FAQ-sourced answers (DROID.md fix-list: "jawaban sudah dari faq
-//     (menurut aturan faq status aktif atau tinjauan) maka tidak perlu
-//     sitasi") ship WITHOUT citations — the FAQ text already shows up in
-//     the chat bubble, so any [n] markers copied from the document sources
-//     are stripped and the text stands on its own. Both statuses count:
-//     AKTIF answers alone and PERLU_TINJAUAN answers (their document
-//     chunks stay in the prompt as the silent cross-check).
+//   - AKTIF-FAQ-sourced answers (DROID.md fix-list terbaru: "jawaban sudah
+//     dari faq (menurut aturan faq status aktif) maka tidak perlu sitasi"
+//     — tinjauan dropped from the rule) ship WITHOUT citations — the FAQ
+//     text already shows up in the chat bubble, so any [n] markers copied
+//     from the document sources are stripped and the text stands on its
+//     own. On the text path AKTIF FAQs never even reach LLM-1 anymore
+//     (faqDirectAnswer); this rule covers the image path, where the model
+//     may still answer from an AKTIF FAQ context next to the photo.
+//   - Answers whose FAQs are all PERLU_TINJAUAN (under review) keep their
+//     document citations — the chunks cross-check the FAQ knowledge.
 //   - Document-only answers above the threshold cite the documents
 //     (buildCitations) with the [n] markers renumbered to the final list.
 //   - A below-threshold/zero match or a keyword-rescued chunk answers
 //     without citations (markers stripped).
 func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVectorResult, rescued bool, confidence, threshold float64) (string, []CitationData, *int64) {
-	if len(faqs) > 0 {
+	if bestActiveFaq(faqs) != nil {
 		return stripCitationMarkers(text, len(chunks)), []CitationData{}, firstCategoryID(chunks, faqs)
 	}
 	if !rescued && confidence*100 >= threshold {

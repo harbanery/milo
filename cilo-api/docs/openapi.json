@@ -1024,7 +1024,7 @@
           "Portal"
         ],
         "summary": "Kirim pesan chat",
-        "description": "Alur jawab: pintasan instan, cache, jawaban terbukyi dari percakapan lain (pertanyaan sama + sitasi masih AKTIF), pencarian knowledge base, atau fallback kartu kontak. Respons berupa bubble yang dirender klien sebagai gelembung terpisah. Mendukung teks JSON atau form-data dengan gambar (jpg/png/webp maks 5MB). Pesan bernama kategori quick chat dijawab bubble topik.",
+        "description": "Alur jawab: pintasan instan, cache, jawaban FAQ aktif langsung, jawaban terbukyi dari percakapan lain (pertanyaan sama + sitasi masih AKTIF), pencarian knowledge base, atau fallback kartu kontak. Respons berupa bubble yang dirender klien sebagai gelembung terpisah. Mendukung teks JSON atau form-data dengan gambar (jpg/png/webp maks 5MB). Pesan bernama kategori quick chat dijawab bubble topik.",
         "security": [
           {
             "userBearer": []
