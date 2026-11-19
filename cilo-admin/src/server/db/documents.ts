@@ -117,8 +117,13 @@ export async function softDelete(id: string): Promise<void> {
   );
 }
 
+/** Soft delete the chunks (GORM deleted_at semantics — no hard delete
+ *  anywhere; re-ingest recreates fresh rows). */
 export async function deleteChunks(id: string): Promise<void> {
-  await query(`DELETE FROM cilo.document_chunks WHERE document_id = $1`, [id]);
+  await query(
+    `UPDATE cilo.document_chunks SET deleted_at = NOW() WHERE document_id = $1 AND deleted_at IS NULL`,
+    [id]
+  );
 }
 
 export async function markPending(id: string): Promise<void> {
@@ -146,7 +151,10 @@ export async function pushIngestJob(
 }
 
 export async function categoryExists(id: string): Promise<boolean> {
-  const rows = await query<{ total: string }>(`SELECT COUNT(*) AS total FROM cilo.categories WHERE id = $1::bigint`, [id]);
+  const rows = await query<{ total: string }>(
+    `SELECT COUNT(*) AS total FROM cilo.categories WHERE id = $1::bigint AND deleted_at IS NULL`,
+    [id]
+  );
   return Number(rows.rows[0]?.total ?? 0) > 0;
 }
 
@@ -156,7 +164,7 @@ export async function categoryCountReferences(id: string): Promise<{ documents: 
     [id]
   );
   const faqs = await query<{ total: string }>(
-    `SELECT COUNT(*) AS total FROM cilo.faqs WHERE category_id = $1::bigint`,
+    `SELECT COUNT(*) AS total FROM cilo.faqs WHERE category_id = $1::bigint AND deleted_at IS NULL`,
     [id]
   );
   return {

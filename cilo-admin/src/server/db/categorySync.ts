@@ -20,10 +20,10 @@ import { query } from "../pool";
 
 /** Create the mirrored quick chat category of a freshly created master
  *  category. An existing same-named tag (made via Master Chat Cepat) is
- *  kept as-is. */
+ *  kept as-is; soft-deleted same-named tags count as absent. */
 export async function mirrorMasterCreate(name: string): Promise<void> {
   const existing = await query<{ id: string }>(
-    `SELECT id FROM cilo.quick_chat_categories WHERE LOWER(name) = LOWER($1) LIMIT 1`,
+    `SELECT id FROM cilo.quick_chat_categories WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL LIMIT 1`,
     [name]
   );
   if (existing.rows.length > 0) return;
@@ -42,17 +42,18 @@ export async function mirrorMasterCreate(name: string): Promise<void> {
  *  renamed. Categories that predate this mirror get their tag created on
  *  first rename (same effect as re-saving the master category). A rename
  *  onto an already-taken tag name is skipped — the names unique constraint
- *  wins and the old tag keeps standing on its own. */
+ *  wins and the old tag keeps standing on its own. Soft-deleted tags count
+ *  as absent (their names were freed at delete time anyway). */
 export async function mirrorMasterRename(oldName: string, newName: string): Promise<void> {
   if (oldName.trim().toLowerCase() === newName.trim().toLowerCase()) return;
   const taken = await query<{ id: string }>(
-    `SELECT id FROM cilo.quick_chat_categories WHERE LOWER(name) = LOWER($1) LIMIT 1`,
+    `SELECT id FROM cilo.quick_chat_categories WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL LIMIT 1`,
     [newName]
   );
   if (taken.rows.length > 0) return;
   const linked = await query<{ id: string }>(
     `UPDATE cilo.quick_chat_categories SET name = $2
-     WHERE id = (SELECT id FROM cilo.quick_chat_categories WHERE LOWER(name) = LOWER($1) LIMIT 1)
+     WHERE id = (SELECT id FROM cilo.quick_chat_categories WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL LIMIT 1)
      RETURNING id`,
     [oldName, newName]
   );
@@ -61,9 +62,15 @@ export async function mirrorMasterRename(oldName: string, newName: string): Prom
   }
 }
 
-/** Delete the mirrored quick chat category of a deleted master category.
- *  FK quick_chats.category_id ON DELETE SET NULL unties its chips first —
- *  they survive in the chat's trailing "Lainnya" bucket. */
+/** Soft delete (GORM deleted_at semantics, no hard delete) the mirrored quick
+ *  chat category of a deleted master category. The FK to quick_chats never
+ *  fires now — chips keep their category_id but the tag disappears from
+ *  every deleted_at-filtered list; suffixing the name frees the unique slot. */
 export async function mirrorMasterDelete(name: string): Promise<void> {
-  await query(`DELETE FROM cilo.quick_chat_categories WHERE LOWER(name) = LOWER($1)`, [name]);
+  await query(
+    `UPDATE cilo.quick_chat_categories
+     SET deleted_at = NOW(), name = name || '#deleted-' || id::text
+     WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL`,
+    [name]
+  );
 }

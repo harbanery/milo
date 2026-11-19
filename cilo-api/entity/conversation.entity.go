@@ -2,6 +2,8 @@ package entity
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // Conversation status values (DROID.md conversations.status enum).
@@ -23,8 +25,8 @@ type Conversation struct {
 	// conversations.user_id was REPLACED by nik). UserName freezes the
 	// display name snapshot from the token for the admin transcript and the
 	// replayed welcome greeting (no users row exists to join).
-	NIK       string     `gorm:"column:nik;type:varchar(64);not null;index" json:"nik"`
-	UserName  string     `gorm:"column:user_name;type:varchar(255)" json:"user_name"`
+	NIK        string    `gorm:"column:nik;type:varchar(64);not null;index" json:"nik"`
+	UserName   string    `gorm:"column:user_name;type:varchar(255)" json:"user_name"`
 	CategoryID *int64    `gorm:"column:category_id;type:bigint;index" json:"category_id"`
 	Category   *Category `gorm:"foreignKey:CategoryID;constraint:OnDelete:SET NULL" json:"category,omitempty"`
 	// Status: TERJAWAB | SEBAGIAN | TIDAK_TERJAWAB.
@@ -37,6 +39,10 @@ type Conversation struct {
 	StartedAt *time.Time `gorm:"column:started_at;type:timestamptz" json:"started_at"`
 	EndedAt   *time.Time `gorm:"column:ended_at;type:timestamptz" json:"ended_at"`
 	CreatedAt time.Time  `gorm:"column:created_at;type:timestamptz" json:"created_at"`
+	// DeletedAt is the soft-delete marker (DROID.md fix-list: deleted_at on
+	// every table — no hard deletes). Deleting a conversation now hides it
+	// (messages stay in place, feedback rows keep their history).
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;type:timestamptz;index" json:"deleted_at,omitempty"`
 }
 
 func (Conversation) TableName() string { return "cilo.conversations" }

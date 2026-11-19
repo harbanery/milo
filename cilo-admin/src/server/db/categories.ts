@@ -3,12 +3,17 @@ import type { Category } from "@/types";
 
 // Categories module (Master Kategori): portal contact cards. Mirrors
 // app/category in cilo-api — codes auto-increment KAT-001, KAT-002, ... and
-// categories referenced by documents/FAQs cannot be deleted (409).
+// categories referenced by documents/FAQs cannot be deleted (409). Deletes
+// are soft (deleted_at); the name is suffixed and the code emptied so both
+// unique slots are immediately reusable.
 
 export async function findAll(filter: { page: number; pageSize: number }): Promise<{ items: Category[]; total: number }> {
-  const total = await query<{ total: string }>(`SELECT COUNT(*) AS total FROM cilo.categories`);
+  const total = await query<{ total: string }>(
+    `SELECT COUNT(*) AS total FROM cilo.categories WHERE deleted_at IS NULL`
+  );
   const rows = await query<Category>(
     `SELECT * FROM cilo.categories
+     WHERE deleted_at IS NULL
      ORDER BY name ASC
      LIMIT $1 OFFSET $2`,
     [filter.pageSize, (filter.page - 1) * filter.pageSize]
@@ -17,13 +22,16 @@ export async function findAll(filter: { page: number; pageSize: number }): Promi
 }
 
 export async function findByID(id: string): Promise<Category | null> {
-  const rows = await query<Category>(`SELECT * FROM cilo.categories WHERE id = $1::bigint`, [id]);
+  const rows = await query<Category>(
+    `SELECT * FROM cilo.categories WHERE id = $1::bigint AND deleted_at IS NULL`,
+    [id]
+  );
   return rows.rows[0] ?? null;
 }
 
 export async function existsByName(name: string, excludeId?: string): Promise<boolean> {
   const values: unknown[] = [name.toLowerCase()];
-  let sql = `SELECT COUNT(*) AS total FROM cilo.categories WHERE LOWER(name) = $1`;
+  let sql = `SELECT COUNT(*) AS total FROM cilo.categories WHERE LOWER(name) = $1 AND deleted_at IS NULL`;
   if (excludeId) {
     values.push(excludeId);
     sql += ` AND id <> $2::bigint`;
@@ -34,7 +42,7 @@ export async function existsByName(name: string, excludeId?: string): Promise<bo
 
 export async function existsByCode(code: string, excludeId?: string): Promise<boolean> {
   const values: unknown[] = [code.toLowerCase()];
-  let sql = `SELECT COUNT(*) AS total FROM cilo.categories WHERE LOWER(code) = $1`;
+  let sql = `SELECT COUNT(*) AS total FROM cilo.categories WHERE LOWER(code) = $1 AND deleted_at IS NULL`;
   if (excludeId) {
     values.push(excludeId);
     sql += ` AND id <> $2::bigint`;
@@ -48,7 +56,7 @@ export async function existsByCode(code: string, excludeId?: string): Promise<bo
  *  is deleted (count shrinks, code repeats against categories_code_unique). */
 export async function nextCode(): Promise<string> {
   const rows = await query<{ code: string }>(
-    `SELECT COALESCE(MAX(code), '') AS code FROM cilo.categories WHERE code <> ''`
+    `SELECT COALESCE(MAX(code), '') AS code FROM cilo.categories WHERE code <> '' AND deleted_at IS NULL`
   );
   const last = rows.rows[0]?.code ?? "";
   const seq = Number(last.replace(/^KAT-/, "")) || 0;
@@ -106,6 +114,14 @@ export async function updateCategory(id: string, patch: Record<string, unknown>)
   return rows.rows[0];
 }
 
+/** Soft delete (GORM deleted_at semantics, no hard delete): suffix the name
+ *  and empty the code so both unique slots are freed for reuse (the code
+ *  unique index is partial WHERE code <> ''). */
 export async function deleteCategory(id: string): Promise<void> {
-  await query(`DELETE FROM cilo.categories WHERE id = $1::bigint`, [id]);
+  await query(
+    `UPDATE cilo.categories
+     SET deleted_at = NOW(), updated_at = NOW(), name = name || '#deleted-' || id::text, code = ''
+     WHERE id = $1::bigint AND deleted_at IS NULL`,
+    [id]
+  );
 }

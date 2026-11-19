@@ -160,11 +160,11 @@ func main() {
 		       vector_dims(a.emb), vector_dims(b.emb)
 		FROM (SELECT c.id AS cid, c.embedding AS emb FROM cilo.document_chunks c
 		      JOIN cilo.documents d ON d.id = c.document_id
-		      WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.embedding IS NOT NULL
+		      WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.deleted_at IS NULL AND c.embedding IS NOT NULL
 		      ORDER BY c.chunk_index LIMIT 1) a,
 		     (SELECT c.id AS cid, c.embedding AS emb FROM cilo.document_chunks c
 		      JOIN cilo.documents d ON d.id = c.document_id
-		      WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.embedding IS NOT NULL
+		      WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.deleted_at IS NULL AND c.embedding IS NOT NULL
 		      ORDER BY c.id DESC LIMIT 1) b
 		WHERE a.cid <> b.cid`).Row().Scan(&idA, &idB, &cosDiff, &dimA, &dimB)
 	if err != nil {
@@ -318,7 +318,7 @@ func main() {
 			       LEFT(c.content, 70) AS head
 			FROM cilo.document_chunks c
 			JOIN cilo.documents d ON d.id = c.document_id
-			WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.embedding IS NOT NULL
+			WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.deleted_at IS NULL AND c.embedding IS NOT NULL
 			ORDER BY c.embedding <=> ?
 			LIMIT 6`, pgvector.NewVector(vec), pgvector.NewVector(vec)).Scan(&hits).Error; err != nil {
 			fmt.Printf("  SEARCH_ERROR: %v\n", err)
@@ -333,12 +333,12 @@ func main() {
 // goldenRow is one parsed golden-set line (docs/knowledge/golden-set.md):
 // "N. pertanyaan | kunci jawaban | sumber yang benar".
 type goldenRow struct {
-	Number    int
-	Question  string
-	Key       string
-	Source    string
-	Fragments []string // expected document-title fragments (from `dok "..."` / `dok TM`)
-	ExpectsFAQ     bool
+	Number          int
+	Question        string
+	Key             string
+	Source          string
+	Fragments       []string // expected document-title fragments (from `dok "..."` / `dok TM`)
+	ExpectsFAQ      bool
 	ExpectsFallback bool
 }
 
@@ -371,11 +371,11 @@ func parseGoldenSet(content string) []goldenRow {
 		oot := strings.Contains(strings.ToUpper(match[3]), "FALLBACK") ||
 			strings.Contains(strings.ToUpper(match[4]), "FALLBACK")
 		row := goldenRow{
-			Number:    number,
-			Question:  match[2],
-			Key:       match[3],
-			Source:    match[4],
-			ExpectsFAQ: strings.Contains(strings.ToUpper(match[4]), "FAQ"),
+			Number:          number,
+			Question:        match[2],
+			Key:             match[3],
+			Source:          match[4],
+			ExpectsFAQ:      strings.Contains(strings.ToUpper(match[4]), "FAQ"),
 			ExpectsFallback: oot,
 		}
 		for _, ref := range docRefRegex.FindAllStringSubmatch(match[4], -1) {
@@ -511,7 +511,7 @@ func runGoldenEval(db *gorm.DB, threshold int, path string) {
 			SELECT d.title, (1 - (c.embedding <=> ?)) * 100 AS score
 			FROM cilo.document_chunks c
 			JOIN cilo.documents d ON d.id = c.document_id
-			WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.embedding IS NOT NULL
+			WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.deleted_at IS NULL AND c.embedding IS NOT NULL
 			ORDER BY c.embedding <=> ?
 			LIMIT 6`, vector, vector).Scan(&chunks).Error; err != nil {
 			fmt.Printf("#%d SEARCH_ERROR: %v\n", row.Number, err)

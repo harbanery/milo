@@ -2,6 +2,7 @@ package entity
 
 import (
 	"github.com/pgvector/pgvector-go"
+	"gorm.io/gorm"
 )
 
 // DocumentChunk mirrors DROID.md table document_chunks: document text pieces
@@ -18,6 +19,10 @@ type DocumentChunk struct {
 	Content    string          `gorm:"column:content;type:text;not null" json:"content"`
 	TokenCount int             `gorm:"column:token_count;type:integer;default:0" json:"token_count"`
 	Embedding  pgvector.Vector `gorm:"column:embedding;type:vector(768)" json:"-"`
+	// DeletedAt is the soft-delete marker (DROID.md fix-list: deleted_at on
+	// every table — no hard deletes). Re-indexing a document now soft-deletes
+	// the stale chunks; raw vector/keyword SQL filters them out explicitly.
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;type:timestamptz;index" json:"deleted_at,omitempty"`
 }
 
 func (DocumentChunk) TableName() string { return "cilo.document_chunks" }

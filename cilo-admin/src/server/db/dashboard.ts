@@ -26,14 +26,16 @@ export async function getMetrics(): Promise<DashboardData> {
     daily_stats: [],
   };
 
-  metrics.total_conversations = await scalar(`SELECT COUNT(*) AS v FROM cilo.conversations`);
+  metrics.total_conversations = await scalar(`SELECT COUNT(*) AS v FROM cilo.conversations WHERE deleted_at IS NULL`);
   // DROID.md fix-list: users is ADMIN-only — "total pengguna" counts the
   // DISTINCT employee NIKs seen in conversations (identity rides the JWT).
-  metrics.total_users = await scalar(`SELECT COUNT(DISTINCT nik) AS v FROM cilo.conversations WHERE nik <> ''`);
+  metrics.total_users = await scalar(
+    `SELECT COUNT(DISTINCT nik) AS v FROM cilo.conversations WHERE nik <> '' AND deleted_at IS NULL`
+  );
 
   // Answered/unanswered over USER messages.
   const answeredRows = await query<{ unanswered: boolean; total: string }>(
-    `SELECT unanswered, COUNT(*) AS total FROM cilo.messages WHERE sender = 'USER' GROUP BY unanswered`
+    `SELECT unanswered, COUNT(*) AS total FROM cilo.messages WHERE sender = 'USER' AND deleted_at IS NULL GROUP BY unanswered`
   );
   for (const row of answeredRows.rows) {
     if (row.unanswered) metrics.unanswered = Number(row.total);
@@ -42,7 +44,7 @@ export async function getMetrics(): Promise<DashboardData> {
 
   // BOT answer source breakdown.
   const sourceRows = await query<{ source: string; total: string }>(
-    `SELECT source, COUNT(*) AS total FROM cilo.messages WHERE sender = 'BOT' GROUP BY source`
+    `SELECT source, COUNT(*) AS total FROM cilo.messages WHERE sender = 'BOT' AND deleted_at IS NULL GROUP BY source`
   );
   for (const row of sourceRows.rows) {
     if (row.source === "CACHE") metrics.cache_hits = Number(row.total);
@@ -60,7 +62,7 @@ export async function getMetrics(): Promise<DashboardData> {
   }
 
   const faqRows = await query<{ status: string; total: string }>(
-    `SELECT status, COUNT(*) AS total FROM cilo.faqs GROUP BY status`
+    `SELECT status, COUNT(*) AS total FROM cilo.faqs WHERE deleted_at IS NULL GROUP BY status`
   );
   for (const row of faqRows.rows) {
     metrics.total_faqs += Number(row.total);
@@ -88,7 +90,7 @@ export async function getMetrics(): Promise<DashboardData> {
               m.created_at AS time, (NOT m.unanswered) AS answered
        FROM cilo.messages m
        JOIN cilo.conversations c ON c.id = m.conversation_id
-       WHERE m.sender = 'USER'
+       WHERE m.sender = 'USER' AND m.deleted_at IS NULL AND c.deleted_at IS NULL
        ORDER BY m.created_at DESC
        LIMIT 5`
     )
@@ -101,12 +103,12 @@ export async function getMetrics(): Promise<DashboardData> {
 
   const conversationDays = await query<{ day: string; total: string }>(
     `SELECT TO_CHAR(created_at, 'YYYY-MM-DD') AS day, COUNT(*) AS total
-     FROM cilo.conversations WHERE created_at >= $1 GROUP BY day`,
+     FROM cilo.conversations WHERE created_at >= $1 AND deleted_at IS NULL GROUP BY day`,
     [since.toISOString()]
   );
   const messageDays = await query<{ day: string; total: string }>(
     `SELECT TO_CHAR(created_at, 'YYYY-MM-DD') AS day, COUNT(*) AS total
-     FROM cilo.messages WHERE created_at >= $1 GROUP BY day`,
+     FROM cilo.messages WHERE created_at >= $1 AND deleted_at IS NULL GROUP BY day`,
     [since.toISOString()]
   );
   const conversationsByDay = new Map(conversationDays.rows.map((r) => [r.day, Number(r.total)]));

@@ -3,26 +3,32 @@ import type { QuickChat, QuickChatCategory } from "@/types";
 
 // Quick chats module (Master Chat Cepat). Instant-reply "/" commands with an
 // optional tag category; the portal reads them through cilo-api's public
-// /v1/portal/quick-chats, this module is the admin side.
+// /v1/portal/quick-chats, this module is the admin side. Deletes are soft
+// (deleted_at, no hard delete): a deleted chip empties its shortcut and a
+// deleted tag suffixes its name so the unique slots are immediately reusable.
 
 export async function findAll(): Promise<(QuickChat & { category: QuickChatCategory | null })[]> {
   const rows = await query<QuickChat & { category: QuickChatCategory | null }>(
     `SELECT q.*, row_to_json(qc.*) AS category
      FROM cilo.quick_chats q
-     LEFT JOIN cilo.quick_chat_categories qc ON qc.id = q.category_id
+     LEFT JOIN cilo.quick_chat_categories qc ON qc.id = q.category_id AND qc.deleted_at IS NULL
+     WHERE q.deleted_at IS NULL
      ORDER BY q.created_at ASC`
   );
   return rows.rows;
 }
 
 export async function findByID(id: string): Promise<QuickChat | null> {
-  const rows = await query<QuickChat>(`SELECT * FROM cilo.quick_chats WHERE id = $1::bigint`, [id]);
+  const rows = await query<QuickChat>(
+    `SELECT * FROM cilo.quick_chats WHERE id = $1::bigint AND deleted_at IS NULL`,
+    [id]
+  );
   return rows.rows[0] ?? null;
 }
 
 export async function shortcutTaken(shortcut: string, excludeId?: string): Promise<boolean> {
   const values: unknown[] = [shortcut.toLowerCase()];
-  let sql = `SELECT COUNT(*) AS total FROM cilo.quick_chats WHERE LOWER(shortcut) = $1`;
+  let sql = `SELECT COUNT(*) AS total FROM cilo.quick_chats WHERE LOWER(shortcut) = $1 AND deleted_at IS NULL`;
   if (excludeId) {
     values.push(excludeId);
     sql += ` AND id <> $2::bigint`;
@@ -79,22 +85,28 @@ export async function updateQuickChat(
   return rows.rows[0];
 }
 
+/** Soft delete (GORM deleted_at semantics, no hard delete): emptying the
+ *  shortcut frees the partial unique index (LOWER(shortcut) WHERE shortcut
+ *  <> '') so the "/" command can be reused. */
 export async function deleteQuickChat(id: string): Promise<void> {
-  await query(`DELETE FROM cilo.quick_chats WHERE id = $1::bigint`, [id]);
+  await query(
+    `UPDATE cilo.quick_chats SET deleted_at = NOW(), updated_at = NOW(), shortcut = '' WHERE id = $1::bigint AND deleted_at IS NULL`,
+    [id]
+  );
 }
 
 // --- Quick chat categories (tag filter groups) -------------------------------
 
 export async function findAllCategories(): Promise<QuickChatCategory[]> {
   const rows = await query<QuickChatCategory>(
-    `SELECT * FROM cilo.quick_chat_categories ORDER BY sort_order ASC`
+    `SELECT * FROM cilo.quick_chat_categories WHERE deleted_at IS NULL ORDER BY sort_order ASC`
   );
   return rows.rows;
 }
 
 export async function findCategoryByID(id: string): Promise<QuickChatCategory | null> {
   const rows = await query<QuickChatCategory>(
-    `SELECT * FROM cilo.quick_chat_categories WHERE id = $1::bigint`,
+    `SELECT * FROM cilo.quick_chat_categories WHERE id = $1::bigint AND deleted_at IS NULL`,
     [id]
   );
   return rows.rows[0] ?? null;
@@ -102,7 +114,7 @@ export async function findCategoryByID(id: string): Promise<QuickChatCategory | 
 
 export async function categoryNameTaken(name: string, excludeId?: string): Promise<boolean> {
   const values: unknown[] = [name.toLowerCase()];
-  let sql = `SELECT COUNT(*) AS total FROM cilo.quick_chat_categories WHERE LOWER(name) = $1`;
+  let sql = `SELECT COUNT(*) AS total FROM cilo.quick_chat_categories WHERE LOWER(name) = $1 AND deleted_at IS NULL`;
   if (excludeId) {
     values.push(excludeId);
     sql += ` AND id <> $2::bigint`;
@@ -142,7 +154,15 @@ export async function updateQuickChatCategory(
   return rows.rows[0];
 }
 
+/** Soft delete (GORM deleted_at semantics, no hard delete). The FK to
+ *  quick_chats never fires now — chips keep their category_id, but the tag
+ *  disappears from every deleted_at-filtered list; suffixing the name frees
+ *  the unique slot so the tag name can be reused. */
 export async function deleteQuickChatCategory(id: string): Promise<void> {
-  // FK quick_chats.category_id ON DELETE SET NULL unties the chips first.
-  await query(`DELETE FROM cilo.quick_chat_categories WHERE id = $1::bigint`, [id]);
+  await query(
+    `UPDATE cilo.quick_chat_categories
+     SET deleted_at = NOW(), name = name || '#deleted-' || id::text
+     WHERE id = $1::bigint AND deleted_at IS NULL`,
+    [id]
+  );
 }

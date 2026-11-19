@@ -13,7 +13,7 @@ export async function findAll(filter: {
   page: number;
   pageSize: number;
 }): Promise<{ items: (Faq & { category_name: string | null })[]; total: number }> {
-  const conditions: string[] = [];
+  const conditions: string[] = ["f.deleted_at IS NULL"];
   const values: unknown[] = [];
 
   if (filter.search) {
@@ -44,7 +44,7 @@ export async function findAll(filter: {
 }
 
 export async function findByID(id: string): Promise<Faq | null> {
-  const rows = await query<Faq>(`SELECT * FROM cilo.faqs WHERE id = $1::bigint`, [id]);
+  const rows = await query<Faq>(`SELECT * FROM cilo.faqs WHERE id = $1::bigint AND deleted_at IS NULL`, [id]);
   return rows.rows[0] ?? null;
 }
 
@@ -105,6 +105,7 @@ export async function updateFaq(
   return rows.rows[0];
 }
 
+/** Soft delete (GORM deleted_at semantics, no hard delete). */
 export async function deleteFaq(id: string): Promise<void> {
-  await query(`DELETE FROM cilo.faqs WHERE id = $1::bigint`, [id]);
+  await query(`UPDATE cilo.faqs SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1::bigint AND deleted_at IS NULL`, [id]);
 }

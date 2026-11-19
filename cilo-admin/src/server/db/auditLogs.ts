@@ -15,7 +15,7 @@ export interface AuditFilter {
 }
 
 export async function findAll(filter: AuditFilter): Promise<{ items: AuditLog[]; total: number }> {
-  const conditions: string[] = [];
+  const conditions: string[] = ["deleted_at IS NULL"];
   const values: unknown[] = [];
 
   const add = (sql: string, value: unknown) => {

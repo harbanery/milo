@@ -2,6 +2,8 @@ package entity
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // Category status values (DROID.md categories.status enum).
@@ -29,6 +31,10 @@ type Category struct {
 	IsDefault    bool      `gorm:"column:is_default;type:boolean;default:false" json:"is_default"`
 	CreatedAt    time.Time `gorm:"column:created_at;type:timestamptz" json:"created_at"`
 	UpdatedAt    time.Time `gorm:"column:updated_at;type:timestamptz" json:"updated_at"`
+	// DeletedAt is the soft-delete marker (DROID.md fix-list: deleted_at on
+	// every table — no hard deletes). GORM reads auto-filter it; the unique
+	// name/code slots are freed on delete (see category.repository.go).
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;type:timestamptz;index" json:"deleted_at,omitempty"`
 }
 
 func (Category) TableName() string { return "cilo.categories" }

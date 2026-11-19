@@ -126,8 +126,9 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/v1/admin/cate
     await categories.deleteCategory(id);
 
     // DROID.md fix-list terbaru: deleting a master category removes its
-    // mirrored quick chat category too; the FK unties its quick chats
-    // (SET NULL) so they survive in the chat's "Lainnya" bucket.
+    // mirrored quick chat category too (soft delete — deleted_at); the
+    // surviving chips keep their category_id and fall back to the chat's
+    // "Lainnya" bucket because the deleted tag is filtered everywhere.
     await mirrorMasterDelete(category.name);
 
     await recordAudit({

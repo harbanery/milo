@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/pgvector/pgvector-go"
+	"gorm.io/gorm"
 )
 
 // FAQ status values (DROID.md faqs.status enum).
@@ -31,6 +32,10 @@ type Faq struct {
 	UpdatedBy  *int64          `gorm:"column:updated_by;type:bigint" json:"updated_by"`
 	CreatedAt  time.Time       `gorm:"column:created_at;type:timestamptz" json:"created_at"`
 	UpdatedAt  time.Time       `gorm:"column:updated_at;type:timestamptz" json:"updated_at"`
+	// DeletedAt is the soft-delete marker (DROID.md fix-list: deleted_at on
+	// every table — no hard deletes). Raw vector/LIKE SQL filters it
+	// explicitly; admin (cilo-admin) deletes set this column.
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;type:timestamptz;index" json:"deleted_at,omitempty"`
 }
 
 func (Faq) TableName() string { return "cilo.faqs" }

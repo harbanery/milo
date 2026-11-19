@@ -12,7 +12,7 @@ export async function findAll(filter: {
   page: number;
   pageSize: number;
 }): Promise<{ items: Conversation[]; total: number }> {
-  const conditions: string[] = [];
+  const conditions: string[] = ["cv.deleted_at IS NULL"];
   const values: unknown[] = [];
 
   if (filter.search) {
@@ -42,7 +42,7 @@ export async function findByID(id: string): Promise<Conversation | null> {
   const rows = await query<Conversation>(
     `SELECT cv.*, cv.nik AS user_nik
      FROM cilo.conversations cv
-     WHERE cv.id = $1::bigint`,
+     WHERE cv.id = $1::bigint AND cv.deleted_at IS NULL`,
     [id]
   );
   return rows.rows[0] ?? null;
@@ -50,7 +50,7 @@ export async function findByID(id: string): Promise<Conversation | null> {
 
 export async function findMessages(conversationId: string): Promise<Message[]> {
   const rows = await query<Message>(
-    `SELECT * FROM cilo.messages WHERE conversation_id = $1::bigint ORDER BY created_at ASC`,
+    `SELECT * FROM cilo.messages WHERE conversation_id = $1::bigint AND deleted_at IS NULL ORDER BY created_at ASC`,
     [conversationId]
   );
   return rows.rows;
@@ -61,7 +61,8 @@ export async function findCitations(conversationId: string): Promise<(Citation &
   const rows = await query<Citation & { message_id: string; chunk_id: string | null; faq_id: string | null }>(
     `SELECT mc.*
      FROM cilo.message_citations mc
-     WHERE mc.message_id IN (SELECT id FROM cilo.messages WHERE conversation_id = $1::bigint)
+     WHERE mc.deleted_at IS NULL
+       AND mc.message_id IN (SELECT id FROM cilo.messages WHERE conversation_id = $1::bigint AND deleted_at IS NULL)
      ORDER BY mc.position ASC`,
     [conversationId]
   );

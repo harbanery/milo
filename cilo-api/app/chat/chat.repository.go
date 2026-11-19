@@ -307,7 +307,9 @@ func (r *chatRepository) ConversationHasCitations(conversationID int64) (bool, e
 		SELECT COUNT(*)
 		FROM cilo.message_citations mc
 		JOIN cilo.messages m ON m.id = mc.message_id
-		WHERE m.conversation_id = ?`, conversationID).
+		WHERE m.conversation_id = ?
+		  AND m.deleted_at IS NULL
+		  AND mc.deleted_at IS NULL`, conversationID).
 		Scan(&count).Error
 	return count > 0, err
 }
@@ -404,16 +406,19 @@ func (r *chatRepository) FindProvenAnswer(question string) (*ProvenAnswerRow, er
 		SELECT bot.id AS message_id, bot.conversation_id, bot.text, bot.source,
 		       COALESCE(bot.confidence, 0) AS confidence
 		FROM cilo.messages bot
+		JOIN cilo.conversations cv ON cv.id = bot.conversation_id AND cv.deleted_at IS NULL
 		JOIN LATERAL (
 			SELECT m.text AS question
 			FROM cilo.messages m
 			WHERE m.conversation_id = bot.conversation_id
 			  AND m.sender = 'USER'
+			  AND m.deleted_at IS NULL
 			  AND m.id < bot.id
 			ORDER BY m.id DESC
 			LIMIT 1
 		) q ON TRUE
 		WHERE bot.sender = 'BOT'
+		  AND bot.deleted_at IS NULL
 		  AND bot.unanswered = false
 		  AND bot.error = false
 		  AND bot.source = 'RAG'
@@ -426,6 +431,8 @@ func (r *chatRepository) FindProvenAnswer(question string) (*ProvenAnswerRow, er
 			JOIN cilo.documents d ON d.id = ch.document_id
 			WHERE mc.message_id = bot.id
 			  AND mc.chunk_id IS NOT NULL
+			  AND ch.deleted_at IS NULL
+			  AND mc.deleted_at IS NULL
 			  AND d.status = 'AKTIF'
 			  AND d.deleted_at IS NULL
 		  )
@@ -451,7 +458,9 @@ func (r *chatRepository) VectorSearch(embedding pgvector.Vector, limit int) ([]V
 		       1 - (c.embedding <=> ?) AS score
 		FROM cilo.document_chunks c
 		JOIN cilo.documents d ON d.id = c.document_id
-		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL AND c.embedding IS NOT NULL
+		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL
+		  AND c.deleted_at IS NULL
+		  AND c.embedding IS NOT NULL
 		ORDER BY c.embedding <=> ?
 		LIMIT ?`, embedding, embedding, limit).Scan(&results).Error
 	return results, err
@@ -484,6 +493,7 @@ func (r *chatRepository) SearchDocumentChunks(terms []string, limit int) ([]Vect
 		FROM cilo.document_chunks c
 		JOIN cilo.documents d ON d.id = c.document_id
 		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL
+		  AND c.deleted_at IS NULL
 		  AND (`+strings.Join(conditions, " OR ")+`)
 		ORDER BY c.id
 		LIMIT ?`, args...).Scan(&results).Error
@@ -506,7 +516,7 @@ func (r *chatRepository) FaqVectorSearch(embedding pgvector.Vector, limit int, s
 	err := r.DB.Raw(`
 		SELECT f.*, 1 - (f.embedding <=> ?) AS score
 		FROM cilo.faqs f
-		WHERE f.status IN ? AND f.embedding IS NOT NULL
+		WHERE f.status IN ? AND f.deleted_at IS NULL AND f.embedding IS NOT NULL
 		ORDER BY f.embedding <=> ?
 		LIMIT ?`, embedding, statuses, embedding, limit).Scan(&results).Error
 	return results, err
@@ -521,7 +531,7 @@ func (r *chatRepository) SearchFAQs(keyword string, limit int) ([]FaqVectorResul
 	err := r.DB.
 		Table("cilo.faqs").
 		Select("cilo.faqs.*, 0.9 AS score").
-		Where("status IN ? AND (question ILIKE ? OR answer ILIKE ?)", []string{entity.FaqActive, entity.FaqNeedsReview}, pattern, pattern).
+		Where("deleted_at IS NULL AND status IN ? AND (question ILIKE ? OR answer ILIKE ?)", []string{entity.FaqActive, entity.FaqNeedsReview}, pattern, pattern).
 		Order("created_at DESC").
 		Limit(limit).
 		Scan(&faqs).Error
@@ -598,7 +608,7 @@ func (r *chatRepository) IncrementQuickChatUsage(id int64) error {
 // to the quick chat whose BOT reply answered (messages.unanswered=false is
 // stamped on the USER row by MarkUserMessageUnanswered).
 const quickChatAskedAnsweredExpr = `(SELECT COUNT(*) FROM cilo.messages m
-	WHERE m.quick_chat_id = qc.id AND m.sender = 'USER' AND m.unanswered = false)`
+	WHERE m.quick_chat_id = qc.id AND m.sender = 'USER' AND m.unanswered = false AND m.deleted_at IS NULL)`
 
 // quickChatCategoryHiddenExpr is the "kategori master data tidak aktif maka
 // kategori quick chat juga tidak muncul" guard (DROID.md fix-list terbaru).
@@ -618,7 +628,8 @@ func quickChatCategoryHiddenExpr(tagAlias string) string {
 	   OR (char_length(BTRIM(` + tagAlias + `.name)) >= 3
 	       AND (strpos(LOWER(cat.name), LOWER(BTRIM(` + tagAlias + `.name))) > 0
 	            OR strpos(LOWER(` + tagAlias + `.name), LOWER(cat.name)) > 0)))
-	  AND cat.status <> 'AKTIF')`
+	  AND cat.status <> 'AKTIF'
+	  AND cat.deleted_at IS NULL)`
 }
 
 // ListRankedQuickChats returns every AKTIF quick chat ordered by real usage
@@ -634,8 +645,9 @@ func (r *chatRepository) ListRankedQuickChats() ([]entity.QuickChat, error) {
 	err := r.DB.Raw(`
 		SELECT qc.*
 		FROM cilo.quick_chats qc
-		LEFT JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id
+		LEFT JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id AND qcc.deleted_at IS NULL
 		WHERE qc.status = ?
+		  AND qc.deleted_at IS NULL
 		  AND (qc.category_id IS NULL OR NOT `+quickChatCategoryHiddenExpr("qcc")+`)
 		ORDER BY `+quickChatAskedAnsweredExpr+` DESC, qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
 		entity.QuickChatActive).Scan(&quickChats).Error
@@ -696,12 +708,14 @@ func (r *chatRepository) ListRankedQuickChatCategories() ([]entity.QuickChatCate
 	err := r.DB.Raw(`
 		SELECT qcc.*
 		FROM cilo.quick_chat_categories qcc
-		WHERE NOT ` + quickChatCategoryHiddenExpr("qcc") + `
+		WHERE qcc.deleted_at IS NULL
+		  AND NOT ` + quickChatCategoryHiddenExpr("qcc") + `
 		ORDER BY (SELECT COUNT(*) FROM cilo.messages m
 			JOIN cilo.quick_chats qc2 ON qc2.id = m.quick_chat_id
-			WHERE qc2.category_id = qcc.id AND m.sender = 'USER' AND m.unanswered = false) DESC,
+			WHERE qc2.category_id = qcc.id AND qc2.deleted_at IS NULL
+			  AND m.sender = 'USER' AND m.unanswered = false AND m.deleted_at IS NULL) DESC,
 			(SELECT COALESCE(SUM(qc3.usage_count), 0) FROM cilo.quick_chats qc3
-			WHERE qc3.category_id = qcc.id AND qc3.status = 'AKTIF') DESC,
+			WHERE qc3.category_id = qcc.id AND qc3.status = 'AKTIF' AND qc3.deleted_at IS NULL) DESC,
 			qcc.sort_order ASC, qcc.name ASC`).Scan(&categories).Error
 	return categories, err
 }
@@ -715,8 +729,9 @@ func (r *chatRepository) ListRankedQuickChatsByCategoryID(categoryID int64) ([]e
 	err := r.DB.Raw(`
 		SELECT qc.*
 		FROM cilo.quick_chats qc
-		JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id
+		JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id AND qcc.deleted_at IS NULL
 		WHERE qc.status = ?
+		  AND qc.deleted_at IS NULL
 		  AND qc.category_id = ?
 		  AND NOT `+quickChatCategoryHiddenExpr("qcc")+`
 		ORDER BY `+quickChatAskedAnsweredExpr+` DESC, qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
@@ -834,17 +849,17 @@ func (r *chatRepository) conversationScope(nik string, search string) *gorm.DB {
 			OR LOWER(code) LIKE ?
 			OR EXISTS (SELECT 1 FROM cilo.messages msg
 				WHERE msg.conversation_id = cilo.conversations.id
+				  AND msg.deleted_at IS NULL
 				  AND LOWER(msg.text) LIKE ?))`, pattern, pattern, pattern)
 	}
 	return db
 }
 
-// DeleteConversation removes the conversation row; messages and
-// message_citations follow via the messages_conversation_id_fk ON DELETE
-// CASCADE constraint. Feedback rows are deliberately KEPT (DROID.md
-// fix-list: feedback survives chat/message deletion — no FK on
-// feedbacks.message_id), so the dashboard kepuasan aggregate keeps
-// counting ratings of deleted conversations.
+// DeleteConversation hides the conversation (DROID.md fix-list terbaru:
+// deleted_at on every table — no hard deletes). GORM's soft delete stamps
+// deleted_at; the messages/message_citations cascade never fires, so the
+// transcript rows stay parked in place, and feedback rows keep their
+// history as before (no FK on feedbacks.message_id).
 func (r *chatRepository) DeleteConversation(id int64) error {
 	return r.DB.Where("id = ?", id).Delete(&entity.Conversation{}).Error
 }
@@ -886,6 +901,7 @@ func (r *chatRepository) FirstUserMessages(conversationIDs []int64) (map[int64]F
 			       ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY created_at ASC, id ASC) AS seq
 			FROM cilo.messages
 			WHERE sender = 'USER' AND conversation_id IN ?
+			  AND deleted_at IS NULL
 		)
 		SELECT f.conversation_id, f.text,
 		       qc.title AS quick_chat_title,
@@ -930,6 +946,8 @@ func (r *chatRepository) DocumentURLsByChunkIDs(chunkIDs []int64) (map[int64]str
 		SELECT c.id AS chunk_id, d.file_url
 		FROM cilo.document_chunks c
 		JOIN cilo.documents d ON d.id = c.document_id
+		-- soft-deleted chunks (re-indexed) are tolerated here on purpose:
+		-- old citations still resolve to the live document's download URL
 		WHERE c.id IN ? AND d.deleted_at IS NULL`, chunkIDs).Scan(&rows).Error
 	if err != nil {
 		return nil, err

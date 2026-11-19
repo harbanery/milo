@@ -15,7 +15,7 @@ export interface AdminUserRow {
 export async function findAdminUser(ssoId: string): Promise<AdminUserRow | null> {
   const rows = await query<AdminUserRow>(
     `SELECT id, sso_id, name, role FROM cilo.users
-     WHERE sso_id = $1 AND role = 'ADMIN'`,
+     WHERE sso_id = $1 AND role = 'ADMIN' AND deleted_at IS NULL`,
     [ssoId]
   );
   return rows.rows[0] ?? null;

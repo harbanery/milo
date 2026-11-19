@@ -2,6 +2,8 @@ package entity
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // Audit modules (DROID.md audit_logs.module enum).
@@ -32,6 +34,10 @@ type AuditLog struct {
 	Result     string    `gorm:"column:result;type:varchar(20);not null" json:"result"`
 	IP         *string   `gorm:"column:ip;type:inet" json:"ip"`
 	CreatedAt  time.Time `gorm:"column:created_at;type:timestamptz;index" json:"created_at"`
+	// DeletedAt is the soft-delete marker (DROID.md fix-list: deleted_at on
+	// every table — no hard deletes). The audit trail is append-only in
+	// practice.
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;type:timestamptz;index" json:"deleted_at,omitempty"`
 }
 
 func (AuditLog) TableName() string { return "cilo.audit_logs" }

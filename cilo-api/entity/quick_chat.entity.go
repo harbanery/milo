@@ -2,6 +2,8 @@ package entity
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // Quick chat status values (DROID.md quick_chats.status enum).
@@ -27,6 +29,10 @@ type QuickChat struct {
 	Status     string    `gorm:"column:status;type:varchar(20);default:AKTIF" json:"status"`
 	CreatedAt  time.Time `gorm:"column:created_at;type:timestamptz" json:"created_at"`
 	UpdatedAt  time.Time `gorm:"column:updated_at;type:timestamptz" json:"updated_at"`
+	// DeletedAt is the soft-delete marker (DROID.md fix-list: deleted_at on
+	// every table — no hard deletes). GORM reads auto-filter it; the unique
+	// shortcut slot is freed on delete (see quickchat.repository.go).
+	DeletedAt gorm.DeletedAt `gorm:"column:deleted_at;type:timestamptz;index" json:"deleted_at,omitempty"`
 }
 
 func (QuickChat) TableName() string { return "cilo.quick_chats" }

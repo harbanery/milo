@@ -9,7 +9,7 @@ import type { SystemSettings } from "@/types";
 
 export async function getSettings(): Promise<SystemSettings> {
   const rows = await query<SystemSettings>(
-    `SELECT threshold, timeout_seconds, page_size FROM cilo.system_settings WHERE id = 1`
+    `SELECT threshold, timeout_seconds, page_size FROM cilo.system_settings WHERE id = 1 AND deleted_at IS NULL`
   );
   if (rows.rows[0]) return rows.rows[0];
   return { threshold: 50, timeout_seconds: 5, page_size: 10 };

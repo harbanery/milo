@@ -8,7 +8,7 @@ export async function findAll(filter: {
   page: number;
   pageSize: number;
 }): Promise<{ items: Notification[]; total: number }> {
-  const where = filter.unreadOnly ? "WHERE is_read = FALSE" : "";
+  const where = filter.unreadOnly ? "WHERE is_read = FALSE AND deleted_at IS NULL" : "WHERE deleted_at IS NULL";
 
   const total = await query<{ total: string }>(
     `SELECT COUNT(*) AS total FROM cilo.notifications ${where}`
@@ -24,13 +24,16 @@ export async function findAll(filter: {
 
 export async function countUnread(): Promise<number> {
   const rows = await query<{ total: string }>(
-    `SELECT COUNT(*) AS total FROM cilo.notifications WHERE is_read = FALSE`
+    `SELECT COUNT(*) AS total FROM cilo.notifications WHERE is_read = FALSE AND deleted_at IS NULL`
   );
   return Number(rows.rows[0]?.total ?? 0);
 }
 
 export async function findByID(id: string): Promise<Notification | null> {
-  const rows = await query<Notification>(`SELECT * FROM cilo.notifications WHERE id = $1::bigint`, [id]);
+  const rows = await query<Notification>(
+    `SELECT * FROM cilo.notifications WHERE id = $1::bigint AND deleted_at IS NULL`,
+    [id]
+  );
   return rows.rows[0] ?? null;
 }
 

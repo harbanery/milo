@@ -123,8 +123,19 @@ func (r *categoryRepository) Save(category *entity.Category) error {
 	return r.DB.Save(category).Error
 }
 
+// Delete soft-deletes the category (DROID.md fix-list terbaru: deleted_at on
+// every table — no hard deletes) while freeing its unique slots so a fresh
+// category can reuse them: name gets a tombstone suffix, code is emptied
+// (the code unique index is partial WHERE code <> ”).
 func (r *categoryRepository) Delete(id int64) error {
-	return r.DB.Delete(&entity.Category{}, "id = ?", id).Error
+	return r.DB.Model(&entity.Category{}).
+		Where("id = ?", id).
+		Updates(map[string]interface{}{
+			"name":       gorm.Expr(`name || '#deleted-' || id::text`),
+			"code":       "",
+			"updated_at": gorm.Expr("NOW()"),
+			"deleted_at": gorm.Expr("NOW()"),
+		}).Error
 }
 
 func (r *categoryRepository) ListActiveContacts() ([]entity.Category, error) {
