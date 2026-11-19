@@ -138,6 +138,7 @@ func extractAnswerFlag(text string) (string, bool) {
 // backend strips any marker that slips through (finalizeAnswerCitations).
 const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
+	"Tebalkan kata-kata penting pada jawaban (istilah kunci, angka, ketentuan) memakai penanda **tebal** markdown, seperlunya saja. " +
 	"Gunakan HANYA konteks yang diberikan untuk menjawab dan tetap berada dalam kategori topik yang sedang dibahas — " +
 	"sesuaikan dengan kategori pembahasan yang dicantumkan pada konteks, baik kategori master data maupun kategori quick chat. " +
 	"Sebutkan nomor sumber seperti [1] pada bagian jawaban yang relevan HANYA bila kamu menjawab dari konteks dokumen berlabel [n]; " +
@@ -707,7 +708,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 			// memutus request â€” chat menjawab dengan fallback error saja
 			// dan pertukaran pesan tetap tersimpan normal.
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-			answer = u.buildErrorFallbackFor(err)
+			answer = u.buildErrorFallbackFor(err, conversation.CategoryID)
 		}
 	} else {
 		// DROID.md Â§2A: kunci cache = hash pertanyaan + versi pengetahuan
@@ -718,14 +719,14 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(embedQuery))
 		answer, hit = u.readAnswerCache(c.Context(), cacheKey)
 		if !hit {
-			answer, err = u.generateAnswer(c.Context(), settings, message, embedQuery)
+			answer, err = u.generateAnswer(c.Context(), settings, message, embedQuery, conversation.CategoryID)
 			if err != nil {
 				// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
 				// lagi memutus request â€” chat menjawab dengan fallback error
 				// saja. Fallback error TIDAK di-cache: kegagalannya
 				// transien, pertanyaan yang sama pantas dicoba lagi.
 				u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-				answer = u.buildErrorFallbackFor(err)
+				answer = u.buildErrorFallbackFor(err, conversation.CategoryID)
 			} else {
 				u.writeAnswerCache(context.Background(), cacheKey, answer)
 			}
@@ -1238,8 +1239,11 @@ func maxInt(a, b int) int {
 // LLM-2, search documents + FAQs, apply the threshold, then let LLM-1 compose
 // the answer (or serve the structured fallback below the threshold).
 // embedQuery is the history-enriched embedding text (docs/score.md §3.5) —
-// LLM-1 and the keyword paths keep the original message.
-func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSettings, message string, embedQuery string) (cachedAnswer, error) {
+// LLM-1 and the keyword paths keep the original message. conversationCategory
+// is the category the conversation already discussed (history title anchor):
+// the below-threshold fallback offers THAT category's contact card before
+// the default one (DROID.md fix-list: kontak fallback menyesuaikan kategori).
+func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSettings, message string, embedQuery string, conversationCategory *int64) (cachedAnswer, error) {
 	threshold := float64(settings.Threshold)
 
 	chunks := []VectorResult{}
@@ -1282,7 +1286,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	}
 
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
-		return u.buildFallbackAnswer(message)
+		return u.buildFallbackAnswer(message, conversationCategory)
 	}
 
 	confidence := bestConfidence(matchedChunks, matchedFaqs)
@@ -1306,9 +1310,10 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	if !answered {
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
 		// any [n] source markers LLM-1 copied from the prompt are stripped
-		// before the text is displayed.
+		// before the text is displayed. The contact card follows the
+		// DISCUSSED category of the retrieved context (fallback: default).
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildRefusedAnswer(refusalText, confidence, gen.TokensIn, gen.TokensOut), nil
+		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), confidence, gen.TokensIn, gen.TokensOut), nil
 	}
 
 	// DROID.md fix-list: citations are DOCUMENTS ONLY — the reply may cite
@@ -1372,6 +1377,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 // number for an FAQ-sourced answer.
 const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
+	"Tebalkan kata-kata penting pada jawaban (istilah kunci, angka, ketentuan) memakai penanda **tebal** markdown, seperlunya saja. " +
 	"Pengguna mengirimkan sebuah gambar. Pahami isinya, jawab pertanyaan pengguna bila ada, " +
 	"atau jelaskan apa yang terlihat pada gambar dan kaitkan dengan topik kepegawaian bila relevan, " +
 	"tetap dalam kategori topik yang sedang dibahas — sesuaikan dengan kategori pembahasan yang dicantumkan pada konteks, " +
@@ -1446,9 +1452,10 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	gen.Text = answerText
 	if !answered {
 		// DROID.md fix-list: refused answers carry no citations — strip the
-		// copied [n] markers, exactly like the text path.
+		// copied [n] markers, exactly like the text path. The contact card
+		// follows the DISCUSSED category (fallback: default).
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildRefusedAnswer(refusalText, bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
+		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
 	}
 
 	// DROID.md fix-list: citations are DOCUMENTS ONLY (FAQs live in the
@@ -1869,7 +1876,7 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		// memutus request — balas dengan fallback error saja dan tetap
 		// simpan pertukarannya sebagai unanswered.
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, genErr))).Error("")
-		reply = u.buildErrorFallbackFor(genErr)
+		reply = u.buildErrorFallbackFor(genErr, conversation.CategoryID)
 	} else {
 		// DROID.md fix-list: a follow-up reply also shows the quick chat
 		// groups (item 3: "tampilkan quick chat groups nya") — the same
@@ -1928,20 +1935,20 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 // claiming the data is missing.
 const geminiFailureApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Cilo sedang kesulitan menghubungi pusat pengetahuan sekarang. Silakan coba kirimkan pertanyaannya beberapa saat lagi."
 
-func (u *chatUseCase) buildFallbackAnswer(message string) (cachedAnswer, error) {
+func (u *chatUseCase) buildFallbackAnswer(message string, conversationCategory *int64) (cachedAnswer, error) {
 	subject := strings.TrimSpace(message)
 	if subject == "" {
 		subject = "gambar yang Anda kirim"
 	}
-	return u.buildFallbackWithApology(fmt.Sprintf(fallbackApologyFormat, subject))
+	return u.buildFallbackWithApology(fmt.Sprintf(fallbackApologyFormat, subject), conversationCategory)
 }
 
 // buildErrorFallback serves the structured fallback layout when LLM-1 itself
 // fails (DROID.md fix-list: error 502 Gemini â†’ chat fallback error saja).
 // Like every unanswered fallback it carries NO citations, and it is never
 // written to the answer cache â€” the failure is transient.
-func (u *chatUseCase) buildErrorFallback() cachedAnswer {
-	fallback, _ := u.buildFallbackWithApology(geminiFailureApology)
+func (u *chatUseCase) buildErrorFallback(conversationCategory *int64) cachedAnswer {
+	fallback, _ := u.buildFallbackWithApology(geminiFailureApology, conversationCategory)
 	return fallback
 }
 
@@ -1956,19 +1963,24 @@ const geminiLocationUnsupportedApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Layanan A
 // call: the dedicated location-unsupported copy when the Gemini rejection is
 // regional (retrying cannot fix it), otherwise the generic transient
 // failure copy.
-func (u *chatUseCase) buildErrorFallbackFor(err error) cachedAnswer {
+func (u *chatUseCase) buildErrorFallbackFor(err error, conversationCategory *int64) cachedAnswer {
 	if helper.IsGeminiLocationUnsupported(err) {
-		fallback, _ := u.buildFallbackWithApology(geminiLocationUnsupportedApology)
+		fallback, _ := u.buildFallbackWithApology(geminiLocationUnsupportedApology, conversationCategory)
 		return fallback
 	}
-	return u.buildErrorFallback()
+	return u.buildErrorFallback(conversationCategory)
 }
 
 // buildFallbackWithApology assembles the four-part fallback layout (DROID.md
 // item 1): apology, quick-chat hint, quick-chat block, contact card. The
 // answer is unanswered, so per the DROID.md fix-list it carries NO
 // citations â€” the contact card stays available on its own bubble.
-func (u *chatUseCase) buildFallbackWithApology(apology string) (cachedAnswer, error) {
+// conversationCategory (the category the conversation already discussed)
+// picks the fallback contact: that category's own contact when it carries
+// one, otherwise the default contact category (DROID.md fix-list: "kontak
+// yang dihubungi menyesuaikan kategorinya, jika kategori tidak ada atau
+// Umum maka menghubungi nomor default").
+func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCategory *int64) (cachedAnswer, error) {
 	quickChats := []entity.QuickChat{}
 	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
 		quickChats = list
@@ -1994,21 +2006,14 @@ func (u *chatUseCase) buildFallbackWithApology(apology string) (cachedAnswer, er
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
 
-	var contactCard *ContactCardData
-	contactHint := fallbackContactHint
-	if contact, err := u.Repo.FindContactCategory(); err == nil {
-		contactCard = &ContactCardData{
-			CategoryName: contact.Name,
-			ContactName:  contact.ContactName,
-			Phone:        contact.Phone,
-			ServiceHours: contact.ServiceHours,
-			Description:  contact.Description,
-		}
-	}
-	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: contactHint, Contact: contactCard})
+	// DROID.md fix-list (fallback contact): the card follows the category
+	// the conversation is about — the discussed category's own contact when
+	// it has one, otherwise the default contact category (contactCardFor).
+	contactCard := u.contactCardFor(conversationCategory)
+	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: contactCard})
 
 	answer := cachedAnswer{
-		Answer:      apology + "\n\n" + chatHint + "\n\n" + contactHint,
+		Answer:      apology + "\n\n" + chatHint + "\n\n" + fallbackContactHint,
 		Answered:    false,
 		Source:      entity.SourceFallback,
 		Confidence:  0,
@@ -2026,11 +2031,12 @@ func (u *chatUseCase) buildFallbackWithApology(apology string) (cachedAnswer, er
 // actually in the retrieved context, so the turn counts as NOT answered:
 // the AI's own refusal text stays visible (it is NOT an error fallback),
 // followed by the quick-chat hint, the quick-chat block, and the CONTACT
-// CARD (DROID.md fix-list: "flag jawaban no maka muncul contact card" —
-// the default contact category, mirroring the template fallback so the
-// history replay rebuilds the same card); citations are dropped, and
-// feedback will not be offered.
-func (u *chatUseCase) buildRefusedAnswer(refusalText string, confidence float64, tokensIn int, tokensOut int) cachedAnswer {
+// CARD (DROID.md fix-list: "flag jawaban no maka muncul contact card ...
+// hubungan kontaknya terkait kategori (fallbacknya default)" — the
+// DISCUSSED category's contact when it carries one, otherwise the default
+// contact category); citations are dropped, and feedback will not be
+// offered.
+func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *int64, confidence float64, tokensIn int, tokensOut int) cachedAnswer {
 	quickChats := []entity.QuickChat{}
 	if list, err := u.Repo.ListActiveQuickChats(); err == nil {
 		quickChats = list
@@ -2050,7 +2056,9 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, confidence float64,
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
 	answerText := refusalText + "\n\n" + chatHint
-	contactCard := u.contactCardFor(nil)
+	// DROID.md fix-list: the refusal's contact card follows the DISCUSSED
+	// category (fallback: the default contact category) via contactCardFor.
+	contactCard := u.contactCardFor(discussedCategory)
 	bubbles, answerText = appendContactSupport(bubbles, answerText, contactCard)
 
 	return cachedAnswer{
@@ -2248,6 +2256,77 @@ func normalizeSumberLabels(text string) string {
 	return sumberLabelRegex.ReplaceAllString(text, "[$1]")
 }
 
+// parseCitationNumbers expands the inner body of a bracketed marker ("1",
+// "1, 2", "1-3") into its source numbers, validating them against the
+// prompt's source count (maxSource). It reports false when any part is not
+// a real citation number, so unrelated brackets (a year like "[2026]")
+// survive verbatim — shared by renumberCitationMarkers,
+// stripCitationMarkers, and referencedCitationPositions so the three never
+// drift apart on what counts as a marker.
+func parseCitationNumbers(inner string, maxSource int) ([]int, bool) {
+	numbers := []int{}
+	for _, part := range strings.Split(strings.TrimSpace(inner), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, false
+		}
+		from, to := 0, 0
+		if dash := strings.Index(part, "-"); dash > 0 {
+			lo, loErr := strconv.Atoi(strings.TrimSpace(part[:dash]))
+			hi, hiErr := strconv.Atoi(strings.TrimSpace(part[dash+1:]))
+			if loErr != nil || hiErr != nil {
+				return nil, false
+			}
+			from, to = lo, hi
+		} else {
+			n, err := strconv.Atoi(part)
+			if err != nil {
+				return nil, false
+			}
+			from, to = n, n
+		}
+		// Anything outside the prompt's source range is not a citation
+		// marker.
+		if from < 1 || to < from || to > maxSource {
+			return nil, false
+		}
+		for n := from; n <= to; n++ {
+			numbers = append(numbers, n)
+		}
+	}
+	return numbers, true
+}
+
+// referencedCitationPositions collects the FINAL citation positions (per
+// sourceMap, 1-based) the answer's [n] markers actually reference. It backs
+// the DROID.md takeout rule: citations the reply never cites are dropped
+// before display, so "[1]" never ships two citations and "[1, 3]" is
+// renumbered to "[1, 2]" (see finalizeAnswerCitations).
+func referencedCitationPositions(text string, sourceMap map[int]int, maxSource int) map[int]bool {
+	referenced := map[int]bool{}
+	if maxSource <= 0 || !strings.Contains(text, "[") {
+		return referenced
+	}
+	text = normalizeSumberLabels(text)
+	citationMarkerRegex.ReplaceAllStringFunc(text, func(match string) string {
+		body := match
+		if body[0] == ' ' {
+			body = body[1:]
+		}
+		numbers, ok := parseCitationNumbers(body[1:len(body)-1], maxSource)
+		if !ok {
+			return match
+		}
+		for _, n := range numbers {
+			if position, known := sourceMap[n]; known && position > 0 {
+				referenced[position] = true
+			}
+		}
+		return match
+	})
+	return referenced
+}
+
 // renumberCitationMarkers rewrites the LLM answer's source markers so they
 // match the FINAL citation list (DROID.md fix-list: "nomor sitasi disesuaikan
 // dari jumlah sitasinya"): merging same-paragraph chunks into one citation
@@ -2268,35 +2347,9 @@ func renumberCitationMarkers(text string, sourceMap map[int]int, maxSource int) 
 		if body[0] == ' ' {
 			prefix, body = " ", body[1:]
 		}
-		numbers := []int{}
-		for _, part := range strings.Split(strings.TrimSpace(body[1:len(body)-1]), ",") {
-			part = strings.TrimSpace(part)
-			if part == "" {
-				return match
-			}
-			from, to := 0, 0
-			if dash := strings.Index(part, "-"); dash > 0 {
-				lo, loErr := strconv.Atoi(strings.TrimSpace(part[:dash]))
-				hi, hiErr := strconv.Atoi(strings.TrimSpace(part[dash+1:]))
-				if loErr != nil || hiErr != nil {
-					return match
-				}
-				from, to = lo, hi
-			} else {
-				n, err := strconv.Atoi(part)
-				if err != nil {
-					return match
-				}
-				from, to = n, n
-			}
-			// Anything outside the prompt's source range is not a citation
-			// marker — keep it verbatim.
-			if from < 1 || to < from || to > maxSource {
-				return match
-			}
-			for n := from; n <= to; n++ {
-				numbers = append(numbers, n)
-			}
+		numbers, ok := parseCitationNumbers(body[1:len(body)-1], maxSource)
+		if !ok {
+			return match
 		}
 
 		mapped := []int{}
@@ -2337,31 +2390,8 @@ func stripCitationMarkers(text string, maxSource int) string {
 		if body[0] == ' ' {
 			body = body[1:]
 		}
-		for _, part := range strings.Split(strings.TrimSpace(body[1:len(body)-1]), ",") {
-			part = strings.TrimSpace(part)
-			if part == "" {
-				return match
-			}
-			from, to := 0, 0
-			if dash := strings.Index(part, "-"); dash > 0 {
-				lo, loErr := strconv.Atoi(strings.TrimSpace(part[:dash]))
-				hi, hiErr := strconv.Atoi(strings.TrimSpace(part[dash+1:]))
-				if loErr != nil || hiErr != nil {
-					return match
-				}
-				from, to = lo, hi
-			} else {
-				n, err := strconv.Atoi(part)
-				if err != nil {
-					return match
-				}
-				from, to = n, n
-			}
-			// Anything outside the prompt's source range is not a citation
-			// marker — keep it verbatim.
-			if from < 1 || to < from || to > maxSource {
-				return match
-			}
+		if _, ok := parseCitationNumbers(body[1:len(body)-1], maxSource); !ok {
+			return match
 		}
 		return "" // a pure citation marker on a citation-less reply — drop it
 	})
@@ -2390,6 +2420,35 @@ func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVecto
 	if !rescued && confidence*100 >= threshold {
 		discussedCategory := firstCategoryID(chunks, faqs)
 		citations, sourceMap := buildCitations(chunks, discussedCategory)
+		// DROID.md fix-list (sitasi takeout): the displayed citations come
+		// FROM the bot's response — when the answer's [n] markers reference
+		// only part of the built citations (even same-category ones that
+		// differ from what is discussed), the unreferenced citations are
+		// taken out and the markers renumbered: a reply citing only [1] of
+		// two citations ships ONE citation, and "[1, 3]" (second citation
+		// uncited) becomes "[1, 2]". A reply without any [n] marker keeps
+		// the full selected list (the model summarized the context without
+		// numbering — multi-source citations still apply).
+		if referenced := referencedCitationPositions(text, sourceMap, len(chunks)); len(referenced) > 0 && len(referenced) < len(citations) {
+			kept := make([]CitationData, 0, len(referenced))
+			remap := make(map[int]int, len(citations)) // old display position -> new
+			for index, citation := range citations {
+				if !referenced[index+1] {
+					continue
+				}
+				remap[index+1] = len(kept) + 1
+				kept = append(kept, citation)
+			}
+			narrowed := make(map[int]int, len(sourceMap))
+			for source, position := range sourceMap {
+				if renewed, ok := remap[position]; ok {
+					narrowed[source] = renewed
+				} else {
+					narrowed[source] = 0
+				}
+			}
+			return renumberCitationMarkers(text, narrowed, len(chunks)), kept, discussedCategory
+		}
 		return renumberCitationMarkers(text, sourceMap, len(chunks)), citations, discussedCategory
 	}
 	return stripCitationMarkers(text, len(chunks)), []CitationData{}, nil

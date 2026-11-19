@@ -561,3 +561,64 @@ func TestFinalizeAnswerCitationsFaqAnswerNeedsNoCitations(t *testing.T) {
 		t.Fatalf("below-threshold answer must ship without citations or markers, got %d citations and %q", len(citations), text)
 	}
 }
+
+// DROID.md fix-list (sitasi takeout): the displayed citations come FROM the
+// bot's response. When the answer's [n] markers cite only part of the built
+// citations (even same-category ones off the discussion), the uncited
+// citations are taken out before display and the markers renumbered.
+func TestFinalizeAnswerCitationsTakesOutUncitedCitations(t *testing.T) {
+	documentID := nextTestID()
+
+	// Two paragraphs above the threshold, but the answer cites only [1].
+	twoChunks := []VectorResult{
+		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Klaim kesehatan wajib menyertakan kuitansi asli.", 0.82),
+		chunkResult(documentID, 15, "Bab V", "Pasal 2", "Cuti tahunan diberikan 12 hari.", 0.77),
+	}
+	text, citations, _ := finalizeAnswerCitations(
+		"Jumlah cuti tahunan adalah paling sedikit **12 hari kerja** [1].", twoChunks, nil, false, 0.82, 50)
+	if len(citations) != 1 {
+		t.Fatalf("answer citing only [1] of 2 citations must ship 1 citation, got %d", len(citations))
+	}
+	if citations[0].PageNumber != 12 {
+		t.Fatalf("the CITED citation must be kept, got page %d", citations[0].PageNumber)
+	}
+	if !strings.Contains(text, "[1]") || strings.Contains(text, "[1, 2]") {
+		t.Fatalf("single-citation answer must keep exactly [1], got %q", text)
+	}
+
+	// Three paragraphs, the answer cites [1, 3] — the uncited second
+	// citation is taken out and the marker renumbered to [1, 2].
+	threeChunks := append(twoChunks, chunkResult(documentID, 20, "Bab VI", "Pasal 4", "Lembur maksimal 18 jam per pekan.", 0.75))
+	text, citations, _ = finalizeAnswerCitations(
+		"Cuti tahunan minimal 12 hari [1]. Lembur maksimal 18 jam per pekan [1, 3].", threeChunks, nil, false, 0.82, 50)
+	if len(citations) != 2 {
+		t.Fatalf("answer citing [1, 3] of 3 citations must ship 2 citations, got %d", len(citations))
+	}
+	if citations[0].PageNumber != 12 || citations[1].PageNumber != 20 {
+		t.Fatalf("the CITED citations must be kept in order, got pages %d and %d",
+			citations[0].PageNumber, citations[1].PageNumber)
+	}
+	if !strings.Contains(text, "[1, 2]") || strings.Contains(text, "[1, 3]") {
+		t.Fatalf("markers must be renumbered to the taken-out list [1, 2], got %q", text)
+	}
+}
+
+// DROID.md fix-list (sitasi takeout, sisi aman): an answer WITHOUT any [n]
+// marker keeps the full selected citation list — the model summarized the
+// context without numbering, and the multi-source citation rule still
+// applies (takeout only removes citations the response explicitly skipped).
+func TestFinalizeAnswerCitationsKeepsAllWithoutMarkers(t *testing.T) {
+	documentID := nextTestID()
+	chunks := []VectorResult{
+		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Klaim kesehatan wajib menyertakan kuitansi asli.", 0.82),
+		chunkResult(documentID, 15, "Bab V", "Pasal 2", "Cuti tahunan diberikan 12 hari.", 0.77),
+	}
+
+	text, citations, _ := finalizeAnswerCitations("Jawaban ringkas tanpa penanda nomor.", chunks, nil, false, 0.82, 50)
+	if len(citations) != 2 {
+		t.Fatalf("answer without markers must keep every selected citation, got %d", len(citations))
+	}
+	if strings.Contains(text, "[") {
+		t.Fatalf("answer without markers must not gain any, got %q", text)
+	}
+}

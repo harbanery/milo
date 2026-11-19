@@ -124,5 +124,11 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		if !strings.Contains(instruction, "[[FLAG: yes]]") || !strings.Contains(instruction, "[[FLAG: no]]") {
 			t.Errorf("%s: instruksi harus memuat flag terjawab [[FLAG: yes|no]]", name)
 		}
+		// DROID.md fix-list: "di-bold untuk kata-kata penting (pakai format
+		// [**bold**] tanpa kurung kotak)" — both answer instructions must
+		// tell LLM-1 to bold key words with markdown **.
+		if !strings.Contains(instruction, "**tebal**") {
+			t.Errorf("%s: instruksi harus memerintahkan bold kata penting memakai **tebal**", name)
+		}
 	}
 }

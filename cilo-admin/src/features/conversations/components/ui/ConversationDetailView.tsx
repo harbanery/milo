@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
@@ -26,6 +26,32 @@ const messageSourceLabels: Record<string, string> = {
   RAG: "RAG",
   FALLBACK: "Fallback",
 };
+
+// DROID.md fix-list: LLM-1 bolds key words with markdown **bold** — the
+// markers are rendered as <strong> instead of showing up verbatim.
+const BOLD_PATTERN = /\*\*([^*]+)\*\*/g;
+
+function renderInline(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  let key = 0;
+  for (const match of text.matchAll(BOLD_PATTERN)) {
+    const start = match.index ?? 0;
+    if (start > last) {
+      nodes.push(text.slice(last, start));
+    }
+    nodes.push(
+      <strong key={`b-${key++}`} className="font-semibold text-slate-900">
+        {match[1]}
+      </strong>,
+    );
+    last = start + match[0].length;
+  }
+  if (last < text.length) {
+    nodes.push(text.slice(last));
+  }
+  return nodes;
+}
 
 function citationLocation(citation: Citation): string {
   return [
@@ -198,7 +224,7 @@ export function ConversationDetailView() {
                             : "rounded-bl-md border border-slate-200 bg-white text-slate-700"
                         }`}
                       >
-                        {message.text}
+                        {renderInline(message.text)}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
                         <span>{formatTanggal(message.created_at)}</span>
