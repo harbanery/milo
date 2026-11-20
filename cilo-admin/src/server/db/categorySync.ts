@@ -65,11 +65,13 @@ export async function mirrorMasterRename(oldName: string, newName: string): Prom
 /** Soft delete (GORM deleted_at semantics, no hard delete) the mirrored quick
  *  chat category of a deleted master category. The FK to quick_chats never
  *  fires now — chips keep their category_id but the tag disappears from
- *  every deleted_at-filtered list; suffixing the name frees the unique slot. */
+ *  every deleted_at-filtered list; the unique name keeps its value and gains
+ *  the "_deleted_on_<epoch>" tombstone suffix (DROID.md fix-list terbaru:
+ *  {value}_deleted_on_{timestamp}), freeing the slot for reuse. */
 export async function mirrorMasterDelete(name: string): Promise<void> {
   await query(
     `UPDATE cilo.quick_chat_categories
-     SET deleted_at = NOW(), name = name || '#deleted-' || id::text
+     SET deleted_at = NOW(), name = name || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT
      WHERE LOWER(name) = LOWER($1) AND deleted_at IS NULL`,
     [name]
   );

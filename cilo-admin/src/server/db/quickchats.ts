@@ -4,8 +4,10 @@ import type { QuickChat, QuickChatCategory } from "@/types";
 // Quick chats module (Master Chat Cepat). Instant-reply "/" commands with an
 // optional tag category; the portal reads them through cilo-api's public
 // /v1/portal/quick-chats, this module is the admin side. Deletes are soft
-// (deleted_at, no hard delete): a deleted chip empties its shortcut and a
-// deleted tag suffixes its name so the unique slots are immediately reusable.
+// (deleted_at, no hard delete): a deleted chip's shortcut and a deleted
+// tag's name keep their values with a "_deleted_on_<epoch>" tombstone suffix
+// (DROID.md fix-list terbaru: {value}_deleted_on_{timestamp}) so the unique
+// slots are immediately reusable.
 
 export async function findAll(): Promise<(QuickChat & { category: QuickChatCategory | null })[]> {
   const rows = await query<QuickChat & { category: QuickChatCategory | null }>(
@@ -85,12 +87,16 @@ export async function updateQuickChat(
   return rows.rows[0];
 }
 
-/** Soft delete (GORM deleted_at semantics, no hard delete): emptying the
- *  shortcut frees the partial unique index (LOWER(shortcut) WHERE shortcut
- *  <> '') so the "/" command can be reused. */
+/** Soft delete (GORM deleted_at semantics, no hard delete): the unique
+ *  shortcut keeps its value and gains the "_deleted_on_<epoch>" tombstone
+ *  suffix (DROID.md fix-list terbaru: {value}_deleted_on_{timestamp}) so the
+ *  "/" command can be reused. */
 export async function deleteQuickChat(id: string): Promise<void> {
   await query(
-    `UPDATE cilo.quick_chats SET deleted_at = NOW(), updated_at = NOW(), shortcut = '' WHERE id = $1::bigint AND deleted_at IS NULL`,
+    `UPDATE cilo.quick_chats
+     SET deleted_at = NOW(), updated_at = NOW(),
+         shortcut = shortcut || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT
+     WHERE id = $1::bigint AND deleted_at IS NULL`,
     [id]
   );
 }
@@ -156,12 +162,14 @@ export async function updateQuickChatCategory(
 
 /** Soft delete (GORM deleted_at semantics, no hard delete). The FK to
  *  quick_chats never fires now — chips keep their category_id, but the tag
- *  disappears from every deleted_at-filtered list; suffixing the name frees
- *  the unique slot so the tag name can be reused. */
+ *  disappears from every deleted_at-filtered list; the unique name keeps its
+ *  value and gains the "_deleted_on_<epoch>" tombstone suffix (DROID.md
+ *  fix-list terbaru: {value}_deleted_on_{timestamp}), freeing the slot so
+ *  the tag name can be reused. */
 export async function deleteQuickChatCategory(id: string): Promise<void> {
   await query(
     `UPDATE cilo.quick_chat_categories
-     SET deleted_at = NOW(), name = name || '#deleted-' || id::text
+     SET deleted_at = NOW(), name = name || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT
      WHERE id = $1::bigint AND deleted_at IS NULL`,
     [id]
   );

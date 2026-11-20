@@ -4,8 +4,9 @@ import type { Category } from "@/types";
 // Categories module (Master Kategori): portal contact cards. Mirrors
 // app/category in cilo-api — codes auto-increment KAT-001, KAT-002, ... and
 // categories referenced by documents/FAQs cannot be deleted (409). Deletes
-// are soft (deleted_at); the name is suffixed and the code emptied so both
-// unique slots are immediately reusable.
+// are soft (deleted_at); unique fields (name, code) keep their values with
+// a "_deleted_on_<epoch>" tombstone suffix so both slots stay immediately
+// reusable — code is never nulled or emptied.
 
 export async function findAll(filter: { page: number; pageSize: number }): Promise<{ items: Category[]; total: number }> {
   const total = await query<{ total: string }>(
@@ -114,13 +115,16 @@ export async function updateCategory(id: string, patch: Record<string, unknown>)
   return rows.rows[0];
 }
 
-/** Soft delete (GORM deleted_at semantics, no hard delete): suffix the name
- *  and empty the code so both unique slots are freed for reuse (the code
- *  unique index is partial WHERE code <> ''). */
+/** Soft delete (GORM deleted_at semantics, no hard delete): unique fields
+ *  (name, code) keep their values and gain the "_deleted_on_<epoch>"
+ *  tombstone suffix (DROID.md fix-list terbaru: {value}_deleted_on_{timestamp});
+ *  code stays filled — never nulled or emptied. */
 export async function deleteCategory(id: string): Promise<void> {
   await query(
     `UPDATE cilo.categories
-     SET deleted_at = NOW(), updated_at = NOW(), name = name || '#deleted-' || id::text, code = ''
+     SET deleted_at = NOW(), updated_at = NOW(),
+         name = name || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT,
+         code = code || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT
      WHERE id = $1::bigint AND deleted_at IS NULL`,
     [id]
   );

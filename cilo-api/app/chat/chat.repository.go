@@ -856,12 +856,19 @@ func (r *chatRepository) conversationScope(nik string, search string) *gorm.DB {
 }
 
 // DeleteConversation hides the conversation (DROID.md fix-list terbaru:
-// deleted_at on every table — no hard deletes). GORM's soft delete stamps
-// deleted_at; the messages/message_citations cascade never fires, so the
-// transcript rows stay parked in place, and feedback rows keep their
-// history as before (no FK on feedbacks.message_id).
+// deleted_at on every table — no hard deletes). The messages/message_citations
+// cascade never fires, so the transcript rows stay parked in place, and
+// feedback rows keep their history as before (no FK on feedbacks.message_id).
+// The unique code keeps its value and gains the tombstone suffix
+// "_deleted_on_<epoch>" (DROID.md fix-list terbaru: code stays filled and
+// unique fields become {value}_deleted_on_{timestamp}).
 func (r *chatRepository) DeleteConversation(id int64) error {
-	return r.DB.Where("id = ?", id).Delete(&entity.Conversation{}).Error
+	return r.DB.Model(&entity.Conversation{}).
+		Where("id = ?", id).
+		Updates(map[string]interface{}{
+			"code":       gorm.Expr(`code || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT`),
+			"deleted_at": gorm.Expr("NOW()"),
+		}).Error
 }
 
 // FirstUserMessage is the opening USER message of a conversation plus its

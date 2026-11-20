@@ -125,14 +125,16 @@ func (r *categoryRepository) Save(category *entity.Category) error {
 
 // Delete soft-deletes the category (DROID.md fix-list terbaru: deleted_at on
 // every table — no hard deletes) while freeing its unique slots so a fresh
-// category can reuse them: name gets a tombstone suffix, code is emptied
-// (the code unique index is partial WHERE code <> ”).
+// category can reuse them: every unique field keeps its value and gains the
+// tombstone suffix "_deleted_on_<epoch>" (DROID.md fix-list terbaru: unique
+// fields become {value}_deleted_on_{timestamp}); code stays filled, never
+// nulled or emptied.
 func (r *categoryRepository) Delete(id int64) error {
 	return r.DB.Model(&entity.Category{}).
 		Where("id = ?", id).
 		Updates(map[string]interface{}{
-			"name":       gorm.Expr(`name || '#deleted-' || id::text`),
-			"code":       "",
+			"name":       gorm.Expr(`name || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT`),
+			"code":       gorm.Expr(`code || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT`),
 			"updated_at": gorm.Expr("NOW()"),
 			"deleted_at": gorm.Expr("NOW()"),
 		}).Error

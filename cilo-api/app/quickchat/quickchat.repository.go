@@ -99,13 +99,15 @@ func (r *quickChatRepository) Save(quickChat *entity.QuickChat) error {
 }
 
 // Delete soft-deletes the quick chat (DROID.md fix-list terbaru: deleted_at
-// on every table — no hard deletes) and frees its unique shortcut slot by
-// emptying it (the shortcut unique index is partial WHERE shortcut <> ”).
+// on every table — no hard deletes). The unique shortcut keeps its value and
+// gains the tombstone suffix "_deleted_on_<epoch>" (DROID.md fix-list
+// terbaru: unique fields become {value}_deleted_on_{timestamp}) so a fresh
+// chip can reuse the shortcut.
 func (r *quickChatRepository) Delete(id int64) error {
 	return r.DB.Model(&entity.QuickChat{}).
 		Where("id = ?", id).
 		Updates(map[string]interface{}{
-			"shortcut":   "",
+			"shortcut":   gorm.Expr(`shortcut || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT`),
 			"updated_at": gorm.Expr("NOW()"),
 			"deleted_at": gorm.Expr("NOW()"),
 		}).Error
@@ -145,13 +147,14 @@ func (r *quickChatRepository) SaveCategory(category *entity.QuickChatCategory) e
 }
 
 // DeleteCategory soft-deletes the Master Chat Cepat category (DROID.md
-// fix-list terbaru: no hard deletes) and frees its unique name slot with a
-// tombstone suffix.
+// fix-list terbaru: no hard deletes) and frees its unique name slot with the
+// tombstone suffix "_deleted_on_<epoch>" (DROID.md fix-list terbaru: unique
+// fields become {value}_deleted_on_{timestamp}).
 func (r *quickChatRepository) DeleteCategory(id int64) error {
 	return r.DB.Model(&entity.QuickChatCategory{}).
 		Where("id = ?", id).
 		Updates(map[string]interface{}{
-			"name":       gorm.Expr(`name || '#deleted-' || id::text`),
+			"name":       gorm.Expr(`name || '_deleted_on_' || (EXTRACT(EPOCH FROM NOW()))::BIGINT::TEXT`),
 			"deleted_at": gorm.Expr("NOW()"),
 		}).Error
 }
