@@ -50,6 +50,12 @@ type Service struct {
 	// the old behavior of failing such documents.
 	visionFallback bool
 
+	// telemetry publishes the per-instance worker payload to Redis
+	// (chatbot:worker:node:{instance_id},
+	// docs/backend_worker_telemetry_spec.md) for the admin Monitoring
+	// Worker table.
+	telemetry *NodeTelemetry
+
 	processed atomic.Int64
 	failed    atomic.Int64
 	lastJobAt atomic.Pointer[time.Time]
@@ -57,9 +63,18 @@ type Service struct {
 
 // NewService wires the ingest pipeline. storage resolves document downloads
 // (DROID.md fix-list minio): minio:// rows are presigned per download, other
-// rows keep the Cloudinary secure-URL + signed-fallback flow.
+// rows keep the Cloudinary secure-URL + signed-fallback flow. The worker
+// version for telemetry resolves automatically from build info (no env).
 func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, storage *helper.Storage, rdb *redis.Client, visionFallback bool) *Service {
-	return &Service{db: db, log: log, gemini: gemini, storage: storage, rdb: rdb, visionFallback: visionFallback}
+	return &Service{
+		db:             db,
+		log:            log,
+		gemini:         gemini,
+		storage:        storage,
+		rdb:            rdb,
+		visionFallback: visionFallback,
+		telemetry:      newNodeTelemetry(),
+	}
 }
 
 // Process runs a single queue job. It never panics the consumer loop: every
@@ -68,6 +83,11 @@ func NewService(db *gorm.DB, log *logrus.Logger, gemini *helper.GeminiClient, st
 // consumer loop bumps kb_version on that signal, DROID.md Â§2B).
 func (s *Service) Process(ctx context.Context, job Job) error {
 	defer s.touch()
+	// Telemetry (docs/backend_worker_telemetry_spec.md §3.2): publish the
+	// running job label thread-safely; it is cleared and stamped as
+	// finished when Process returns, success or failure.
+	s.telemetry.SetJob(jobLabel(job))
+	defer s.telemetry.FinishJob()
 
 	switch job.Action {
 	case "delete":
@@ -104,6 +124,15 @@ func (s *Service) Process(ctx context.Context, job Job) error {
 // payload popped from the queue).
 func (s *Service) RecordFailure() {
 	s.recordFailure(nil)
+}
+
+// jobLabel renders the active_job telemetry label (spec §3.2 examples:
+// "ingest #DOK-2412", "reindex #DOK-2412", "faq_embed #FAQ-15").
+func jobLabel(job Job) string {
+	if job.DocumentID != "" {
+		return fmt.Sprintf("%s #DOK-%s", job.Action, job.DocumentID)
+	}
+	return fmt.Sprintf("faq_embed #FAQ-%s", job.FaqID)
 }
 
 // recordSuccess/recordFailure bump the in-memory counters and mirror them to
@@ -560,8 +589,12 @@ func (s *Service) updateStatus(ctx context.Context, id int64, status string) err
 // document (DROID.md ingest_jobs history).
 func (s *Service) updateJobStatus(ctx context.Context, documentID int64, status string, startedAt time.Time, attempt *int16, errorMessage string) error {
 	var job entity.IngestJob
+	// Explicit soft-delete filter (docs/backend_worker_telemetry_spec.md
+	// §3.4): a deleted history row is never resurrected by Save — a fresh
+	// row is recorded instead.
 	err := s.db.WithContext(ctx).
 		Where("document_id = ?", documentID).
+		Where("deleted_at IS NULL").
 		Order("created_at DESC").
 		First(&job).Error
 	if err != nil {

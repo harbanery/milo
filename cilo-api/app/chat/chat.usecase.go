@@ -267,12 +267,11 @@ func limitQuickChats(chats []entity.QuickChat) []entity.QuickChat {
 	return chats
 }
 
-// chatQuickChatGroups builds the two-level quick-chat payload ranked and
+// chatQuickChatGroups builds the two-level quick-chat payload ordered and
 // capped for the CHAT surfaces (DROID.md fix-list terbaru): the top-5
-// categories by real usage (asked-and-answered turns, summed usage_count,
-// then sort_order), each carrying its top-5 quick chats in the same
-// per-chat ranking. rankedChats is the full ListRankedQuickChats result the
-// caller already fetched (nil fetches it here).
+// categories by their canonical (sort_order, name), each carrying its top-5
+// quick chats by usage_count. rankedChats is the full ListRankedQuickChats
+// result the caller already fetched (nil fetches it here).
 func (u *chatUseCase) chatQuickChatGroups(rankedChats []entity.QuickChat) []QuickChatGroup {
 	categories, err := u.Repo.ListRankedQuickChatCategories()
 	if err != nil {

@@ -29,6 +29,7 @@ export const KEYS = {
   workerFailed: "chatbot:worker:failed",
   workerLastJobAt: "chatbot:worker:last_job_at",
   workerHeartbeat: "chatbot:worker:heartbeat",
+  workerNodePrefix: "chatbot:worker:node:",
   loginRateLimit: (ip: string) => `chatbot:ratelimit:login:${ip}`,
 } as const;
 

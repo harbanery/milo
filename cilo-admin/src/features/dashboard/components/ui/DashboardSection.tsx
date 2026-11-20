@@ -194,7 +194,7 @@ export function DashboardSection() {
               value={worker?.processed ?? 0}
               sub={
                 worker
-                  ? `${worker.failed} gagal · terakhir ${
+                  ? `${worker.instances.length} POD aktif · ${worker.failed} gagal · terakhir ${
                       worker.last_job_at
                         ? formatTanggal(worker.last_job_at)
                         : "belum ada job"
@@ -220,6 +220,75 @@ export function DashboardSection() {
               icon={<ThumbsDown className="h-5 w-5 text-rose-600" />}
               tone="bg-rose-50"
             />
+          </div>
+
+          {/* docs/backend_worker_telemetry_spec.md: telemetry per-instance
+              worker ingest (chatbot:worker:node:*, TTL 15s — instance yang
+              tercantum pasti hidup; hilang otomatis ≤15 detik setelah mati). */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Monitoring Worker
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Instance/POD worker ingest yang sedang berjalan
+                </p>
+              </div>
+            </div>
+            {worker && worker.instances.length > 0 ? (
+              <Table>
+                <TableHead
+                  columns={[
+                    "Instance/POD",
+                    "Status",
+                    "Job Aktif",
+                    "CPU",
+                    "Memori",
+                    "Uptime",
+                    "Terakhir Selesai",
+                    "Versi",
+                  ]}
+                />
+                <TableBody>
+                  {worker.instances.map((node) => (
+                    <TableRow key={node.instance_id}>
+                      <TableCell className="whitespace-nowrap font-medium text-slate-800">
+                        {node.instance_id}
+                      </TableCell>
+                      <TableCell>
+                        <Badge tone="emerald">Aktif</Badge>
+                      </TableCell>
+                      <TableCell className="max-w-xs">
+                        {node.active_job ?? "—"}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {node.cpu_percent.toFixed(1)}%
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {Math.round(node.memory_mb)} MB
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {formatUptime(node.uptime_seconds)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-slate-500">
+                        {node.last_finished_at
+                          ? formatTanggalPendek(node.last_finished_at)
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-slate-500">
+                        {node.version}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : (
+              <p className="text-sm text-slate-500">
+                Belum ada instance worker yang melaporkan diri — pastikan
+                cilo-api berjalan dengan INGEST_WORKER_ENABLED=true.
+              </p>
+            )}
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -345,4 +414,17 @@ export function DashboardSection() {
       )}
     </div>
   );
+}
+
+/** Uptime ringkas berbahasa Indonesia: "3 hr 4 j", "6 j 2 m", "45 m 10 s". */
+function formatUptime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (days > 0) return `${days} hr ${hours} j`;
+  if (hours > 0) return `${hours} j ${minutes} m`;
+  if (minutes > 0) return `${minutes} m ${secs} s`;
+  return `${secs} s`;
 }

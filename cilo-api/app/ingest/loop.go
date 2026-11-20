@@ -34,15 +34,16 @@ func RunLoop(ctx context.Context, rdb *redis.Client, svc *Service, log *logrus.L
 	log.Infof("ingest worker loop started (queue %s)", queueKey)
 	defer log.Info("ingest worker loop stopped")
 
+	// Telemetry publisher (docs/backend_worker_telemetry_spec.md §3.1): a
+	// 5s ticker refreshes BOTH the legacy heartbeat key and the per-instance
+	// chatbot:worker:node:{instance_id} payload (TTL 15s) from its own
+	// goroutine, so a heavy job (Vision OCR, 10-minute PDF) can no longer
+	// expire the beacon and read as "worker mati" while it is working.
+	go svc.telemetry.RunPublisher(ctx, rdb, log)
+
 	for {
 		if ctx.Err() != nil {
 			return
-		}
-		// Liveness beacon for the admin dashboard: the key expires shortly
-		// after the loop stops, so cilo-admin can tell "running" from
-		// "dead worker with stale counters" (fullstack split, DROID.md).
-		if err := rdb.Set(ctx, heartbeatKey, time.Now().UTC().Format(time.RFC3339Nano), heartbeatTTL).Err(); err != nil {
-			log.Debugf("worker heartbeat: %v", err)
 		}
 
 		result, err := rdb.BRPop(ctx, brpopTimeout, queueKey).Result()

@@ -283,9 +283,26 @@ export interface DashboardData {
   daily_stats: DashboardDailyStat[];
 }
 
-/** GET /v1/admin/worker — embedded ingest worker counters. */
+/** Per-instance telemetry of the embedded ingest worker
+ *  (docs/backend_worker_telemetry_spec.md §2A): one entry per POD, read from
+ *  the Redis keys chatbot:worker:node:{instance_id} (TTL 15s — a listed
+ *  instance is by definition alive). */
+export interface WorkerNode {
+  instance_id: string;
+  version: string;
+  active_job: string | null;
+  cpu_percent: number;
+  memory_mb: number;
+  uptime_seconds: number;
+  started_at: string;
+  last_finished_at: string | null;
+  heartbeat_at: string;
+}
+
+/** GET /v1/admin/worker — embedded ingest worker counters + live instances. */
 export interface WorkerStatus {
   processed: number;
   failed: number;
   last_job_at: string | null;
+  instances: WorkerNode[];
 }

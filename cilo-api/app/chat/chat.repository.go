@@ -97,28 +97,24 @@ type ChatRepository interface {
 	// by the quick-chat category).
 	FindActiveQuickChatByMatch(text string) (*entity.QuickChat, error)
 	IncrementQuickChatUsage(id int64) error
-	// ListRankedQuickChats returns every AKTIF quick chat ranked by real
-	// usage (DROID.md fix-list terbaru: "quick chat mana yang paling sering
-	// ditanyakan (dan terjawab), kemudian berdasarkan usage count terbanyak")
-	// — asked-and-answered USER messages first, then quick_chats.usage_count,
-	// then age for a stable order. The usecase slices the display limit.
+	// ListRankedQuickChats returns every AKTIF quick chat ordered by
+	// usage_count (DROID.md fix-list terbaru: "diurutkan berdasarkan usage
+	// count terbanyak"), then age for a stable order. The usecase slices the
+	// display limit.
 	ListRankedQuickChats() ([]entity.QuickChat, error)
-	// ListRankedQuickChatCategories returns the Master Chat Cepat categories
-	// ranked by real usage (DROID.md fix-list terbaru: "kategori mana yang
-	// paling sering ditanyakan (dan terjawab), kemudian berdasarkan kumpulan
-	// usage count dari quick chat terbanyak, kemudian berdasarkan sort order")
-	// — summed asked-and-answered of the category's quick chats, then summed
-	// usage_count of its AKTIF quick chats, then (sort_order, name).
+	// ListRankedQuickChatCategories returns the Master Chat Cepat
+	// categories ordered by their canonical sort order (DROID.md fix-list
+	// terbaru: "diurutkan berdasarkan sort order di quick chat categories")
+	// — (sort_order, name).
 	ListRankedQuickChatCategories() ([]entity.QuickChatCategory, error)
 	// FindQuickChatCategoryByName loads one Master Chat Cepat category by its
 	// exact name, case-insensitively (DROID.md conversations item 1: picking
 	// a category chip sends the category NAME through POST /v1/chat).
 	FindQuickChatCategoryByName(name string) (*entity.QuickChatCategory, error)
 	// ListRankedQuickChatsByCategoryID returns the AKTIF quick chats of one
-	// Master Chat Cepat category in the SAME usage ranking as
+	// Master Chat Cepat category in the SAME usage_count ranking as
 	// ListRankedQuickChats (DROID.md fix-list terbaru: "diurutkan berdasarkan
-	// quick chat mana yang paling sering ditanyakan (dan terjawab), kemudian
-	// berdasarkan usage count terbanyak") — the topic reply chips.
+	// usage count terbanyak") — the topic reply chips.
 	ListRankedQuickChatsByCategoryID(categoryID int64) ([]entity.QuickChat, error)
 	// ListActiveQuickChatsByTagMatch returns active quick chats whose Master
 	// Chat Cepat tag (quick_chat_categories.name) matches the given category
@@ -603,13 +599,6 @@ func (r *chatRepository) IncrementQuickChatUsage(id int64) error {
 		Update("usage_count", gorm.Expr("usage_count + 1")).Error
 }
 
-// quickChatAskedAnsweredExpr is the per-quick-chat "paling sering ditanyakan
-// (dan terjawab)" counter (DROID.md fix-list terbaru): USER messages linked
-// to the quick chat whose BOT reply answered (messages.unanswered=false is
-// stamped on the USER row by MarkUserMessageUnanswered).
-const quickChatAskedAnsweredExpr = `(SELECT COUNT(*) FROM cilo.messages m
-	WHERE m.quick_chat_id = qc.id AND m.sender = 'USER' AND m.unanswered = false AND m.deleted_at IS NULL)`
-
 // quickChatCategoryHiddenExpr is the "kategori master data tidak aktif maka
 // kategori quick chat juga tidak muncul" guard (DROID.md fix-list terbaru).
 // quick_chat_categories and categories are NOT related in the DB — the link
@@ -632,12 +621,12 @@ func quickChatCategoryHiddenExpr(tagAlias string) string {
 	  AND cat.deleted_at IS NULL)`
 }
 
-// ListRankedQuickChats returns every AKTIF quick chat ordered by real usage
-// (asked-and-answered turns, then usage_count, then age) — DROID.md
-// fix-list terbaru. No LIMIT here: the usecase slices the display limit
-// while grouping still needs the full ranked list per category. Quick chats
-// whose quick-chat category is hidden by a NONAKTIF master category never
-// surface (fix-list terbaru); uncategorized chats always stay.
+// ListRankedQuickChats returns every AKTIF quick chat ordered by usage_count
+// (DROID.md fix-list terbaru: "diurutkan berdasarkan usage count terbanyak"),
+// then age for a stable order. No LIMIT here: the usecase slices the display
+// limit while grouping still needs the full ranked list per category. Quick
+// chats whose quick-chat category is hidden by a NONAKTIF master category
+// never surface (fix-list terbaru); uncategorized chats always stay.
 func (r *chatRepository) ListRankedQuickChats() ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
 	// Category preloaded: the two-level quick chat (item 9) groups the chips
@@ -649,7 +638,7 @@ func (r *chatRepository) ListRankedQuickChats() ([]entity.QuickChat, error) {
 		WHERE qc.status = ?
 		  AND qc.deleted_at IS NULL
 		  AND (qc.category_id IS NULL OR NOT `+quickChatCategoryHiddenExpr("qcc")+`)
-		ORDER BY `+quickChatAskedAnsweredExpr+` DESC, qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
+		ORDER BY qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
 		entity.QuickChatActive).Scan(&quickChats).Error
 	if err != nil {
 		return nil, err
@@ -699,10 +688,10 @@ func (r *chatRepository) attachQuickChatCategories(chats []entity.QuickChat) {
 }
 
 // ListRankedQuickChatCategories returns the Master Chat Cepat categories
-// ordered by summed real usage of their quick chats (asked-and-answered
-// turns, then summed usage_count), then the canonical (sort_order, name) —
-// DROID.md fix-list terbaru. Categories hidden by a NONAKTIF master
-// category (fix-list terbaru) never surface.
+// ordered by their canonical sort order — (sort_order, name) — per the
+// DROID.md fix-list terbaru ("diurutkan berdasarkan sort order di quick chat
+// categories"). Categories hidden by a NONAKTIF master category (fix-list
+// terbaru) never surface.
 func (r *chatRepository) ListRankedQuickChatCategories() ([]entity.QuickChatCategory, error) {
 	categories := []entity.QuickChatCategory{}
 	err := r.DB.Raw(`
@@ -710,20 +699,15 @@ func (r *chatRepository) ListRankedQuickChatCategories() ([]entity.QuickChatCate
 		FROM cilo.quick_chat_categories qcc
 		WHERE qcc.deleted_at IS NULL
 		  AND NOT ` + quickChatCategoryHiddenExpr("qcc") + `
-		ORDER BY (SELECT COUNT(*) FROM cilo.messages m
-			JOIN cilo.quick_chats qc2 ON qc2.id = m.quick_chat_id
-			WHERE qc2.category_id = qcc.id AND qc2.deleted_at IS NULL
-			  AND m.sender = 'USER' AND m.unanswered = false AND m.deleted_at IS NULL) DESC,
-			(SELECT COALESCE(SUM(qc3.usage_count), 0) FROM cilo.quick_chats qc3
-			WHERE qc3.category_id = qcc.id AND qc3.status = 'AKTIF' AND qc3.deleted_at IS NULL) DESC,
-			qcc.sort_order ASC, qcc.name ASC`).Scan(&categories).Error
+		ORDER BY qcc.sort_order ASC, qcc.name ASC`).Scan(&categories).Error
 	return categories, err
 }
 
 // ListRankedQuickChatsByCategoryID returns the AKTIF quick chats of one
-// Master Chat Cepat category in the same usage ranking as
-// ListRankedQuickChats (DROID.md fix-list terbaru). A category hidden by a
-// NONAKTIF master category serves no chips either (fix-list terbaru).
+// Master Chat Cepat category in the same usage_count ordering as
+// ListRankedQuickChats (DROID.md fix-list terbaru: "diurutkan berdasarkan
+// usage count terbanyak"). A category hidden by a NONAKTIF master category
+// serves no chips either (fix-list terbaru).
 func (r *chatRepository) ListRankedQuickChatsByCategoryID(categoryID int64) ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
 	err := r.DB.Raw(`
@@ -734,7 +718,7 @@ func (r *chatRepository) ListRankedQuickChatsByCategoryID(categoryID int64) ([]e
 		  AND qc.deleted_at IS NULL
 		  AND qc.category_id = ?
 		  AND NOT `+quickChatCategoryHiddenExpr("qcc")+`
-		ORDER BY `+quickChatAskedAnsweredExpr+` DESC, qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
+		ORDER BY qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
 		entity.QuickChatActive, categoryID).Scan(&quickChats).Error
 	if err != nil {
 		return nil, err
