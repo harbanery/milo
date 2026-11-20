@@ -20,18 +20,18 @@ const (
 // file_url is the approved extra column holding the downloadable secure URL.
 // DROID.md fix-list (db campion): id is BIGINT auto-increment, not uuid.
 type Document struct {
-	ID         int64     `gorm:"column:id;type:bigint;primaryKey;autoIncrement" json:"id"`
-	Title      string    `gorm:"column:title;type:varchar(255);not null" json:"title"`
-	CategoryID *int64    `gorm:"column:category_id;type:bigint;index" json:"category_id"`
-	Category   *Category `gorm:"foreignKey:CategoryID;constraint:OnDelete:RESTRICT" json:"category,omitempty"`
-	Version    string    `gorm:"column:version;type:varchar(50);default:v1.0" json:"version"`
-	Description string   `gorm:"column:description;type:text" json:"description"`
-	FileName   string    `gorm:"column:file_name;type:varchar(255)" json:"file_name"`
-	S3Key      string    `gorm:"column:s3_key;type:varchar(512)" json:"s3_key"`
-	FileURL    string    `gorm:"column:file_url;type:text" json:"file_url"`
-	MimeType   string    `gorm:"column:mime_type;type:varchar(255)" json:"mime_type"`
-	SizeBytes  int64     `gorm:"column:size_bytes;type:bigint" json:"size_bytes"`
-	ChecksumSHA256 string `gorm:"column:checksum_sha256;type:char(64)" json:"checksum_sha256"`
+	ID             int64     `gorm:"column:id;type:bigint;primaryKey;autoIncrement" json:"id"`
+	Title          string    `gorm:"column:title;type:varchar(255);not null" json:"title"`
+	CategoryID     *int64    `gorm:"column:category_id;type:bigint;index" json:"category_id"`
+	Category       *Category `gorm:"foreignKey:CategoryID;constraint:OnDelete:RESTRICT" json:"category,omitempty"`
+	Version        string    `gorm:"column:version;type:varchar(50);default:v1.0" json:"version"`
+	Description    string    `gorm:"column:description;type:text" json:"description"`
+	FileName       string    `gorm:"column:file_name;type:varchar(255)" json:"file_name"`
+	S3Key          string    `gorm:"column:s3_key;type:varchar(512)" json:"s3_key"`
+	FileURL        string    `gorm:"column:file_url;type:text" json:"file_url"`
+	MimeType       string    `gorm:"column:mime_type;type:varchar(255)" json:"mime_type"`
+	SizeBytes      int64     `gorm:"column:size_bytes;type:bigint" json:"size_bytes"`
+	ChecksumSHA256 string    `gorm:"column:checksum_sha256;type:char(64)" json:"checksum_sha256"`
 	// Status: PERLU_DIPROSES | DIPROSES | AKTIF | NONAKTIF | GAGAL.
 	Status     string         `gorm:"column:status;type:varchar(20);default:PERLU_DIPROSES;index" json:"status"`
 	UploadedBy *int64         `gorm:"column:uploaded_by;type:bigint" json:"uploaded_by"`

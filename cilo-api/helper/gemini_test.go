@@ -48,10 +48,10 @@ func TestIsGeminiLocationUnsupported(t *testing.T) {
 // out-of-range numbers, and duplicates.
 func TestParseRerankReply(t *testing.T) {
 	cases := []struct {
-		name   string
-		reply  string
-		count  int
-		want   []int
+		name  string
+		reply string
+		count int
+		want  []int
 	}{
 		{"ranked list", "3,1,5", 6, []int{2, 0, 4}},
 		{"spaced multi-line", " 2, 4 \n", 5, []int{1, 3}},

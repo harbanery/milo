@@ -34,13 +34,13 @@ type CategoryFilter struct {
 // ContactCard is the public contact representation for the portal.
 type ContactCard struct {
 	ID           int64  `json:"id"`
-	Code         string    `json:"code"`
-	Name         string    `json:"name"`
-	ContactName  string    `json:"contact_name"`
-	Description  string    `json:"description"`
-	Phone        string    `json:"phone"`
-	ServiceHours string    `json:"service_hours"`
-	Color        string    `json:"color"`
-	Icon         string    `json:"icon"`
-	IsDefault    bool      `json:"is_default"`
+	Code         string `json:"code"`
+	Name         string `json:"name"`
+	ContactName  string `json:"contact_name"`
+	Description  string `json:"description"`
+	Phone        string `json:"phone"`
+	ServiceHours string `json:"service_hours"`
+	Color        string `json:"color"`
+	Icon         string `json:"icon"`
+	IsDefault    bool   `json:"is_default"`
 }
