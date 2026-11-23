@@ -11,6 +11,7 @@ type ChatHandler interface {
 	GetConversation(c *fiber.Ctx) error
 	DeleteConversation(c *fiber.Ctx) error
 	Feedback(c *fiber.Ctx) error
+	RetrievalPreview(c *fiber.Ctx) error
 }
 
 type chatHandler struct {
@@ -45,4 +46,8 @@ func (h *chatHandler) DeleteConversation(c *fiber.Ctx) error {
 
 func (h *chatHandler) Feedback(c *fiber.Ctx) error {
 	return h.UseCase.Feedback(c)
+}
+
+func (h *chatHandler) RetrievalPreview(c *fiber.Ctx) error {
+	return h.UseCase.RetrievalPreview(c)
 }

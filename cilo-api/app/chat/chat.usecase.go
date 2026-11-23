@@ -175,6 +175,7 @@ type ChatUseCase interface {
 	GetConversation(c *fiber.Ctx) error
 	DeleteConversation(c *fiber.Ctx) error
 	Feedback(c *fiber.Ctx) error
+	RetrievalPreview(c *fiber.Ctx) error
 }
 
 type chatUseCase struct {
@@ -3373,6 +3374,178 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 		Rating:    rating,
 		Note:      feedback.Note,
 	})
+}
+
+// RetrievalPreview handles POST /v1/chat/retrieval-preview (DROID.md
+// fix-list: endpoint untuk Postman & Swagger guna melihat nilai
+// akurasi/confidence & nilai vector dari model AI atas FAQ maupun dokumen
+// yang akan dikirim ke chat, plus apakah cukup untuk melebihi threshold di
+// system settings). The endpoint replays the SAME retrieval pipeline as
+// SendMessage — LLM-2 embedding, pgvector cosine search, hybrid lexical
+// boost, selectRetrieval threshold/category rules — but answers with the
+// scores instead of generating an LLM-1 reply: no message rows are written,
+// nothing is cached, and no answer tokens are spent. Stateless by design:
+// the preview embeds the raw question (the live pipeline enriches it with
+// conversation history, so a dangling follow-up can score differently).
+func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
+	sessionID := helper.GenerateSessionID()
+	module := "RETRIEVAL PREVIEW"
+
+	if _, err := u.resolveRequester(c); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
+		return err
+	}
+
+	request := new(RetrievalPreviewRequest)
+	if err := c.BodyParser(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
+	}
+	if err := u.Validate.Struct(request); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
+	}
+	message := strings.TrimSpace(request.Message)
+	if message == "" {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan tidak boleh kosong"))).Warn("")
+		return fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"message": message})).Info("")
+
+	// DROID.md fix-list: threshold dibaca dari salinan settings Redis yang
+	// diinjeksi middleware per request — sama seperti jalur chat.
+	settings := helper.GetAppSettings(c)
+	threshold := float64(settings.Threshold)
+
+	embedding, err := u.Gemini.EmbedQuery(c.Context(), message)
+	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
+		return fiber.NewError(fiber.StatusBadGateway, "Gagal membuat embedding pertanyaan")
+	}
+	vector := pgvector.NewVector(embedding)
+
+	chunks := []VectorResult{}
+	if results, err := u.Repo.VectorSearch(vector, vectorSearchLimit); err != nil {
+		u.Log.Warnf("vector search failed: %v", err)
+	} else {
+		// docs/score.md §3.3: hybrid retrieval — the preview reports the
+		// same boosted scores the live pipeline compares against the
+		// threshold.
+		chunks = u.hybridizeChunks(message, results)
+	}
+
+	faqs := []FaqVectorResult{}
+	if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
+		u.Log.Warnf("faq vector search failed: %v", err)
+	} else {
+		faqs = results
+	}
+
+	// docs/score.md §3.4: the LLM-1 reranker re-ORDERS candidates before
+	// selection but never changes the scores — the preview keeps the
+	// retrieval order and only reports whether rerank is on, so a preview
+	// costs exactly one embedding call.
+	matchedChunks, matchedFaqs := selectRetrieval(chunks, faqs, threshold)
+	selectedChunks := make(map[int64]bool, len(matchedChunks))
+	for _, chunk := range matchedChunks {
+		selectedChunks[chunk.ID] = true
+	}
+	selectedFaqs := make(map[int64]bool, len(matchedFaqs))
+	for _, faq := range matchedFaqs {
+		selectedFaqs[faq.ID] = true
+	}
+
+	// DROID.md fix-list (citation dokumen belum akurat): mirror the keyword
+	// rescue too — when nothing cleared the threshold, show which chunk an
+	// exact-term hit would inject.
+	var rescue *RetrievalPreviewDocument
+	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
+		if rescued := u.keywordChunkMatch(message, chunks); rescued != nil {
+			preview := previewDocument(*rescued, threshold, true)
+			rescue = &preview
+		}
+	}
+
+	documents := make([]RetrievalPreviewDocument, 0, len(chunks))
+	for _, chunk := range chunks {
+		documents = append(documents, previewDocument(chunk, threshold, selectedChunks[chunk.ID]))
+	}
+	faqRows := make([]RetrievalPreviewFaq, 0, len(faqs))
+	for _, faq := range faqs {
+		faqRows = append(faqRows, previewFaq(faq, threshold, selectedFaqs[faq.ID]))
+	}
+
+	embeddingPreview := embedding
+	if len(embeddingPreview) > 8 {
+		embeddingPreview = embeddingPreview[:8]
+	}
+	confidence := bestConfidence(matchedChunks, matchedFaqs)
+
+	response := RetrievalPreviewResponse{
+		Message:        message,
+		EmbeddingModel: u.Gemini.EmbeddingModel,
+		Threshold:      settings.Threshold,
+		RerankEnabled:  rerankEnabled(),
+		Embedding: &RetrievalPreviewEmbedding{
+			Dimensions: len(embedding),
+			Preview:    embeddingPreview,
+		},
+		Documents:       documents,
+		Faqs:            faqRows,
+		BestConfidence:  confidence,
+		PassesThreshold: confidence*100 >= threshold,
+		Selected: RetrievalPreviewSelection{
+			DocumentChunks:  len(matchedChunks),
+			Faqs:            len(matchedFaqs),
+			FaqDirectAnswer: bestActiveFaq(matchedFaqs) != nil,
+			KeywordRescue:   rescue,
+		},
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"documents":        len(documents),
+		"faqs":             len(faqRows),
+		"best_confidence":  response.BestConfidence,
+		"passes_threshold": response.PassesThreshold,
+	})).Info("")
+	return helper.OK(c, "Preview skor retrieval berhasil", response)
+}
+
+// previewDocument maps a chunk candidate to its preview payload, deriving
+// score_percent (2 decimals) and the passes_threshold flag from the SAME
+// percent-scale comparison selectRetrieval applies (docs/score.md §1).
+func previewDocument(chunk VectorResult, threshold float64, selected bool) RetrievalPreviewDocument {
+	snippet := strings.TrimSpace(chunk.Content)
+	if len(snippet) > 200 {
+		snippet = snippet[:200] + "…"
+	}
+	percent := math.Round(chunk.Score*10000) / 100
+	return RetrievalPreviewDocument{
+		ChunkID:         chunk.ID,
+		DocumentID:      chunk.DocumentID,
+		Title:           chunk.DocumentTitle,
+		Version:         chunk.DocumentVersion,
+		PageNumber:      chunk.PageNumber,
+		Bab:             chunk.Bab,
+		Pasal:           chunk.Pasal,
+		Snippet:         snippet,
+		Score:           chunk.Score,
+		ScorePercent:    percent,
+		PassesThreshold: chunk.Score*100 >= threshold,
+		Selected:        selected,
+	}
+}
+
+// previewFaq maps a FAQ candidate to its preview payload.
+func previewFaq(faq FaqVectorResult, threshold float64, selected bool) RetrievalPreviewFaq {
+	return RetrievalPreviewFaq{
+		FaqID:           faq.ID,
+		Question:        faq.Question,
+		Status:          faq.Status,
+		Score:           faq.Score,
+		ScorePercent:    math.Round(faq.Score*10000) / 100,
+		PassesThreshold: faq.Score*100 >= threshold,
+		Selected:        selected,
+	}
 }
 
 // citationToData maps a stored citation row back to the client payload.

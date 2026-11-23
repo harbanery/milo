@@ -213,3 +213,76 @@ type FeedbackData struct {
 	Rating    bool   `json:"rating"`
 	Note      string `json:"note"`
 }
+
+// RetrievalPreviewRequest is the POST /v1/chat/retrieval-preview payload
+// (DROID.md fix-list: endpoint untuk Postman & Swagger guna melihat nilai
+// confidence/vector dari model AI atas FAQ maupun dokumen, dan apakah
+// cukup untuk melebihi threshold di system settings).
+type RetrievalPreviewRequest struct {
+	Message string `json:"message" validate:"required"`
+}
+
+// RetrievalPreviewEmbedding reports the question embedding (LLM-2) shape.
+// The full vector stays server-side — `preview` carries the first 8
+// dimensions as a sanity sample (values, not the whole 768-number blob).
+type RetrievalPreviewEmbedding struct {
+	Dimensions int       `json:"dimensions"`
+	Preview    []float32 `json:"preview"`
+}
+
+// RetrievalPreviewDocument is one document-chunk candidate with its vector
+// similarity ("nilai vector"), the percent form compared against the
+// threshold, and whether it would enter the LLM-1 context.
+type RetrievalPreviewDocument struct {
+	ChunkID         int64   `json:"chunk_id"`
+	DocumentID      int64   `json:"document_id"`
+	Title           string  `json:"title"`
+	Version         string  `json:"version"`
+	PageNumber      int     `json:"page_number"`
+	Bab             string  `json:"bab,omitempty"`
+	Pasal           string  `json:"pasal,omitempty"`
+	Snippet         string  `json:"snippet"`
+	Score           float64 `json:"score"`
+	ScorePercent    float64 `json:"score_percent"`
+	PassesThreshold bool    `json:"passes_threshold"`
+	Selected        bool    `json:"selected"`
+}
+
+// RetrievalPreviewFaq mirrors RetrievalPreviewDocument for a FAQ candidate.
+type RetrievalPreviewFaq struct {
+	FaqID           int64   `json:"faq_id"`
+	Question        string  `json:"question"`
+	Status          string  `json:"status"`
+	Score           float64 `json:"score"`
+	ScorePercent    float64 `json:"score_percent"`
+	PassesThreshold bool    `json:"passes_threshold"`
+	Selected        bool    `json:"selected"`
+}
+
+// RetrievalPreviewSelection summarizes what the live chat pipeline would do
+// with the candidates: how many chunks/FAQs enter the context, whether an
+// AKTIF FAQ answers directly (faq_direct_answer, DROID.md fix-list: FAQ
+// aktif berprioritas di atas RAG), and which chunk a keyword rescue would
+// inject when nothing cleared the threshold.
+type RetrievalPreviewSelection struct {
+	DocumentChunks  int                       `json:"document_chunks"`
+	Faqs            int                       `json:"faqs"`
+	FaqDirectAnswer bool                      `json:"faq_direct_answer"`
+	KeywordRescue   *RetrievalPreviewDocument `json:"keyword_rescue,omitempty"`
+}
+
+// RetrievalPreviewResponse is the retrieval-preview data payload: every
+// candidate the searches found (best-first), the threshold it is compared
+// against, and the resulting best confidence.
+type RetrievalPreviewResponse struct {
+	Message         string                     `json:"message"`
+	EmbeddingModel  string                     `json:"embedding_model"`
+	Threshold       int                        `json:"threshold"`
+	RerankEnabled   bool                       `json:"rerank_enabled"`
+	Embedding       *RetrievalPreviewEmbedding `json:"embedding"`
+	Documents       []RetrievalPreviewDocument `json:"documents"`
+	Faqs            []RetrievalPreviewFaq      `json:"faqs"`
+	BestConfidence  float64                    `json:"best_confidence"`
+	PassesThreshold bool                       `json:"passes_threshold"`
+	Selected        RetrievalPreviewSelection  `json:"selected"`
+}

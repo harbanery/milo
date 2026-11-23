@@ -385,6 +385,34 @@
             "url": "{{base_url}}/v1/chat/feedback",
             "description": "Rating boolean: true = puas, false = tidak puas. Vote kedua memperbarui. Jawaban terjawab maupun fallback bisa dinilai."
           }
+        },
+        {
+          "name": "Preview skor retrieval (diagnostik)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{user_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Berapa hari cuti tahunan?\"\n}"
+            },
+            "url": "{{base_url}}/v1/chat/retrieval-preview",
+            "description": "Diagnostik akurasi RAG tanpa memanggil LLM jawaban: skor kemiripan tiap kandidat dokumen & FAQ (0-1 dan persen), status lolos threshold, tanda masuk konteks, confidence terbaik, model embedding, dan ringkasan seleksi (FAQ aktif menjawab langsung / keyword rescue)."
+          }
         }
       ]
     },

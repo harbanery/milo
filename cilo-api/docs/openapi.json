@@ -1196,6 +1196,215 @@
         }
       }
     },
+    "/v1/chat/retrieval-preview": {
+      "post": {
+        "tags": [
+          "Portal"
+        ],
+        "summary": "Preview skor retrieval (diagnostik)",
+        "description": "Menjalankan pipeline pencarian (embedding pertanyaan, pencarian vektor dokumen + FAQ, hybrid leksikal) TANPA memanggil LLM jawaban. Setiap kandidat membawa skor kemiripan (0-1 dan persen), status lolos threshold, dan tanda terpilih; termasuk model embedding, threshold aktif, confidence terbaik, flag reranker, serta ringkasan seleksi (jumlah konteks, jawaban langsung FAQ aktif, keyword rescue).",
+        "security": [
+          {
+            "userBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "message"
+                ],
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "description": "Pertanyaan yang akan diuji skornya",
+                    "example": "Berapa hari cuti tahunan?"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Skor kandidat dokumen & FAQ vs threshold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string",
+                      "example": "Preview skor retrieval berhasil"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string",
+                          "description": "Pertanyaan yang diuji"
+                        },
+                        "embedding_model": {
+                          "type": "string",
+                          "description": "Model embedding (LLM-2)"
+                        },
+                        "threshold": {
+                          "type": "integer",
+                          "description": "Threshold aktif dari pengaturan sistem (skala persen)"
+                        },
+                        "rerank_enabled": {
+                          "type": "boolean",
+                          "description": "Apakah reranker LLM-1 aktif"
+                        },
+                        "embedding": {
+                          "type": "object",
+                          "description": "Dimensi vektor pertanyaan + cuplikan 8 nilai awal",
+                          "properties": {
+                            "dimensions": {
+                              "type": "integer"
+                            },
+                            "preview": {
+                              "type": "array",
+                              "items": {
+                                "type": "number"
+                              }
+                            }
+                          }
+                        },
+                        "documents": {
+                          "type": "array",
+                          "description": "Kandidat chunk dokumen terurut skor turun",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "chunk_id": {
+                                "type": "integer"
+                              },
+                              "document_id": {
+                                "type": "integer"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "string"
+                              },
+                              "page_number": {
+                                "type": "integer"
+                              },
+                              "bab": {
+                                "type": "string"
+                              },
+                              "pasal": {
+                                "type": "string"
+                              },
+                              "snippet": {
+                                "type": "string",
+                                "description": "Cuplikan isi chunk (maks 200 karakter)"
+                              },
+                              "score": {
+                                "type": "number",
+                                "description": "Skor kemiripan 0-1"
+                              },
+                              "score_percent": {
+                                "type": "number",
+                                "description": "Skor dalam persen (2 desimal)"
+                              },
+                              "passes_threshold": {
+                                "type": "boolean",
+                                "description": "Skor melebihi threshold"
+                              },
+                              "selected": {
+                                "type": "boolean",
+                                "description": "Masuk konteks LLM jawaban"
+                              }
+                            }
+                          }
+                        },
+                        "faqs": {
+                          "type": "array",
+                          "description": "Kandidat FAQ terurut skor turun",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "faq_id": {
+                                "type": "integer"
+                              },
+                              "question": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "AKTIF",
+                                  "PERLU_TINJAUAN"
+                                ]
+                              },
+                              "score": {
+                                "type": "number"
+                              },
+                              "score_percent": {
+                                "type": "number"
+                              },
+                              "passes_threshold": {
+                                "type": "boolean"
+                              },
+                              "selected": {
+                                "type": "boolean"
+                              }
+                            }
+                          }
+                        },
+                        "best_confidence": {
+                          "type": "number",
+                          "description": "Confidence terbaik dari kandidat terpilih (0-1)"
+                        },
+                        "passes_threshold": {
+                          "type": "boolean",
+                          "description": "Confidence terbaik melebihi threshold"
+                        },
+                        "selected": {
+                          "type": "object",
+                          "description": "Ringkasan seleksi jalur chat",
+                          "properties": {
+                            "document_chunks": {
+                              "type": "integer",
+                              "description": "Jumlah chunk yang masuk konteks"
+                            },
+                            "faqs": {
+                              "type": "integer",
+                              "description": "Jumlah FAQ yang masuk konteks"
+                            },
+                            "faq_direct_answer": {
+                              "type": "boolean",
+                              "description": "FAQ aktif menjawab langsung tanpa LLM"
+                            },
+                            "keyword_rescue": {
+                              "type": "object",
+                              "nullable": true,
+                              "description": "Chunk hasil keyword rescue saat tak ada yang lolos threshold (null bila tidak terjadi)"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Pesan kosong atau body tidak valid"
+          },
+          "502": {
+            "description": "Gagal membuat embedding pertanyaan"
+          }
+        }
+      }
+    },
     "/v1/chat/conversations": {
       "get": {
         "tags": [

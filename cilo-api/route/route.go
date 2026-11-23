@@ -111,6 +111,10 @@ func (c *RouteConfig) Chat(base fiber.Router) {
 
 	chatRoute.Post("/", c.ChatHandler.SendMessage)
 	chatRoute.Post("/messages", c.ChatHandler.SendMessage)
+	// DROID.md fix-list: diagnostic preview of the retrieval scores (FAQ &
+	// document vector similarity vs the system threshold) for Postman &
+	// Swagger — no message rows, no cache, no LLM-1 tokens.
+	chatRoute.Post("/retrieval-preview", c.ChatHandler.RetrievalPreview)
 	// DROID.md fix-list: fitur feedback bermanfaat/tidak bermanfaat.
 	chatRoute.Post("/feedback", c.ChatHandler.Feedback)
 	chatRoute.Get("/conversations", c.ChatHandler.ListConversations)
