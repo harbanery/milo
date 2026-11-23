@@ -7,6 +7,7 @@ package ingest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -34,6 +35,30 @@ type Job struct {
 	DocumentID string `json:"document_id"`
 	FaqID      string `json:"faq_id,omitempty"`
 	Action     string `json:"action"`
+}
+
+// UnmarshalJSON tolerates document_id / faq_id arriving as EITHER a JSON
+// string or a JSON number (DROID.md fix-list: "discarding malformed job
+// ... cannot unmarshal number into Go struct field Job.document_id of type
+// string"). The fullstack cilo-admin reads the id from a pg column whose
+// bigint parser turns it into a JS number, so the queue payload became
+// {"document_id":18,...} and the strict string struct made the worker throw
+// every such job away. json.Number accepts both spellings, and the decimal
+// string is stored so the rest of the pipeline (strconv.ParseInt on these
+// fields) is unchanged.
+func (j *Job) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		DocumentID json.Number `json:"document_id"`
+		FaqID      json.Number `json:"faq_id"`
+		Action     string      `json:"action"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	j.DocumentID = raw.DocumentID.String()
+	j.FaqID = raw.FaqID.String()
+	j.Action = raw.Action
+	return nil
 }
 
 // Service processes ingest jobs sequentially and tracks counters mirrored to

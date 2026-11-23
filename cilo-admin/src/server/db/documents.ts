@@ -139,14 +139,23 @@ export async function createIngestJobRow(documentId: string): Promise<void> {
   );
 }
 
-/** Push a job to chatbot:worker:ingest (LPUSH, BRPOP-consumed by the Go worker). */
+/** Push a job to chatbot:worker:ingest (LPUSH, BRPOP-consumed by the Go worker).
+ *
+ * DROID.md fix-list: "discarding malformed job ... cannot unmarshal number
+ * into Go struct field Job.document_id of type string". The worker's Job
+ * struct expects {"document_id":"18"} (JSON string), but a row id read back
+ * from a `RETURNING *` can be a JS number (the pg bigint parser in pool.ts),
+ * which JSON.stringify then emits as `"document_id":18`. Coerce both ids to
+ * decimal strings here so the queue payload always matches the contract. */
 export async function pushIngestJob(
-  payload: { documentId: string; action: "ingest" | "reindex" | "delete" } | { faqId: string; action: "faq_embed" }
+  payload:
+    | { documentId: string | number; action: "ingest" | "reindex" | "delete" }
+    | { faqId: string | number; action: "faq_embed" }
 ): Promise<void> {
   const job =
     "documentId" in payload
-      ? { document_id: payload.documentId, action: payload.action }
-      : { faq_id: payload.faqId, action: payload.action };
+      ? { document_id: String(payload.documentId), action: payload.action }
+      : { faq_id: String(payload.faqId), action: payload.action };
   await redis.lpush(KEYS.ingestQueue, JSON.stringify(job));
 }
 
