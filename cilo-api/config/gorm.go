@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/viper"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -363,12 +364,26 @@ func bootstrapCoreRows(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 // ensureAdminUser creates the initial ADMIN users row when missing. The
 // admin login is email-only (no password, DROID.md fix-list); the row exists
 // so admin actions can be attributed in audit_logs.
+//
+// DROID.md fix-list (boot "duplicate key value violates unique constraint
+// idx_cilo_users_sso_id"): the row is looked up by its UNIQUE key (sso_id)
+// alone — never by (role, sso_id). An existing row whose role drifted from
+// the documented ADMIN value (e.g. a legacy SUPERADMIN/employee-era value)
+// used to miss the role-filtered lookup, so the bootstrap tried to INSERT
+// the same sso_id and collided with the unique index. When the row exists
+// but its role is not ADMIN it is normalized back to ADMIN (the only
+// documented users.role value, DROID.md enum EMPLOYEE|ADMIN after the
+// EMPLOYEE takeout), and empty nik / is_active are self-healed.
 func ensureAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	email := viper.GetString("admin_email")
 
+	// Unscoped: the unique index on sso_id is FULL (ignores deleted_at), so a
+	// soft-deleted row still occupies the slot. Looking it up unscoped lets
+	// the repair revive it instead of colliding on INSERT.
 	var user entity.User
-	err := db.Where("role = ? AND sso_id = ?", entity.RoleAdmin, email).First(&user).Error
+	err := db.Unscoped().Where("sso_id = ?", email).First(&user).Error
 	if err == nil {
+		repairAdminUser(db, &user, email, log)
 		return
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -382,10 +397,54 @@ func ensureAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 		Role:     entity.RoleAdmin,
 		IsActive: true,
 	}
-	if err := db.Create(&admin).Error; err != nil {
+	// Race-safe insert: a parallel instance (or the cilo-admin fallback) may
+	// have created the row between the SELECT above and this INSERT. The
+	// unique index on sso_id turns the duplicate into a no-op instead of a
+	// fatal 23505.
+	if err := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "sso_id"}}, DoNothing: true}).
+		Create(&admin).Error; err != nil {
 		log.Fatalf("failed to create admin user: %v", err)
 	}
+	if admin.ID == 0 {
+		// The row already existed (conflict) — load and repair it.
+		if err := db.Unscoped().Where("sso_id = ?", email).First(&user).Error; err != nil {
+			log.Fatalf("failed to load admin user after conflict: %v", err)
+		}
+		repairAdminUser(db, &user, email, log)
+		return
+	}
 	fmt.Printf("admin user available: %s\n", email)
+}
+
+// repairAdminUser self-heals the bootstrap admin row in place when it exists
+// under a drifted role, a soft-deleted state, or with missing NOT NULL /
+// activity values — without touching a healthy row (no writes at all in the
+// common case).
+func repairAdminUser(db *gorm.DB, user *entity.User, email string, log *logrus.Logger) {
+	updates := map[string]any{}
+	if user.DeletedAt.Valid {
+		log.Warnf("admin user %s is soft-deleted; reviving it", email)
+		updates["deleted_at"] = nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(user.Role), entity.RoleAdmin) {
+		log.Warnf("admin user %s has role %q (expected %s); normalizing", email, user.Role, entity.RoleAdmin)
+		updates["role"] = entity.RoleAdmin
+	}
+	if strings.TrimSpace(user.NIK) == "" {
+		updates["nik"] = "admin:" + email
+	}
+	if !user.IsActive {
+		updates["is_active"] = true
+	}
+	if len(updates) == 0 {
+		return
+	}
+	// Unscoped so a soft-deleted row can be updated (and revived).
+	if err := db.Unscoped().Model(&entity.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
+		log.Warnf("failed to repair admin user %s: %v", email, err)
+		return
+	}
+	fmt.Printf("admin user repaired: %s\n", email)
 }
 
 // defaultBootstrapThreshold mirrors the system_settings default (50 = the
