@@ -90,7 +90,11 @@ const (
 // writes it only when the user asked for the citation/document/source, and
 // attributes sources NARRATIVELY ("Menurut <dokumen>, ...");
 // extractSitasiFlag gates the whole citation block on it (the former
-// sitasi_url flag was taken out per the revised fix-list).
+// sitasi_url flag was taken out per the revised fix-list). The optional
+// [[FLAG: kritik]] / [[FLAG: pujian]] markers (fix-list terbaru "flag
+// pujian/kritikan") ride along the same last line: kritik attaches the
+// contact card to the reply, pujian attaches the quick chat chips —
+// extractFeedbackFlag scrubs them before the text reaches the user.
 const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persis seperti ini: " +
 	"[[FLAG: yes]] bila kamu BERHASIL menjawab pertanyaan dari konteks/gambar yang diberikan, " +
 	"atau [[FLAG: no]] bila informasi yang diminta benar-benar TIDAK terdapat dalam konteks dan di luar guardrail sehingga kamu tidak dapat menjawabnya. " +
@@ -101,6 +105,9 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"Tulis [[FLAG: sitasi]] juga pada baris terakhir HANYA bila pengguna meminta sitasi/dokumen/sumber terkait jawaban " +
 	"(misalnya \"tunjukkan dokumennya\", \"apa sumbernya?\", \"menurut mana?\") — " +
 	"bila pengguna tidak memintanya, jangan tulis flag itu. " +
+	"Tulis juga [[FLAG: kritik]] bila nada pesan pengguna jelas MENGKRITIK atau mengeluh (misalnya kecewa terhadap layanan, jawaban, atau proses), " +
+	"atau [[FLAG: pujian]] bila pengguna MEMUJI atau mengucapkan terima kasih — " +
+	"di luar dua nada itu jangan tulis keduanya. " +
 	"Saat kamu menyebut sumber dalam jawaban, tulis secara naratif seperti \"Menurut <nama dokumen>, ...\"."
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
@@ -174,6 +181,33 @@ func extractSitasiFlag(text string) (string, bool) {
 		return ""
 	})
 	return strings.TrimSpace(cleaned), present
+}
+
+// feedbackFlagRegex matches the optional [[FLAG: kritik]] / [[FLAG: pujian]]
+// markers (DROID.md fix-list terbaru "flag pujian/kritikan"): the user's
+// message clearly criticizes/complains (kritik → the reply carries a
+// contact card) or praises/thanks (pujian → the reply carries the quick
+// chat chips). Presence alone signals the tone; no value attached.
+var feedbackFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*(kritik|pujian)[\t ]*\]\]`)
+
+// extractFeedbackFlag scrubs every [[FLAG: kritik]] / [[FLAG: pujian]]
+// marker from the LLM-1 reply and reports which tone the model detected:
+// "kritik", "pujian", or "" when neither rode along ("pastikan flagnya
+// tidak muncul saat mau ditampilkan ke response"). When both somehow
+// appear, the LAST marker wins (the prompt asks for one last line).
+func extractFeedbackFlag(text string) (string, string) {
+	matches := feedbackFlagRegex.FindAllStringSubmatch(text, -1)
+	cleaned := feedbackFlagRegex.ReplaceAllString(text, "\x00")
+	cleaned = inlineFlagGapRegex.ReplaceAllStringFunc(cleaned, func(gap string) string {
+		if strings.Contains(gap, " ") {
+			return " "
+		}
+		return ""
+	})
+	if len(matches) == 0 {
+		return strings.TrimSpace(cleaned), ""
+	}
+	return strings.TrimSpace(cleaned), strings.ToLower(matches[len(matches)-1][1])
 }
 
 // systemInstruction guides LLM-1 on the text path (DROID.md fix-list
@@ -1553,6 +1587,12 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	// hanya bila pengguna meminta sitasi/dokumen/sumbernya.
 	var wantsSitasi bool
 	gen.Text, wantsSitasi = extractSitasiFlag(gen.Text)
+	// DROID.md fix-list terbaru (flag pujian/kritikan): nada pesan
+	// pengguna — kritik menempelkan kartu kontak, pujian menampilkan
+	// quick chat. Marker dibuang di sini supaya tidak pernah bocor ke
+	// jalur manapun (penolakan, klarifikasi, maupun jawaban sukses).
+	var feedbackFlag string
+	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
 	if flag == "no" {
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
 		// any [n] source markers LLM-1 copied from the prompt are stripped
@@ -1607,11 +1647,19 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	// DROID.md fix-list (contact card): when the user's message asks to
 	// REACH someone ("untuk menghubungi ke siapa"), the reply carries the
 	// discussed category's contact card (fallback: the default contact
-	// category) as its closing bubble.
+	// category) as its closing bubble. The [[FLAG: kritik]] marker (fix-
+	// list terbaru "flag pujian/kritikan") attaches the same card when the
+	// user's message criticizes/complains.
 	contactCard := (*ContactCardData)(nil)
-	if contactIntent(message) {
+	if contactIntent(message) || feedbackFlag == "kritik" {
 		contactCard = u.contactCardFor(discussedCategory)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
+	}
+	// DROID.md fix-list terbaru (flag pujian/kritikan): "jika pujian maka
+	// menampilkan quick chat" — a praising message closes with the quick
+	// chat chips even on an answered (flag yes) turn.
+	if feedbackFlag == "pujian" {
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups()})
 	}
 
 	return cachedAnswer{
@@ -1625,7 +1673,8 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 		// history title = kategori yang sedang dibahas) — also the anchor
 		// that filters cross-category FAQ citations.
 		CategoryID: discussedCategory,
-		// Contact card of a contact-seeking question (DROID.md fix-list).
+		// Contact card of a contact-seeking or criticizing question
+		// (DROID.md fix-list + fix-list terbaru flag kritik).
 		ContactCard: contactCard,
 		// Token usage of this LLM-1 call (DROID.md chat flow step 5).
 		TokensIn:  gen.TokensIn,
@@ -1730,6 +1779,11 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	// pengguna meminta sitasi/dokumen/sumbernya.
 	var wantsSitasi bool
 	gen.Text, wantsSitasi = extractSitasiFlag(gen.Text)
+	// DROID.md fix-list terbaru (flag pujian/kritikan): ekstraksi nada
+	// pesan di jalur gambar sama dengan jalur teks — kritik → kartu
+	// kontak, pujian → quick chat; marker tidak pernah bocor ke teks.
+	var feedbackFlag string
+	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
 	if flag == "no" {
 		// DROID.md fix-list: refused answers carry no citations — strip the
 		// copied [n] markers, exactly like the text path. The contact card
@@ -1773,11 +1827,17 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	bubbles := textBubbles(gen.Text)
 	// DROID.md fix-list (contact card): a contact-seeking accompanying
 	// text carries the discussed category's contact card, exactly like the
-	// text path.
+	// text path. The [[FLAG: kritik]] marker (fix-list terbaru "flag
+	// pujian/kritikan") attaches the same card to a criticizing message.
 	contactCard := (*ContactCardData)(nil)
-	if contactIntent(message) {
+	if contactIntent(message) || feedbackFlag == "kritik" {
 		contactCard = u.contactCardFor(discussedCategory)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
+	}
+	// DROID.md fix-list terbaru (flag pujian/kritikan): pujian menampilkan
+	// quick chat — sama dengan jalur teks.
+	if feedbackFlag == "pujian" {
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups()})
 	}
 
 	return cachedAnswer{
@@ -2192,7 +2252,9 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 	"Balas singkat, hangat, dan sopan dalam Bahasa Indonesia; sapaan dibalas sapaan " +
 	"yang senada dan perpisahan ditutup dengan hangat. " +
 	"Bila pengguna menanyakan topik lain, tawarkan topik yang tersedia dari daftar yang diberikan. " +
-	"Jangan mengarang kebijakan atau informasi kepegawaian."
+	"Jangan mengarang kebijakan atau informasi kepegawaian. " +
+	"Tutup jawabanmu dengan [[FLAG: kritik]] bila pesan pengguna jelas MENGKRITIK atau mengeluh, " +
+	"atau [[FLAG: pujian]] bila pengguna MEMUJI atau mengucapkan terima kasih — di luar dua nada itu jangan tulis flag apa pun."
 
 // replyConversational serves the mild follow-up answer (DROID.md chat item
 // 3): LLM-1 replies without retrieved context, the response carries NO
@@ -2222,6 +2284,12 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	defer cancel()
 
 	gen, genErr := u.Gemini.GenerateAnswer(genCtx, conversationalSystemInstruction, prompt, 0.5, 256)
+	// DROID.md fix-list terbaru (flag pujian/kritikan): nada pesan pada
+	// jalur basa-basi — kritik mengganti chips quick chat dengan kartu
+	// kontak kategori percakapan (fallback default), pujian mempertahankan
+	// chips seperti perilaku semula.
+	replyText, feedbackFlag := extractFeedbackFlag(gen.Text)
+	gen.Text = replyText
 	reply := cachedAnswer{
 		Answer:    gen.Text,
 		Answered:  true,
@@ -2241,7 +2309,18 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		// groups (item 3: "tampilkan quick chat groups nya") — the same
 		// two-level category → quick-chat chips as the fallback, appended
 		// after the conversational text and still without citations.
-		reply.Bubbles = append(reply.Bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups()})
+		// Fix-list terbaru "flag pujian/kritikan": KRITIK mengganti chips
+		// dengan kartu kontak (pengguna kecewa diarahkan ke PIC kategori
+		// percakapan, fallback kategori kontak default); pujian dan nada
+		// netral tetap menampilkan chips.
+		switch feedbackFlag {
+		case "kritik":
+			contactCard := u.contactCardFor(conversation.CategoryID)
+			reply.Bubbles, reply.Answer = appendContactSupport(reply.Bubbles, reply.Answer, contactCard)
+			reply.ContactCard = contactCard
+		default:
+			reply.Bubbles = append(reply.Bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups()})
+		}
 	}
 
 	assistantMessage := &entity.Message{

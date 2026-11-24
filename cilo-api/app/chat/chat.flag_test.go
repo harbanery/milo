@@ -184,6 +184,85 @@ func TestExtractSitasiFlag(t *testing.T) {
 	}
 }
 
+// TestExtractFeedbackFlag memastikan marker nada [[FLAG: kritik]] /
+// [[FLAG: pujian]] (fix-list terbaru "flag pujian/kritikan") terdeteksi dan
+// dibersihkan dari teks jawaban — kritik menampilkan kartu kontak, pujian
+// menampilkan quick chat; marker lain tidak terganggu.
+func TestExtractFeedbackFlag(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		wantText string
+		wantFlag string
+	}{
+		{
+			name:     "kritik di baris terakhir",
+			input:    "Maaf atas ketidaknyamanannya.\n[[FLAG: kritik]]",
+			wantText: "Maaf atas ketidaknyamanannya.",
+			wantFlag: "kritik",
+		},
+		{
+			name:     "pujian di baris terakhir",
+			input:    "Terima kasih kembali!\n[[FLAG: pujian]]",
+			wantText: "Terima kasih kembali!",
+			wantFlag: "pujian",
+		},
+		{
+			name:     "tanpa flag berarti nada netral",
+			input:    "Selamat pagi!",
+			wantText: "Selamat pagi!",
+			wantFlag: "",
+		},
+		{
+			name:     "bersama flag terjawab dan sitasi",
+			input:    "Jawaban.\n[[FLAG: yes]]\n[[FLAG: sitasi]]\n[[FLAG: kritik]]",
+			wantText: "Jawaban.\n[[FLAG: yes]]\n[[FLAG: sitasi]]",
+			wantFlag: "kritik",
+		},
+		{
+			name:     "kapital dan spasi longgar",
+			input:    "Jawaban.\n  [[FLAG:   PUJIAN ]]  ",
+			wantText: "Jawaban.",
+			wantFlag: "pujian",
+		},
+		{
+			name:     "marker inline di tengah kalimat tetap dibersihkan",
+			input:    "Terima kasih [[FLAG: pujian]] atas pujiannya.",
+			wantText: "Terima kasih atas pujiannya.",
+			wantFlag: "pujian",
+		},
+		{
+			name:     "dua marker — terakhir menang",
+			input:    "Jawaban.\n[[FLAG: pujian]]\n[[FLAG: kritik]]",
+			wantText: "Jawaban.",
+			wantFlag: "kritik",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotText, gotFlag := extractFeedbackFlag(tc.input)
+			if gotText != tc.wantText {
+				t.Errorf("teks = %q, ingin %q", gotText, tc.wantText)
+			}
+			if gotFlag != tc.wantFlag {
+				t.Errorf("flag nada = %q, ingin %q", gotFlag, tc.wantFlag)
+			}
+		})
+	}
+
+	// Ekstraksi berantai (terjawab → sitasi → nada) menghasilkan teks
+	// bersih tanpa marker apa pun yang bocor ke tampilan.
+	raw := "Jawaban.\n[[FLAG: yes]]\n[[FLAG: sitasi]]\n[[FLAG: pujian]]"
+	text, flag := extractAnswerFlag(raw)
+	text, wantsSitasi := extractSitasiFlag(text)
+	text, feedback := extractFeedbackFlag(text)
+	if text != "Jawaban." || flag != "yes" || !wantsSitasi || feedback != "pujian" {
+		t.Errorf("ekstraksi berantai = (%q, %q, %v, %q), ingin (%q, %q, true, %q)",
+			text, flag, wantsSitasi, feedback, "Jawaban.", "yes", "pujian")
+	}
+}
+
 // DROID.md fix-list ("untuk prompt perlu perubahan untuk instruksi"): the
 // LLM-1 system instructions must carry the citation and category rules
 // themselves — cite [n] only for document sources labeled [n] (never the
@@ -227,6 +306,15 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		// ("Menurut ..."); the former sitasi_url flag was taken out.
 		if !strings.Contains(instruction, "[[FLAG: sitasi]]") {
 			t.Errorf("%s: instruksi harus memuat flag sitasi [[FLAG: sitasi]]", name)
+		}
+		// DROID.md fix-list terbaru (flag pujian/kritikan): kritik →
+		// contact card, pujian → quick chat.
+		if !strings.Contains(instruction, "[[FLAG: kritik]]") || !strings.Contains(instruction, "[[FLAG: pujian]]") {
+			t.Errorf("%s: instruksi harus memuat flag pujian/kritikan [[FLAG: kritik]] dan [[FLAG: pujian]]", name)
+		}
+		// Jalur basa-basi juga diajarkan flag nada yang sama.
+		if !strings.Contains(conversationalSystemInstruction, "[[FLAG: kritik]]") || !strings.Contains(conversationalSystemInstruction, "[[FLAG: pujian]]") {
+			t.Error("conversationalSystemInstruction harus memuat flag pujian/kritikan")
 		}
 		if strings.Contains(instruction, "[[FLAG: sitasi_url]]") {
 			t.Errorf("%s: flag sitasi_url sudah di-takeout oleh fix-list terbaru", name)
