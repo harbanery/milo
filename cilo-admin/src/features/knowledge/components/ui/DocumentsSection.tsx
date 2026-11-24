@@ -348,15 +348,17 @@ export function DocumentsSection() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">
-                      <a
-                        href={document.file_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Lihat / unduh dokumen"
-                        className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                      </a>
+                      {document.file_url ? (
+                        <a
+                          href={document.file_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Lihat / unduh dokumen"
+                          className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </a>
+                      ) : null}
                       <button
                         type="button"
                         title="Indeks ulang"

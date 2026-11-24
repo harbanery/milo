@@ -82,11 +82,18 @@ const (
 // reply with a machine-readable marker — [[FLAG: yes]] when it actually
 // answered from the given context/image, [[FLAG: no]] when the requested
 // information is not in the context so it refuses. extractAnswerFlag strips
-// the marker before the text reaches the user.
+// the marker before the text reaches the user. The optional [[FLAG:
+// sitasi_url]] marker (fix-list terbaru: url sitasi tampil hanya saat
+// diminta) rides along: the model writes it only when the user asked for
+// the document/source/link, and extractSitasiURLFlag gates the citation
+// download URLs on it.
 const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persis seperti ini: " +
 	"[[FLAG: yes]] bila kamu BERHASIL menjawab pertanyaan dari konteks/gambar yang diberikan, " +
 	"atau [[FLAG: no]] bila informasi yang diminta TIDAK terdapat dalam konteks sehingga kamu tidak dapat menjawabnya. " +
-	"Jangan menulis flag di tempat lain selain baris terakhir."
+	"Jangan menulis flag di tempat lain selain baris terakhir. " +
+	"Tulis [[FLAG: sitasi_url]] juga pada baris terakhir HANYA bila pengguna meminta dokumen/sumber/tautan terkait jawaban " +
+	"(misalnya \"tunjukkan dokumennya\", \"boleh kirim linknya?\", \"mana sumbernya?\") — " +
+	"bila pengguna tidak memintanya, jangan tulis flag itu."
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] marker.
 var answerFlagRegex = regexp.MustCompile(`(?im)^[\t ]*\[\[FLAG[\t ]*:[\t ]*(yes|no)[\t ]*\]\][\t ]*$`)
@@ -133,6 +140,44 @@ func extractAnswerFlag(text string) (string, bool) {
 	// The marker is the LAST line per the prompt; take the final match.
 	answered := strings.EqualFold(matches[len(matches)-1][1], "yes")
 	return cleaned, answered
+}
+
+// sitasiURLFlagRegex matches the optional [[FLAG: sitasi_url]] marker
+// (DROID.md fix-list terbaru "flag sitasi url"): url sitasi tampil hanya
+// bila pengguna meminta dokumen/sumber terkait. Unlike the yes/no marker it
+// carries no value — presence alone signals the intent.
+var sitasiURLFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*sitasi_url[\t ]*\]\]`)
+
+// extractSitasiURLFlag scrubs every [[FLAG: sitasi_url]] marker from the
+// LLM-1 reply and reports whether the model emitted it. The citation list
+// keeps its metadata (title/page/snippet) either way — only the download
+// URL of each citation is gated on this flag ("pastikan flagnya tidak
+// muncul saat mau ditampilkan ke response"). A missing marker means the
+// user did not ask for the document, so URLs stay hidden.
+func extractSitasiURLFlag(text string) (string, bool) {
+	present := sitasiURLFlagRegex.MatchString(text)
+	cleaned := sitasiURLFlagRegex.ReplaceAllString(text, "\x00")
+	cleaned = inlineFlagGapRegex.ReplaceAllStringFunc(cleaned, func(gap string) string {
+		if strings.Contains(gap, " ") {
+			return " "
+		}
+		return ""
+	})
+	return strings.TrimSpace(cleaned), present
+}
+
+// stripCitationURLs blanks the download URL of every citation (DROID.md
+// fix-list terbaru "flag sitasi url"): a fresh answer whose [[FLAG:
+// sitasi_url]] marker is absent ships its citations WITHOUT the document
+// link — the chip still shows the title/page/snippet. History replay and
+// the proven-answer replay keep resolving working "Buka dokumen" links
+// (DROID.md item 3), so the gating is applied only to fresh generations
+// before the answer is cached.
+func stripCitationURLs(citations []CitationData) []CitationData {
+	for i := range citations {
+		citations[i].URL = ""
+	}
+	return citations
 }
 
 // systemInstruction guides LLM-1 on the text path (DROID.md fix-list
@@ -1504,6 +1549,11 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	// feedback, dengan kartu kontak kategori terkait.
 	answerText, answered := extractAnswerFlag(gen.Text)
 	gen.Text = answerText
+	// DROID.md fix-list terbaru (flag sitasi url): buang marker opsional
+	// [[FLAG: sitasi_url]] sebelum cabut mana pun menampilkan teksnya —
+	// hadir hanya bila pengguna meminta dokumen/sumber/tautannya.
+	var wantsCitationURL bool
+	gen.Text, wantsCitationURL = extractSitasiURLFlag(gen.Text)
 	if !answered {
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
 		// any [n] source markers LLM-1 copied from the prompt are stripped
@@ -1523,6 +1573,13 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, rescued, confidence, threshold)
+	// DROID.md fix-list terbaru (flag sitasi url): tanpa [[FLAG:
+	// sitasi_url]] (pengguna tidak meminta dokumen) sitasi tetap tampil
+	// namun TANPA url unduhan — gating sebelum jawaban di-cache supaya
+	// cache hit konsisten dengan keputusannya.
+	if !wantsCitationURL {
+		citations = stripCitationURLs(citations)
+	}
 
 	source := entity.SourceFAQ
 	if len(matchedChunks) > 0 {
@@ -1655,6 +1712,11 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	// dinilai — fix-list terbaru feedback terjawab & tidak terjawab).
 	answerText, answered := extractAnswerFlag(gen.Text)
 	gen.Text = answerText
+	// DROID.md fix-list terbaru (flag sitasi url): marker opsional
+	// [[FLAG: sitasi_url]] ikut dibersihkan di jalur gambar — hadir hanya
+	// bila pengguna meminta dokumen/sumber/tautannya.
+	var wantsCitationURL bool
+	gen.Text, wantsCitationURL = extractSitasiURLFlag(gen.Text)
 	if !answered {
 		// DROID.md fix-list: refused answers carry no citations — strip the
 		// copied [n] markers, exactly like the text path. The contact card
@@ -1674,6 +1736,12 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold)
+	// DROID.md fix-list terbaru (flag sitasi url): aturan yang sama dengan
+	// jalur teks — tanpa permintaan dokumen dari pengguna, sitasi gambar
+	// tampil tanpa url unduhan (gating sebelum cache).
+	if !wantsCitationURL {
+		citations = stripCitationURLs(citations)
+	}
 
 	source := entity.SourceRAG
 	if len(matchedFaqs) > 0 && len(matchedChunks) == 0 {

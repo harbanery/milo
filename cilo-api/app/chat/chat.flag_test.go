@@ -97,6 +97,99 @@ func TestExtractAnswerFlag(t *testing.T) {
 	}
 }
 
+// DROID.md fix-list terbaru (flag sitasi url): "apabila user tidak meminta
+// sitasi/dokumen yang terkait maka url sitasi tidak tampil, namun jika
+// meminta maka url tampil". extractSitasiURLFlag membuang markernya dan
+// melaporkan hadir/tidaknya; stripCitationURLs mengosongkan url sitasi
+// ketika flag tidak hadir (metadata sitasi tetap tampil).
+func TestExtractSitasiURLFlag(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		wantText string
+		wantFlag bool
+	}{
+		{
+			name:     "flag di baris terakhir",
+			input:    "Cuti tahunan 12 hari kerja.\n[[FLAG: sitasi_url]]",
+			wantText: "Cuti tahunan 12 hari kerja.",
+			wantFlag: true,
+		},
+		{
+			name:     "tanpa flag berarti tidak diminta",
+			input:    "Cuti tahunan 12 hari kerja.",
+			wantText: "Cuti tahunan 12 hari kerja.",
+			wantFlag: false,
+		},
+		{
+			// Marker terjawab BUKAN tanggung jawab fungsi ini (dibersihkan
+			// extractAnswerFlag) — di sini hanya marker sitasi_url yang hilang.
+			name:     "bersama flag terjawab",
+			input:    "Jawaban.\n[[FLAG: yes]]\n[[FLAG: sitasi_url]]",
+			wantText: "Jawaban.\n[[FLAG: yes]]",
+			wantFlag: true,
+		},
+		{
+			name:     "kapital dan spasi longgar",
+			input:    "Jawaban.\n  [[FLAG:   SITASI_URL ]]  ",
+			wantText: "Jawaban.",
+			wantFlag: true,
+		},
+		{
+			name:     "marker inline di tengah kalimat tetap dibersihkan",
+			input:    "Silakan cek [[FLAG: sitasi_url]] dokumen berikut.",
+			wantText: "Silakan cek dokumen berikut.",
+			wantFlag: true,
+		},
+		{
+			name:     "teks hanya flag",
+			input:    "[[FLAG: sitasi_url]]",
+			wantText: "",
+			wantFlag: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotText, gotFlag := extractSitasiURLFlag(tc.input)
+			if gotText != tc.wantText {
+				t.Errorf("teks = %q, ingin %q", gotText, tc.wantText)
+			}
+			if gotFlag != tc.wantFlag {
+				t.Errorf("flag sitasi url = %v, ingin %v", gotFlag, tc.wantFlag)
+			}
+		})
+	}
+
+	// Ekstraksi dua tahap (yes/no dulu, sitasi_url kemudian) harus
+	// menghasilkan teks bersih yang sama dengan urutan sebaliknya.
+	raw := "Jawaban.\n[[FLAG: yes]]\n[[FLAG: sitasi_url]]"
+	text, answered := extractAnswerFlag(raw)
+	text, wantsURL := extractSitasiURLFlag(text)
+	if text != "Jawaban." || !answered || !wantsURL {
+		t.Errorf("ekstraksi dua tahap = (%q, %v, %v), ingin (%q, true, true)", text, answered, wantsURL, "Jawaban.")
+	}
+}
+
+// DROID.md fix-list terbaru (flag sitasi url): tanpa flag, sitasi jawaban
+// segar kehilangan url unduhannya (cache ikut menyimpan versi tanpa url);
+// metadatanya tetap utuh.
+func TestStripCitationURLs(t *testing.T) {
+	citations := []CitationData{
+		{DocumentTitle: "Panduan Cuti", URL: "https://minio.example/bucket/a.pdf?X-Amz-Signature=x"},
+		{DocumentTitle: "Panduan Lembur", URL: "https://res.cloudinary.com/demo/raw/upload/a.pdf"},
+	}
+	stripped := stripCitationURLs(citations)
+	for i, citation := range stripped {
+		if citation.URL != "" {
+			t.Errorf("sitasi %d: url harus kosong, dapat %q", i, citation.URL)
+		}
+		if citation.DocumentTitle == "" {
+			t.Errorf("sitasi %d: metadata judul tidak boleh ikut terhapus", i)
+		}
+	}
+}
+
 // DROID.md fix-list ("untuk prompt perlu perubahan untuk instruksi"): the
 // LLM-1 system instructions must carry the citation and category rules
 // themselves — cite [n] only for document sources labeled [n] (never the
@@ -123,6 +216,12 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		}
 		if !strings.Contains(instruction, "[[FLAG: yes]]") || !strings.Contains(instruction, "[[FLAG: no]]") {
 			t.Errorf("%s: instruksi harus memuat flag terjawab [[FLAG: yes|no]]", name)
+		}
+		// DROID.md fix-list terbaru (flag sitasi url): both instructions must
+		// teach the optional [[FLAG: sitasi_url]] marker — emitted only when
+		// the user asks for the document/source/link.
+		if !strings.Contains(instruction, "[[FLAG: sitasi_url]]") {
+			t.Errorf("%s: instruksi harus memuat flag sitasi url [[FLAG: sitasi_url]]", name)
 		}
 		// DROID.md fix-list: "di-bold untuk kata-kata penting (pakai format
 		// [**bold**] tanpa kurung kotak)" — both answer instructions must

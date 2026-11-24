@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/server/auth";
 import { recordAudit } from "@/server/audit";
 import * as documents from "@/server/db/documents";
-import { destroyDocumentAsset } from "@/server/storage";
+import { destroyDocumentAsset, resolveFileUrl } from "@/server/storage";
 import { guard, ok, requestIP } from "@/server/http";
 import { query } from "@/server/pool";
 import type { DocumentItem } from "@/types";
@@ -78,7 +78,9 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/v1/admin/documen
       ip: requestIP(req),
     });
 
-    return ok(updated, "Dokumen berhasil diperbarui");
+    // Serve the presigned link (minio:// rows) — mirrors the list/upload
+    // responses so the UI always gets a client-usable file_url.
+    return ok({ ...updated, file_url: await resolveFileUrl(updated.file_url) }, "Dokumen berhasil diperbarui");
   });
 }
 

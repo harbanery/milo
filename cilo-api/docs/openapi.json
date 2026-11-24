@@ -395,7 +395,7 @@
           },
           "url": {
             "type": "string",
-            "description": "URL unduh dokumen (hanya sitasi dokumen). Dokumen MinIO dikirim sebagai URL presign (bertanda tangan, berlaku 24 jam, ditandatangani ulang tiap respons) — bucket privat tanpa token akan denied."
+            "description": "URL unduh dokumen (hanya sitasi dokumen). Dokumen MinIO dikirim sebagai URL presign (bertanda tangan, berlaku 24 jam, ditandatangani ulang tiap respons) — bucket privat tanpa token akan denied. Respons live hanya mengirim url bila pengguna meminta dokumen/sumber (flag sitasi_url); tanpa permintaan, sitasi tampil tanpa url."
           },
           "score": {
             "type": "number"

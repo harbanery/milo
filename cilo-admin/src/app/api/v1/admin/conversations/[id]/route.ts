@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireAdmin } from "@/server/auth";
 import * as conversations from "@/server/db/conversations";
+import { resolveFileUrl } from "@/server/storage";
 import { guard, ok } from "@/server/http";
 
 // DROID.md fix-list (db campion): id is a BIGINT auto-increment, not a uuid.
@@ -23,6 +24,15 @@ export async function GET(req: Request, ctx: RouteContext<"/api/v1/admin/convers
       return NextResponse.json({ success: false, message: "Percakapan tidak ditemukan" }, { status: 404 });
     }
 
-    return ok(detail, "ok");
+    // DROID.md fix-list (minio bucket private): user image attachments are
+    // stored as durable minio:// references — presign them per read (24h
+    // lease) like cilo-api does, never hand the raw reference to the client.
+    const messages = await Promise.all(
+      detail.messages.map(async (message) =>
+        message.image_url ? { ...message, image_url: await resolveFileUrl(message.image_url) } : message
+      )
+    );
+
+    return ok({ ...detail, messages }, "ok");
   });
 }

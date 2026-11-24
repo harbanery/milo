@@ -150,6 +150,9 @@ export interface Message {
   conversation_id: string;
   sender: MessageSender;
   text: string;
+  /** Image attachment of a USER message: Cloudinary URL or durable minio://
+   *  reference — served to the client as a presigned URL (bucket private). */
+  image_url?: string | null;
   source: MessageSource | "";
   quick_chat_id: string | null;
   faq_id: string | null;

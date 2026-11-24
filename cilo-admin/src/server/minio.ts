@@ -93,3 +93,49 @@ export async function destroyAsset(ref: string): Promise<void> {
   if (!key) throw new Error("Referensi objek MinIO tidak valid");
   await s3.removeObject(bucket ?? MINIO_BUCKET, key);
 }
+
+/**
+ * Presign a durable "minio://<bucket>/<key>" reference (or bare object key)
+ * into a time-limited GET URL. DROID.md fix-list (minio bucket private):
+ * the bucket denies unsigned access, so every URL handed to a client must
+ * carry a token. Signing is local — no network round trip.
+ */
+export async function presignObjectUrl(ref: string, ttlSeconds = 24 * 3600): Promise<string> {
+  const s3 = ensureClient();
+  const { bucket, key } = parseObjectRef(ref);
+  if (!key) throw new Error("Referensi objek MinIO tidak valid");
+  return s3.presignedGetObject(bucket ?? MINIO_BUCKET, key, ttlSeconds);
+}
+
+/**
+ * Extract the object key from an UNSIGNED path-style URL that points at the
+ * configured MinIO endpoint — "http(s)://<endpoint>/<bucket>/<key>", the
+ * Storage::url() shape the Laravel admin writes (docs/document.php
+ * resolveStorageFileUrl). Returns null for anything else (Cloudinary secure
+ * URLs, other hosts, other buckets) so callers pass those through untouched.
+ * Mirrors helper.MinioClient.PresignEndpointURL in cilo-api.
+ */
+export function endpointObjectKey(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  // Host match is case-insensitive and includes the port ("host:9000").
+  if (parsed.host.toLowerCase() !== MINIO_ENDPOINT.trim().toLowerCase()) return null;
+  const segments = parsed.pathname.replace(/^\/+|\/+$/g, "").split("/");
+  if (segments.length < 2) return null;
+  const [bucket, ...keyParts] = segments;
+  if (!bucket || bucket !== MINIO_BUCKET) return null;
+  const key = keyParts.join("/").trim();
+  return key || null;
+}
+
+/** Scheme-less object key stored by older builds (mirrors Go IsBareObjectKey). */
+export function isBareObjectKey(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed !== "" && !trimmed.includes("://") && trimmed.includes("/");
+}

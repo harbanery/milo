@@ -3,12 +3,20 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/server/auth";
 import { recordAudit } from "@/server/audit";
 import * as documents from "@/server/db/documents";
-import { documentFolder, uploadDocument, storageLabel } from "@/server/storage";
+import { documentFolder, uploadDocument, storageLabel, resolveFileUrl } from "@/server/storage";
 import { created, guard, ok, buildMeta, getPagination, requestIP } from "@/server/http";
+import type { DocumentItem } from "@/types";
 
 // DROID.md fix-list (db campion: id bigint, bukan uuid) — same ID shape as
 // the [id] route; category ids are plain digits, never uuid.
 const ID_RE = /^\d+$/;
+
+/** Serve a document row with a client-usable file_url: minio:// references
+ *  (and unsigned endpoint URLs) become presigned links — a PRIVATE bucket
+ *  denies the raw reference; Cloudinary URLs pass through. */
+async function withResolvedFileUrl(document: DocumentItem): Promise<DocumentItem> {
+  return { ...document, file_url: await resolveFileUrl(document.file_url) };
+}
 
 // GET /api/v1/admin/documents — paged knowledge-base documents.
 export async function GET(req: Request): Promise<NextResponse> {
@@ -31,7 +39,7 @@ export async function GET(req: Request): Promise<NextResponse> {
       pageSize,
     });
 
-    return ok(items, "ok", buildMeta(page, pageSize, total));
+    return ok(await Promise.all(items.map(withResolvedFileUrl)), "ok", buildMeta(page, pageSize, total));
   });
 }
 
@@ -138,6 +146,6 @@ export async function POST(req: Request): Promise<NextResponse> {
       ip: requestIP(req),
     });
 
-    return created(document, "Dokumen berhasil diunggah");
+    return created(await withResolvedFileUrl(document), "Dokumen berhasil diunggah");
   });
 }
