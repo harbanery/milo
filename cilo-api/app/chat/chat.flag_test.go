@@ -208,6 +208,11 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		if !strings.Contains(instruction, "kategori master data") || !strings.Contains(instruction, "kategori quick chat") {
 			t.Errorf("%s: instruksi harus menyesuaikan kategori dari data master maupun kategori quick chat", name)
 		}
+		// DROID.md fix-list terbaru (tone): "tidak boleh terlalu kaku (lebih
+		// baik saya daripada aku)" — jawaban LLM memakai "saya", bukan "aku".
+		if !strings.Contains(instruction, "tidak kaku") || !strings.Contains(instruction, "saya (bukan aku)") {
+			t.Errorf("%s: instruksi harus memerintahkan nada natural dan kata saya (bukan aku)", name)
+		}
 		if !strings.Contains(instruction, "[[FLAG: yes]]") || !strings.Contains(instruction, "[[FLAG: no]]") {
 			t.Errorf("%s: instruksi harus memuat flag terjawab [[FLAG: yes|no]]", name)
 		}
