@@ -43,9 +43,10 @@ export async function GET(req: Request): Promise<NextResponse> {
   });
 }
 
-// DROID.md §2B: unggah dokumen maksimal 10 MB (PDF, DOC, DOCX, XLS, XLSX, TXT).
+// DROID.md §2B + fix-list terbaru (pptx): unggah dokumen maksimal 10 MB;
+// ekstensi yang diizinkan HANYA pptx, pdf, dan txt.
 const MAX_FILE_SIZE = 10 << 20;
-const ALLOWED_EXTENSIONS = new Set(["pdf", "doc", "docx", "xls", "xlsx", "txt"]);
+const ALLOWED_EXTENSIONS = new Set(["pptx", "pdf", "txt"]);
 
 // POST /api/v1/admin/documents — multipart upload (file, title, category_id,
 // version, description). The file goes to the active storage provider
@@ -81,7 +82,7 @@ export async function POST(req: Request): Promise<NextResponse> {
     const extension = (file.name.split(".").pop() ?? "").toLowerCase();
     if (!ALLOWED_EXTENSIONS.has(extension)) {
       return NextResponse.json(
-        { success: false, message: "Ekstensi file tidak diizinkan (pdf, doc, docx, xls, xlsx, txt)" },
+        { success: false, message: "Ekstensi file tidak diizinkan (pptx, pdf, txt)" },
         { status: 400 }
       );
     }

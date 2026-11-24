@@ -81,41 +81,51 @@ const (
 // (DROID.md fix-list: flag terjawab dari prompt). The model must close its
 // reply with a machine-readable marker — [[FLAG: yes]] when it actually
 // answered from the given context/image, [[FLAG: no]] when the requested
-// information is not in the context so it refuses. extractAnswerFlag strips
+// information is truly outside the context/guardrail so it refuses, and
+// [[FLAG: ask]] (fix-list terbaru) when it is unsure ONLY because the
+// question is unclear/too vague but still in context: asking the user a
+// short clarifying question beats apologizing. extractAnswerFlag strips
 // the marker before the text reaches the user. The optional [[FLAG:
-// sitasi_url]] marker (fix-list terbaru: url sitasi tampil hanya saat
-// diminta) rides along: the model writes it only when the user asked for
-// the document/source/link, and extractSitasiURLFlag gates the citation
-// download URLs on it.
+// sitasi]] marker (fix-list terbaru "flag sitasi") rides along: the model
+// writes it only when the user asked for the citation/document/source, and
+// attributes sources NARRATIVELY ("Menurut <dokumen>, ...");
+// extractSitasiFlag gates the whole citation block on it (the former
+// sitasi_url flag was taken out per the revised fix-list).
 const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persis seperti ini: " +
 	"[[FLAG: yes]] bila kamu BERHASIL menjawab pertanyaan dari konteks/gambar yang diberikan, " +
-	"atau [[FLAG: no]] bila informasi yang diminta TIDAK terdapat dalam konteks sehingga kamu tidak dapat menjawabnya. " +
+	"atau [[FLAG: no]] bila informasi yang diminta benar-benar TIDAK terdapat dalam konteks dan di luar guardrail sehingga kamu tidak dapat menjawabnya. " +
+	"Apabila kamu kurang yakin HANYA karena pertanyaannya kurang jelas atau kurang spesifik namun masih berada dalam konteks, " +
+	"LEBIH BAIK ajukan satu pertanyaan klarifikasi yang singkat kepada pengguna daripada meminta maaf karena tidak yakin — " +
+	"dalam kasus itu tulis [[FLAG: ask]], bukan [[FLAG: no]]. " +
 	"Jangan menulis flag di tempat lain selain baris terakhir. " +
-	"Tulis [[FLAG: sitasi_url]] juga pada baris terakhir HANYA bila pengguna meminta dokumen/sumber/tautan terkait jawaban " +
-	"(misalnya \"tunjukkan dokumennya\", \"boleh kirim linknya?\", \"mana sumbernya?\") — " +
-	"bila pengguna tidak memintanya, jangan tulis flag itu."
+	"Tulis [[FLAG: sitasi]] juga pada baris terakhir HANYA bila pengguna meminta sitasi/dokumen/sumber terkait jawaban " +
+	"(misalnya \"tunjukkan dokumennya\", \"apa sumbernya?\", \"menurut mana?\") — " +
+	"bila pengguna tidak memintanya, jangan tulis flag itu. " +
+	"Saat kamu menyebut sumber dalam jawaban, tulis secara naratif seperti \"Menurut <nama dokumen>, ...\"."
 
-// answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] marker.
-var answerFlagRegex = regexp.MustCompile(`(?im)^[\t ]*\[\[FLAG[\t ]*:[\t ]*(yes|no)[\t ]*\]\][\t ]*$`)
+// answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
+// [[FLAG: ask]] marker.
+var answerFlagRegex = regexp.MustCompile(`(?im)^[\t ]*\[\[FLAG[\t ]*:[\t ]*(yes|no|ask)[\t ]*\]\][\t ]*$`)
 
 // inlineAnswerFlagRegex matches the same marker written mid-sentence against
 // the prompt instruction (DROID.md fix-list: "pastikan flagnya tidak muncul
 // saat mau ditampilkan ke response") — scrubbed too so no marker ever leaks
 // into the displayed answer.
-var inlineAnswerFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*(yes|no)[\t ]*\]\]`)
+var inlineAnswerFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*(yes|no|ask)[\t ]*\]\]`)
 
 // inlineFlagGapRegex collapses the spaces left around a scrubbed inline
 // marker ("hari [[FLAG: yes]] setelah" -> "hari setelah", not "hari  setelah"
 // nor "harisetelah").
 var inlineFlagGapRegex = regexp.MustCompile(` *\x00 *`)
 
-// extractAnswerFlag strips the LLM-1 answer flag and reports whether the
-// model says it actually answered (DROID.md fix-list: flag terjawab). The
-// refusal wording is free-form AI text ("Mohon maaf, saya tidak yakin
-// karena informasi mengenai ... tidak terdapat dalam konteks ..."), so the
-// yes/no marker is the only reliable signal. A missing marker defaults to
-// answered so older cached replies keep working.
-func extractAnswerFlag(text string) (string, bool) {
+// extractAnswerFlag strips the LLM-1 answer flag and reports which marker
+// the model closed with: "yes" (answered from context), "no" (truly outside
+// context/guardrail, refusal) or "ask" (fix-list terbaru: unsure only
+// because the question is unclear but in context — the reply is a
+// clarifying question to the user). The refusal wording is free-form AI
+// text, so the marker is the only reliable signal. A missing marker
+// defaults to "yes" so older cached replies keep working.
+func extractAnswerFlag(text string) (string, string) {
 	matches := answerFlagRegex.FindAllStringSubmatch(text, -1)
 	if len(matches) == 0 {
 		// No line-anchored marker: honor an inline one (if the model wrote
@@ -135,28 +145,28 @@ func extractAnswerFlag(text string) (string, bool) {
 	})
 	cleaned = strings.TrimSpace(cleaned)
 	if len(matches) == 0 {
-		return cleaned, true
+		return cleaned, "yes"
 	}
 	// The marker is the LAST line per the prompt; take the final match.
-	answered := strings.EqualFold(matches[len(matches)-1][1], "yes")
-	return cleaned, answered
+	return cleaned, strings.ToLower(matches[len(matches)-1][1])
 }
 
-// sitasiURLFlagRegex matches the optional [[FLAG: sitasi_url]] marker
-// (DROID.md fix-list terbaru "flag sitasi url"): url sitasi tampil hanya
-// bila pengguna meminta dokumen/sumber terkait. Unlike the yes/no marker it
-// carries no value — presence alone signals the intent.
-var sitasiURLFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*sitasi_url[\t ]*\]\]`)
+// sitasiFlagRegex matches the optional [[FLAG: sitasi]] marker (DROID.md
+// fix-list terbaru "flag sitasi"): sitasi tampil hanya bila pengguna
+// meminta sitasi/dokumen terkait. Like the ask marker it carries no value
+// — presence alone signals the intent.
+var sitasiFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*sitasi[\t ]*\]\]`)
 
-// extractSitasiURLFlag scrubs every [[FLAG: sitasi_url]] marker from the
-// LLM-1 reply and reports whether the model emitted it. The citation list
-// keeps its metadata (title/page/snippet) either way — only the download
-// URL of each citation is gated on this flag ("pastikan flagnya tidak
-// muncul saat mau ditampilkan ke response"). A missing marker means the
-// user did not ask for the document, so URLs stay hidden.
-func extractSitasiURLFlag(text string) (string, bool) {
-	present := sitasiURLFlagRegex.MatchString(text)
-	cleaned := sitasiURLFlagRegex.ReplaceAllString(text, "\x00")
+// extractSitasiFlag scrubs every [[FLAG: sitasi]] marker from the LLM-1
+// reply and reports whether the model emitted it. Without the marker the
+// fresh answer ships WITHOUT its citation block (markers stripped from the
+// text too — they would dangle without the chips); with the marker the
+// citations appear and the answer text already narrates the sources
+// ("Menurut <dokumen>, ...") per the prompt ("pastikan flagnya tidak
+// muncul saat mau ditampilkan ke response").
+func extractSitasiFlag(text string) (string, bool) {
+	present := sitasiFlagRegex.MatchString(text)
+	cleaned := sitasiFlagRegex.ReplaceAllString(text, "\x00")
 	cleaned = inlineFlagGapRegex.ReplaceAllStringFunc(cleaned, func(gap string) string {
 		if strings.Contains(gap, " ") {
 			return " "
@@ -164,20 +174,6 @@ func extractSitasiURLFlag(text string) (string, bool) {
 		return ""
 	})
 	return strings.TrimSpace(cleaned), present
-}
-
-// stripCitationURLs blanks the download URL of every citation (DROID.md
-// fix-list terbaru "flag sitasi url"): a fresh answer whose [[FLAG:
-// sitasi_url]] marker is absent ships its citations WITHOUT the document
-// link — the chip still shows the title/page/snippet. History replay and
-// the proven-answer replay keep resolving working "Buka dokumen" links
-// (DROID.md item 3), so the gating is applied only to fresh generations
-// before the answer is cached.
-func stripCitationURLs(citations []CitationData) []CitationData {
-	for i := range citations {
-		citations[i].URL = ""
-	}
-	return citations
 }
 
 // systemInstruction guides LLM-1 on the text path (DROID.md fix-list
@@ -1543,24 +1539,35 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	}
 
 	// DROID.md fix-list (flag terjawab): LLM-1 menutup jawabannya dengan
-	// [[FLAG: yes|no]]. Skor kemiripan boleh lolos ambang, tetapi bila
+	// [[FLAG: yes|no|ask]]. Skor kemiripan boleh lolos ambang, tetapi bila
 	// model sendiri mengaku informasinya tidak ada di konteks ([[FLAG:
 	// no]]), giliran ini dihitung TIDAK terjawab: tanpa sitasi, tanpa
-	// feedback, dengan kartu kontak kategori terkait.
-	answerText, answered := extractAnswerFlag(gen.Text)
+	// feedback, dengan kartu kontak kategori terkait. [[FLAG: ask]]
+	// (fix-list terbaru) = kurang yakin karena pertanyaan kurang jelas
+	// namun masih dalam konteks — bot membalas dengan pertanyaan klarifikasi.
+	answerText, flag := extractAnswerFlag(gen.Text)
 	gen.Text = answerText
-	// DROID.md fix-list terbaru (flag sitasi url): buang marker opsional
-	// [[FLAG: sitasi_url]] sebelum cabut mana pun menampilkan teksnya —
-	// hadir hanya bila pengguna meminta dokumen/sumber/tautannya.
-	var wantsCitationURL bool
-	gen.Text, wantsCitationURL = extractSitasiURLFlag(gen.Text)
-	if !answered {
+	// DROID.md fix-list terbaru (flag sitasi): buang marker opsional
+	// [[FLAG: sitasi]] sebelum cabut mana pun menampilkan teksnya — hadir
+	// hanya bila pengguna meminta sitasi/dokumen/sumbernya.
+	var wantsSitasi bool
+	gen.Text, wantsSitasi = extractSitasiFlag(gen.Text)
+	if flag == "no" {
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
 		// any [n] source markers LLM-1 copied from the prompt are stripped
 		// before the text is displayed. The contact card follows the
 		// DISCUSSED category of the retrieved context (fallback: default).
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
 		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), confidence, gen.TokensIn, gen.TokensOut), nil
+	}
+	if flag == "ask" {
+		// DROID.md fix-list terbaru (flag ask): kurang yakin karena
+		// pertanyaan kurang jelas namun masih dalam konteks — jawabannya
+		// PERTANYAAN KLARIFIKASI ke pengguna (bukan permintaan maaf):
+		// dihitung terjawab, TANPA sitasi, TANPA quick chat/groups, dan
+		// TANPA kartu kontak.
+		askText := stripCitationMarkers(gen.Text, len(matchedChunks))
+		return u.buildAskedAnswer(askText, confidence, gen.TokensIn, gen.TokensOut), nil
 	}
 
 	// DROID.md fix-list: citations are DOCUMENTS ONLY — the reply may cite
@@ -1573,12 +1580,15 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, rescued, confidence, threshold)
-	// DROID.md fix-list terbaru (flag sitasi url): tanpa [[FLAG:
-	// sitasi_url]] (pengguna tidak meminta dokumen) sitasi tetap tampil
-	// namun TANPA url unduhan — gating sebelum jawaban di-cache supaya
+	// DROID.md fix-list terbaru (flag sitasi): tanpa [[FLAG: sitasi]]
+	// (pengguna tidak meminta sitasi/dokumen) SITASI TIDAK TAMPIL — penanda
+	// [n] dibuang dari teks (tanpa chip mereka menggantung) dan blok
+	// citations tidak dikirim/di-cache; teks narasi sumber ("Menurut ...")
+	// hanya diinstruksikan saat permintaan ada. Gating sebelum cache supaya
 	// cache hit konsisten dengan keputusannya.
-	if !wantsCitationURL {
-		citations = stripCitationURLs(citations)
+	if !wantsSitasi {
+		gen.Text = stripCitationMarkers(gen.Text, len(matchedChunks))
+		citations = nil
 	}
 
 	source := entity.SourceFAQ
@@ -1709,20 +1719,27 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	// DROID.md fix-list (flag terjawab): sama dengan jalur teks — bila
 	// LLM-1 menutup dengan [[FLAG: no]], jawaban gambar pun dihitung tidak
 	// terjawab (tanpa sitasi, kontak ditawarkan; feedback tetap bisa
-	// dinilai — fix-list terbaru feedback terjawab & tidak terjawab).
-	answerText, answered := extractAnswerFlag(gen.Text)
+	// dinilai — fix-list terbaru feedback terjawab & tidak terjawab);
+	// [[FLAG: ask]] = pertanyaan klarifikasi tanpa sitasi/chip/kontak.
+	answerText, flag := extractAnswerFlag(gen.Text)
 	gen.Text = answerText
-	// DROID.md fix-list terbaru (flag sitasi url): marker opsional
-	// [[FLAG: sitasi_url]] ikut dibersihkan di jalur gambar — hadir hanya
-	// bila pengguna meminta dokumen/sumber/tautannya.
-	var wantsCitationURL bool
-	gen.Text, wantsCitationURL = extractSitasiURLFlag(gen.Text)
-	if !answered {
+	// DROID.md fix-list terbaru (flag sitasi): marker opsional
+	// [[FLAG: sitasi]] ikut dibersihkan di jalur gambar — hadir hanya bila
+	// pengguna meminta sitasi/dokumen/sumbernya.
+	var wantsSitasi bool
+	gen.Text, wantsSitasi = extractSitasiFlag(gen.Text)
+	if flag == "no" {
 		// DROID.md fix-list: refused answers carry no citations — strip the
 		// copied [n] markers, exactly like the text path. The contact card
 		// follows the DISCUSSED category (fallback: default).
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
 		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
+	}
+	if flag == "ask" {
+		// DROID.md fix-list terbaru (flag ask): pertanyaan klarifikasi di
+		// jalur gambar juga tanpa sitasi, quick chat/groups, dan kontak.
+		askText := stripCitationMarkers(gen.Text, len(matchedChunks))
+		return u.buildAskedAnswer(askText, bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
 	}
 
 	// DROID.md fix-list: citations are DOCUMENTS ONLY (FAQs live in the
@@ -1736,11 +1753,12 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold)
-	// DROID.md fix-list terbaru (flag sitasi url): aturan yang sama dengan
-	// jalur teks — tanpa permintaan dokumen dari pengguna, sitasi gambar
-	// tampil tanpa url unduhan (gating sebelum cache).
-	if !wantsCitationURL {
-		citations = stripCitationURLs(citations)
+	// DROID.md fix-list terbaru (flag sitasi): aturan yang sama dengan
+	// jalur teks — tanpa permintaan sitasi/dokumen, sitasi TIDAK tampil
+	// (penanda [n] dibuang, blok citations tidak dikirim/di-cache).
+	if !wantsSitasi {
+		gen.Text = stripCitationMarkers(gen.Text, len(matchedChunks))
+		citations = nil
 	}
 
 	source := entity.SourceRAG
@@ -2362,6 +2380,29 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 	}
 
 	return answer, nil
+}
+
+// buildAskedAnswer serves the LLM-flagged clarifying question (DROID.md
+// fix-list terbaru: "Apabila bot merasa kurang yakin, tapi lebih baik
+// bertanya dengan pertanyaan ke user daripada mohon maaf tidak yakin
+// (kecuali jika diluar konteks dan guardrail) dan tambahkan flag ask ...
+// (tanpa ada sitasi, quick chat, dan contact card)"). LLM-1 closed with
+// [[FLAG: ask]]: it is unsure ONLY because the question is unclear/too
+// vague but still in context, so its reply is a short clarifying QUESTION
+// to the user. The turn counts as ANSWERED (not the unanswered fallback —
+// feedback stays available) and, per the fix-list, carries NO citations,
+// NO quick chats / quick chat groups, and NO contact card.
+func (u *chatUseCase) buildAskedAnswer(question string, confidence float64, tokensIn int, tokensOut int) cachedAnswer {
+	return cachedAnswer{
+		Answer:     question,
+		Answered:   true,
+		Source:     entity.SourceRAG,
+		Confidence: confidence,
+		Bubbles:    textBubbles(question),
+		Citations:  []CitationData{},
+		TokensIn:   tokensIn,
+		TokensOut:  tokensOut,
+	}
 }
 
 // buildRefusedAnswer serves the LLM-flagged refusal (DROID.md fix-list:

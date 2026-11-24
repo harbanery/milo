@@ -517,6 +517,11 @@ func (s *Service) parseDocument(ctx context.Context, doc *entity.Document, data 
 		return s.extractViaVision(ctx, doc, data, local)
 	case "docx":
 		return helper.ParseDOCX(data)
+	case "pptx":
+		// DROID.md fix-list terbaru: "tolong ada upload dokumen melalui
+		// pptx untuk knowledge base" — slides carry "[page N]" markers so
+		// chunks keep the slide number as page_number.
+		return helper.ParsePPTX(data)
 	case "xlsx", "xls":
 		return helper.ParseXLSX(data)
 	case "txt":

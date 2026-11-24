@@ -39,7 +39,7 @@ const DOCUMENT_STATUS_OPTIONS: SelectOption[] = [
   { value: "GAGAL", label: "Gagal" },
 ];
 
-// DROID.md: unggah dokumen maksimal 10 MB (PDF, DOCX, XLSX, TXT).
+// DROID.md: unggah dokumen maksimal 10 MB; ekstensi hanya PPTX, PDF, TXT.
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 function documentCategoryName(document: DocumentItem): string {
@@ -428,7 +428,7 @@ export function DocumentsSection() {
               id="document-file"
               name="file"
               type="file"
-              accept=".pdf,.doc,.docx,.xls,.xlsx,.txt"
+              accept=".pptx,.pdf,.txt"
               onChange={handleFileChange}
               className="w-full cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-indigo-600"
             />

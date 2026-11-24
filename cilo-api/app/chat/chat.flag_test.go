@@ -23,86 +23,95 @@ func TestGenerationTimeoutFloorsSmallSettings(t *testing.T) {
 	}
 }
 
-// DROID.md fix-list: flag terjawab dari prompt LLM-1 ([[FLAG: yes|no]] di
-// baris terakhir). extractAnswerFlag harus membuang markernya dari teks dan
-// melaporkan terjawab/tidak; tanpa marker dianggap terjawab (kompatibel
-// jawaban lama yang di-cache).
+// DROID.md fix-list: flag terjawab dari prompt LLM-1 ([[FLAG: yes|no|ask]]
+// di baris terakhir). extractAnswerFlag harus membuang markernya dari teks
+// dan melaporkan flag yang dipakai; tanpa marker dianggap "yes" (kompatibel
+// jawaban lama yang di-cache). "ask" (fix-list terbaru) = kurang yakin
+// karena pertanyaan kurang jelas namun masih dalam konteks — bot bertanya
+// klarifikasi, bukan meminta maaf.
 func TestExtractAnswerFlag(t *testing.T) {
 	cases := []struct {
 		name     string
 		input    string
 		wantText string
-		wantYes  bool
+		wantFlag string
 	}{
 		{
 			name:     "flag yes di akhir",
 			input:    "Klaim diajukan maksimal 14 hari kerja.\n\n[[FLAG: yes]]",
 			wantText: "Klaim diajukan maksimal 14 hari kerja.",
-			wantYes:  true,
+			wantFlag: "yes",
 		},
 		{
 			name:     "flag no di akhir",
 			input:    "Mohon maaf, saya tidak yakin karena informasi mengenai pesangon tidak terdapat dalam konteks yang diberikan.\n[[FLAG: no]]",
 			wantText: "Mohon maaf, saya tidak yakin karena informasi mengenai pesangon tidak terdapat dalam konteks yang diberikan.",
-			wantYes:  false,
+			wantFlag: "no",
+		},
+		{
+			name:     "flag ask di akhir (pertanyaan klarifikasi)",
+			input:    "Maksudnya cuti tahunan atau cuti besar? Mohon diperjelas ya.\n[[FLAG: ask]]",
+			wantText: "Maksudnya cuti tahunan atau cuti besar? Mohon diperjelas ya.",
+			wantFlag: "ask",
 		},
 		{
 			name:     "flag kapital dan spasi longgar",
 			input:    "Jawaban.\n  [[FLAG:   YES ]]  ",
 			wantText: "Jawaban.",
-			wantYes:  true,
+			wantFlag: "yes",
 		},
 		{
 			name:     "tanpa flag dianggap terjawab",
 			input:    "Jawaban biasa tanpa marker.",
 			wantText: "Jawaban biasa tanpa marker.",
-			wantYes:  true,
+			wantFlag: "yes",
 		},
 		{
 			name:     "flag terakhir yang dipakai",
 			input:    "Baris.\n[[FLAG: yes]]\nPenutup.\n[[FLAG: no]]",
 			wantText: "Baris.\n\nPenutup.",
-			wantYes:  false,
+			wantFlag: "no",
 		},
 		{
 			name:     "flag inline di tengah kalimat tetap dibersihkan",
 			input:    "Cuti tahunan 12 hari [[FLAG: yes]] setelah 12 bulan kerja.",
 			wantText: "Cuti tahunan 12 hari setelah 12 bulan kerja.",
-			wantYes:  true,
+			wantFlag: "yes",
 		},
 		{
-			name:     "flag inline no di tengah kalimat",
-			input:    "Mohon maaf [[FLAG: no]] informasi tidak tersedia.",
-			wantText: "Mohon maaf informasi tidak tersedia.",
-			wantYes:  false,
+			name:     "flag inline ask di tengah kalimat",
+			input:    "Maksudnya [[FLAG: ask]] cuti tahunan atau cuti besar?",
+			wantText: "Maksudnya cuti tahunan atau cuti besar?",
+			wantFlag: "ask",
 		},
 		{
 			name:     "teks hanya flag",
 			input:    "[[FLAG: no]]",
 			wantText: "",
-			wantYes:  false,
+			wantFlag: "no",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotText, gotYes := extractAnswerFlag(tc.input)
+			gotText, gotFlag := extractAnswerFlag(tc.input)
 			if gotText != tc.wantText {
 				t.Errorf("teks = %q, ingin %q", gotText, tc.wantText)
 			}
-			if gotYes != tc.wantYes {
-				t.Errorf("terjawab = %v, ingin %v", gotYes, tc.wantYes)
+			if gotFlag != tc.wantFlag {
+				t.Errorf("flag = %q, ingin %q", gotFlag, tc.wantFlag)
 			}
 		})
 	}
 }
 
-// DROID.md fix-list terbaru (flag sitasi url): "apabila user tidak meminta
-// sitasi/dokumen yang terkait maka url sitasi tidak tampil, namun jika
-// meminta maka url tampil". extractSitasiURLFlag membuang markernya dan
-// melaporkan hadir/tidaknya; stripCitationURLs mengosongkan url sitasi
-// ketika flag tidak hadir (metadata sitasi tetap tampil).
-func TestExtractSitasiURLFlag(t *testing.T) {
+// DROID.md fix-list terbaru (flag sitasi): "apabila user tidak meminta
+// sitasi/dokumen yang terkait maka sitasi tidak tampil, namun jika
+// sebaliknya maka sitasi muncul (dan sekarang sitasi ... berbentuk narasi
+// seperti 'Menurut...' ... & takeout flag sitasi url)". extractSitasiFlag
+// membuang markernya dan melaporkan hadir/tidaknya — hadir hanya bila
+// pengguna meminta sitasi/dokumen/sumber.
+func TestExtractSitasiFlag(t *testing.T) {
 	cases := []struct {
 		name     string
 		input    string
@@ -111,8 +120,8 @@ func TestExtractSitasiURLFlag(t *testing.T) {
 	}{
 		{
 			name:     "flag di baris terakhir",
-			input:    "Cuti tahunan 12 hari kerja.\n[[FLAG: sitasi_url]]",
-			wantText: "Cuti tahunan 12 hari kerja.",
+			input:    "Menurut Panduan Cuti, cuti tahunan 12 hari kerja.\n[[FLAG: sitasi]]",
+			wantText: "Menurut Panduan Cuti, cuti tahunan 12 hari kerja.",
 			wantFlag: true,
 		},
 		{
@@ -122,28 +131,26 @@ func TestExtractSitasiURLFlag(t *testing.T) {
 			wantFlag: false,
 		},
 		{
-			// Marker terjawab BUKAN tanggung jawab fungsi ini (dibersihkan
-			// extractAnswerFlag) — di sini hanya marker sitasi_url yang hilang.
 			name:     "bersama flag terjawab",
-			input:    "Jawaban.\n[[FLAG: yes]]\n[[FLAG: sitasi_url]]",
+			input:    "Jawaban.\n[[FLAG: yes]]\n[[FLAG: sitasi]]",
 			wantText: "Jawaban.\n[[FLAG: yes]]",
 			wantFlag: true,
 		},
 		{
 			name:     "kapital dan spasi longgar",
-			input:    "Jawaban.\n  [[FLAG:   SITASI_URL ]]  ",
+			input:    "Jawaban.\n  [[FLAG:   SITASI ]]  ",
 			wantText: "Jawaban.",
 			wantFlag: true,
 		},
 		{
 			name:     "marker inline di tengah kalimat tetap dibersihkan",
-			input:    "Silakan cek [[FLAG: sitasi_url]] dokumen berikut.",
+			input:    "Silakan cek [[FLAG: sitasi]] dokumen berikut.",
 			wantText: "Silakan cek dokumen berikut.",
 			wantFlag: true,
 		},
 		{
 			name:     "teks hanya flag",
-			input:    "[[FLAG: sitasi_url]]",
+			input:    "[[FLAG: sitasi]]",
 			wantText: "",
 			wantFlag: true,
 		},
@@ -151,42 +158,29 @@ func TestExtractSitasiURLFlag(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotText, gotFlag := extractSitasiURLFlag(tc.input)
+			gotText, gotFlag := extractSitasiFlag(tc.input)
 			if gotText != tc.wantText {
 				t.Errorf("teks = %q, ingin %q", gotText, tc.wantText)
 			}
 			if gotFlag != tc.wantFlag {
-				t.Errorf("flag sitasi url = %v, ingin %v", gotFlag, tc.wantFlag)
+				t.Errorf("flag sitasi = %v, ingin %v", gotFlag, tc.wantFlag)
 			}
 		})
 	}
 
-	// Ekstraksi dua tahap (yes/no dulu, sitasi_url kemudian) harus
-	// menghasilkan teks bersih yang sama dengan urutan sebaliknya.
-	raw := "Jawaban.\n[[FLAG: yes]]\n[[FLAG: sitasi_url]]"
-	text, answered := extractAnswerFlag(raw)
-	text, wantsURL := extractSitasiURLFlag(text)
-	if text != "Jawaban." || !answered || !wantsURL {
-		t.Errorf("ekstraksi dua tahap = (%q, %v, %v), ingin (%q, true, true)", text, answered, wantsURL, "Jawaban.")
+	// Ekstraksi dua tahap (yes/no/ask dulu, sitasi kemudian) menghasilkan
+	// teks bersih; marker sitasi_url warisan (run sebelumnya, kini
+	// di-takeout) TIDAK dikenali sebagai flag sitasi dan tidak boleh
+	// lolos begitu saja ke tampilan.
+	raw := "Jawaban.\n[[FLAG: ask]]\n[[FLAG: sitasi]]"
+	text, flag := extractAnswerFlag(raw)
+	text, wantsSitasi := extractSitasiFlag(text)
+	if text != "Jawaban." || flag != "ask" || !wantsSitasi {
+		t.Errorf("ekstraksi dua tahap = (%q, %q, %v), ingin (%q, %q, true)", text, flag, wantsSitasi, "Jawaban.", "ask")
 	}
-}
-
-// DROID.md fix-list terbaru (flag sitasi url): tanpa flag, sitasi jawaban
-// segar kehilangan url unduhannya (cache ikut menyimpan versi tanpa url);
-// metadatanya tetap utuh.
-func TestStripCitationURLs(t *testing.T) {
-	citations := []CitationData{
-		{DocumentTitle: "Panduan Cuti", URL: "https://minio.example/bucket/a.pdf?X-Amz-Signature=x"},
-		{DocumentTitle: "Panduan Lembur", URL: "https://res.cloudinary.com/demo/raw/upload/a.pdf"},
-	}
-	stripped := stripCitationURLs(citations)
-	for i, citation := range stripped {
-		if citation.URL != "" {
-			t.Errorf("sitasi %d: url harus kosong, dapat %q", i, citation.URL)
-		}
-		if citation.DocumentTitle == "" {
-			t.Errorf("sitasi %d: metadata judul tidak boleh ikut terhapus", i)
-		}
+	legacy, legacyFlag := extractSitasiFlag("Jawaban.\n[[FLAG: sitasi_url]]")
+	if legacyFlag {
+		t.Errorf("marker warisan sitasi_url tidak boleh dihitung sebagai flag sitasi, got %q", legacy)
 	}
 }
 
@@ -217,11 +211,23 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		if !strings.Contains(instruction, "[[FLAG: yes]]") || !strings.Contains(instruction, "[[FLAG: no]]") {
 			t.Errorf("%s: instruksi harus memuat flag terjawab [[FLAG: yes|no]]", name)
 		}
-		// DROID.md fix-list terbaru (flag sitasi url): both instructions must
-		// teach the optional [[FLAG: sitasi_url]] marker — emitted only when
-		// the user asks for the document/source/link.
-		if !strings.Contains(instruction, "[[FLAG: sitasi_url]]") {
-			t.Errorf("%s: instruksi harus memuat flag sitasi url [[FLAG: sitasi_url]]", name)
+		// DROID.md fix-list terbaru (flag ask): kurang yakin karena
+		// pertanyaan kurang jelas namun masih dalam konteks → bot bertanya
+		// klarifikasi, bukan meminta maaf.
+		if !strings.Contains(instruction, "[[FLAG: ask]]") {
+			t.Errorf("%s: instruksi harus memuat flag ask [[FLAG: ask]]", name)
+		}
+		// DROID.md fix-list terbaru (flag sitasi): emit only when the user
+		// asks for the citation/document/source, and narrate sources
+		// ("Menurut ..."); the former sitasi_url flag was taken out.
+		if !strings.Contains(instruction, "[[FLAG: sitasi]]") {
+			t.Errorf("%s: instruksi harus memuat flag sitasi [[FLAG: sitasi]]", name)
+		}
+		if strings.Contains(instruction, "[[FLAG: sitasi_url]]") {
+			t.Errorf("%s: flag sitasi_url sudah di-takeout oleh fix-list terbaru", name)
+		}
+		if !strings.Contains(instruction, "Menurut") {
+			t.Errorf("%s: instruksi harus mengajarkan atribusi sumber naratif (Menurut ...)", name)
 		}
 		// DROID.md fix-list: "di-bold untuk kata-kata penting (pakai format
 		// [**bold**] tanpa kurung kotak)" — both answer instructions must
