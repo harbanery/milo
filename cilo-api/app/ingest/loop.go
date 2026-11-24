@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 
@@ -31,8 +32,13 @@ const (
 // It returns when ctx is canceled; the current job always runs to completion
 // first, so callers can wait for a clean stop.
 func RunLoop(ctx context.Context, rdb *redis.Client, svc *Service, log *logrus.Logger) {
-	log.Infof("ingest worker loop started (queue %s)", queueKey)
-	defer log.Info("ingest worker loop stopped")
+	// DROID.md fix-list (logger logrus #3): worker logs follow the chat
+	// format too — module "INGEST WORKER", one session id per job, "request"
+	// when a job starts, "response" when it ends (Info success / Warn
+	// degraded-but-continuing / Error failed).
+	loopSession := helper.GenerateSessionID()
+	log.WithFields(helper.LogFields(loopSession, "INGEST WORKER", "request", fiber.Map{"step": "loop", "queue": queueKey})).Info("")
+	defer log.WithFields(helper.LogFields(loopSession, "INGEST WORKER", "response", fiber.Map{"step": "loop", "status": "stopped"})).Info("")
 
 	// Telemetry publisher (docs/backend_worker_telemetry_spec.md §3.1): a
 	// 5s ticker refreshes BOTH the legacy heartbeat key and the per-instance
@@ -54,7 +60,9 @@ func RunLoop(ctx context.Context, rdb *redis.Client, svc *Service, log *logrus.L
 			case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 				return
 			default:
-				log.Errorf("brpop %s: %v", queueKey, err)
+				// Failed-and-stopped-for-now: the loop backs off and retries,
+				// so Warn would understate it — Error with a retry note.
+				log.WithFields(helper.LogFields(loopSession, "INGEST WORKER", "response", fiber.Map{"step": "brpop " + queueKey, "error": err.Error(), "note": "retrying in 2s"})).Error("")
 				if !sleepCtx(ctx, 2*time.Second) {
 					return
 				}
@@ -67,14 +75,14 @@ func RunLoop(ctx context.Context, rdb *redis.Client, svc *Service, log *logrus.L
 
 		var job Job
 		if err := json.Unmarshal([]byte(result[1]), &job); err != nil {
-			log.Errorf("discarding malformed job %q: %v", result[1], err)
+			log.WithFields(helper.LogFields(helper.GenerateSessionID(), "INGEST WORKER", "response", fiber.Map{"step": "parse job", "payload": result[1], "error": err.Error(), "result": "discarded"})).Error("")
 			svc.RecordFailure()
 			continue
 		}
 		// Document jobs carry document_id; FAQ embedding jobs (pushed by the
 		// fullstack cilo-admin) carry faq_id instead.
 		if job.DocumentID == "" && job.FaqID == "" {
-			log.Errorf("discarding job without document_id/faq_id: %q", result[1])
+			log.WithFields(helper.LogFields(helper.GenerateSessionID(), "INGEST WORKER", "response", fiber.Map{"step": "parse job", "payload": result[1], "error": "job without document_id/faq_id", "result": "discarded"})).Error("")
 			svc.RecordFailure()
 			continue
 		}
@@ -83,22 +91,29 @@ func RunLoop(ctx context.Context, rdb *redis.Client, svc *Service, log *logrus.L
 		if jobName == "" {
 			jobName = "faq:" + job.FaqID
 		}
-		log.Infof("ingest job start: target=%s action=%s", jobName, job.Action)
+		jobSession := helper.GenerateSessionID()
+		jobModule := "INGEST WORKER - PROCESS JOB"
+		log.WithFields(helper.LogFields(jobSession, jobModule, "request", fiber.Map{"target": jobName, "action": job.Action})).Info("")
 		// The job runs with its own timeout so a shutdown signal never aborts
 		// an in-flight job (graceful shutdown waits for it to finish).
 		jobCtx, cancel := context.WithTimeout(context.Background(), jobHardTimeout)
 		jobErr := svc.Process(jobCtx, job)
 		cancel()
-		log.Infof("ingest job end: target=%s action=%s", jobName, job.Action)
+		if jobErr != nil {
+			log.WithFields(helper.LogFields(jobSession, jobModule, "response", fiber.Map{"target": jobName, "action": job.Action, "status": "failed", "error": jobErr.Error()})).Error("")
+		} else {
+			log.WithFields(helper.LogFields(jobSession, jobModule, "response", fiber.Map{"target": jobName, "action": job.Action, "status": "success"})).Info("")
+		}
 
 		// Knowledge changed: bump kb_version and drop the cached answers so
 		// the next question is answered from the fresh knowledge base
 		// (DROID.md §2B "versi pengetahuan naik, cache lama digugurkan").
 		if jobErr == nil {
 			if version, err := helper.BumpKBVersion(ctx, rdb); err != nil {
-				log.Warnf("kb_version bump failed (answers stay cached until TTL): %v", err)
+				// Degraded-but-continuing: answers stay cached until TTL.
+				log.WithFields(helper.LogFields(jobSession, jobModule, "response", fiber.Map{"step": "kb_version bump", "error": err.Error(), "note": "answers stay cached until TTL"})).Warn("")
 			} else {
-				log.Infof("kb_version bumped to %d, cached answers dropped", version)
+				log.WithFields(helper.LogFields(jobSession, jobModule, "response", fiber.Map{"step": "kb_version bump", "kb_version": version, "note": "cached answers dropped"})).Info("")
 			}
 		}
 	}

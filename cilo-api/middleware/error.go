@@ -30,7 +30,13 @@ func NewErrorHandler(log *logrus.Logger) fiber.ErrorHandler {
 				message = http.StatusText(code)
 			}
 		} else {
-			log.Errorf("unhandled error on %s %s: %v", c.Method(), c.Path(), err)
+			// DROID.md fix-list (logger logrus #3): unhandled errors follow
+			// the chat log format — a failed response, so Error (not Warn).
+			log.WithFields(helper.LogFields(helper.GenerateSessionID(), "ERROR MIDDLEWARE", "response", fiber.Map{
+				"method": c.Method(),
+				"path":   c.Path(),
+				"error":  err.Error(),
+			})).Error("")
 		}
 
 		return helper.Fail(c, code, message)

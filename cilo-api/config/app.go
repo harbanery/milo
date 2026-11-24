@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
@@ -42,6 +41,13 @@ type BootstrapConfig struct {
 // the chat/RAG API, the portal/mobile endpoints, SSO, and the ingest worker
 // (which now also embeds FAQ rows pushed by the admin app).
 func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
+	// DROID.md fix-list (logger logrus #3): every bootstrap step logs in the
+	// chat format — starting counts as "request", each outcome as "response"
+	// (Info success / Warn degraded-but-continuing).
+	bootSession := helper.GenerateSessionID()
+	bootModule := "BOOTSTRAP"
+	config.Log.WithFields(helper.LogFields(bootSession, bootModule, "request", fiber.Map{"step": "bootstrap"})).Info("")
+
 	config.App.Use(middleware.NewRecoverMiddleware())
 	config.App.Use(middleware.NewCORSMiddleware(config.Config))
 	// DROID.md fix-list: settings di-cache ke Redis dan disuntikkan ke
@@ -63,9 +69,9 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 		config.Config.GetString("minio_region"),
 	)
 	if err != nil {
-		fmt.Printf("storage disabled: %v\n", err)
+		config.Log.WithFields(helper.LogFields(bootSession, bootModule, "response", fiber.Map{"step": "storage", "error": err.Error()})).Warn("")
 	} else {
-		fmt.Printf("file storage provider: %s\n", storage.Provider())
+		config.Log.WithFields(helper.LogFields(bootSession, bootModule, "response", fiber.Map{"step": "storage", "provider": storage.Provider()})).Info("")
 	}
 
 	// Gemini client for chat RAG. Two LLMs (DROID.md): LLM-1 generative
@@ -80,10 +86,10 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 		config.Config.GetString("gemini_base_url"),
 	)
 	if config.Config.GetString("gemini_api_key") == "" {
-		fmt.Println("GEMINI_API_KEY is empty: chat answers will be limited to the fallback flow")
+		config.Log.WithFields(helper.LogFields(bootSession, bootModule, "response", fiber.Map{"step": "gemini", "warning": "GEMINI_API_KEY is empty: chat answers will be limited to the fallback flow"})).Warn("")
 	}
 	if config.Config.GetString("gemini_embedding_api_key") == "" {
-		fmt.Println("GEMINI_EMBEDDING_API_KEY is empty: LLM-2 (embedding) reuses GEMINI_API_KEY")
+		config.Log.WithFields(helper.LogFields(bootSession, bootModule, "response", fiber.Map{"step": "gemini", "note": "GEMINI_EMBEDDING_API_KEY is empty: LLM-2 (embedding) reuses GEMINI_API_KEY"})).Info("")
 	}
 
 	// Shared repositories.
@@ -93,7 +99,9 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 	// Refresh the Redis settings snapshot at boot so the cache always
 	// mirrors the DB (a stale cache could survive a DB reset otherwise).
 	if err := helper.StoreSystemSettingsCache(context.Background(), config.Redis, middleware.LoadAppSettingsFromDB(config.DB, config.Log)); err != nil {
-		fmt.Printf("failed to refresh settings cache: %v\n", err)
+		config.Log.WithFields(helper.LogFields(bootSession, bootModule, "response", fiber.Map{"step": "settings cache", "error": err.Error()})).Warn("")
+	} else {
+		config.Log.WithFields(helper.LogFields(bootSession, bootModule, "response", fiber.Map{"step": "settings cache", "status": "refreshed"})).Info("")
 	}
 
 	// Audit recorder is still used by the portal-facing master modules
@@ -152,7 +160,7 @@ func Bootstrap(config *BootstrapConfig) (stopIngestWorker func()) {
 		// crash never come back). Runs once, after the queue loop is up.
 		go ingest.ProcessPending(ingestService, config.DB, config.Redis, config.Log)
 	} else {
-		fmt.Println("ingest worker disabled (INGEST_WORKER_ENABLED=false)")
+		config.Log.WithFields(helper.LogFields(bootSession, bootModule, "response", fiber.Map{"step": "ingest worker", "status": "disabled (INGEST_WORKER_ENABLED=false)"})).Info("")
 		close(workerDone)
 	}
 	stopIngestWorker = func() {

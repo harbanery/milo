@@ -26,7 +26,7 @@ func NewSettingMiddleware(db *gorm.DB, rdb *redis.Client, log *logrus.Logger) fi
 		settings := LoadAppSettingsFromDB(db, log)
 		// Best-effort repopulate; a Redis hiccup must never fail requests.
 		if err := helper.StoreSystemSettingsCache(c.Context(), rdb, settings); err != nil {
-			log.WithFields(helper.LogFields(helper.GenerateSessionID(), "SETTING MIDDLEWARE", "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
+			log.WithFields(helper.LogFields(helper.GenerateSessionID(), "SETTING MIDDLEWARE", "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		}
 		c.Locals(helper.SettingsLocalKey, settings)
 		return c.Next()

@@ -304,7 +304,7 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 
 	requester, err := u.resolveRequester(c)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
 	}
 
@@ -684,17 +684,17 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 	requester, err := u.resolveRequester(c)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
 	}
 
 	message, conversationID, image, err := u.parseChatRequest(c)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Error("")
 		return err
 	}
 	if message == "" && image == nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan tidak boleh kosong"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan tidak boleh kosong"))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
 	}
 	// Konten pesan pengguna masuk log agar alur RAG bisa diaudit; gambar
@@ -717,7 +717,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 	conversation, err := u.resolveConversation(requester, conversationID, message)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return err
 	}
 
@@ -3169,7 +3169,7 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 
 	requester, err := u.resolveRequester(c)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
 	}
 
@@ -3337,13 +3337,13 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 
 	requester, err := u.resolveRequester(c)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
 	}
 
 	conversationID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID percakapan tidak valid"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID percakapan tidak valid"))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID percakapan tidak valid")
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
@@ -3354,7 +3354,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 
 	conversation, err := u.Repo.FindConversationByID(conversationID)
 	if err != nil || conversation.NIK != requester.NIK {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Error("")
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
 
@@ -3368,12 +3368,12 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	if cursor := strings.TrimSpace(c.Query("last_message_id")); cursor != "" {
 		anchorID, err := strconv.ParseInt(cursor, 10, 64)
 		if err != nil {
-			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "last_message_id tidak valid"))).Warn("")
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "last_message_id tidak valid"))).Error("")
 			return fiber.NewError(fiber.StatusBadRequest, "last_message_id tidak valid")
 		}
 		anchor, err := u.Repo.FindMessageByID(anchorID)
 		if err != nil || anchor.ConversationID != conversationID {
-			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan acuan last_message_id tidak ditemukan"))).Warn("")
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan acuan last_message_id tidak ditemukan"))).Error("")
 			return fiber.NewError(fiber.StatusBadRequest, "Pesan acuan last_message_id tidak ditemukan pada percakapan ini")
 		}
 		messages, err = u.Repo.ListMessagesBefore(conversationID, anchor.CreatedAt, anchor.ID, detailWindow)
@@ -3553,13 +3553,13 @@ func (u *chatUseCase) DeleteConversation(c *fiber.Ctx) error {
 
 	requester, err := u.resolveRequester(c)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
 	}
 
 	conversationID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID percakapan tidak valid"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "ID percakapan tidak valid"))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "ID percakapan tidak valid")
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
@@ -3569,7 +3569,7 @@ func (u *chatUseCase) DeleteConversation(c *fiber.Ctx) error {
 
 	conversation, err := u.Repo.FindConversationByID(conversationID)
 	if err != nil || conversation.NIK != requester.NIK {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Error("")
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
 
@@ -3594,24 +3594,24 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 
 	requester, err := u.resolveRequester(c)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
 	}
 
 	request := new(FeedbackRequest)
 	if err := c.BodyParser(request); err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
 	if err := u.Validate.Struct(request); err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
 	}
 	// DROID.md fix-list: rating is a BOOLEAN — true = puas, false = tidak
 	// puas (never a string enum). The required validator already rejects a
 	// missing field; this keeps the error copy explicit.
 	if request.Rating == nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Rating wajib boolean: true (puas) atau false (tidak puas)"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Rating wajib boolean: true (puas) atau false (tidak puas)"))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "Rating wajib boolean: true (puas) atau false (tidak puas)")
 	}
 	rating := *request.Rating
@@ -3623,17 +3623,17 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 
 	messageID, err := strconv.ParseInt(strings.TrimSpace(request.MessageID), 10, 64)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "message_id tidak valid"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "message_id tidak valid"))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "message_id tidak valid")
 	}
 
 	message, err := u.Repo.FindMessageByID(messageID)
 	if err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusNotFound, err))).Error("")
 		return fiber.NewError(fiber.StatusNotFound, "Pesan tidak ditemukan")
 	}
 	if message.Sender != entity.SenderBot {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Hanya jawaban asisten yang boleh dinilai"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Hanya jawaban asisten yang boleh dinilai"))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "Hanya jawaban asisten yang boleh dinilai")
 	}
 	// DROID.md fix-list terbaru ("untuk feedback, jika baik terjawab maupun
@@ -3642,7 +3642,7 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 	// ketidakpuasan atas fallback justru berguna bagi tim HR.
 	conversation, err := u.Repo.FindConversationByID(message.ConversationID)
 	if err != nil || conversation.NIK != requester.NIK {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusNotFound, "Percakapan tidak ditemukan"))).Error("")
 		return fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 	}
 
@@ -3685,22 +3685,22 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 	module := "RETRIEVAL PREVIEW"
 
 	if _, err := u.resolveRequester(c); err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
 	}
 
 	request := new(RetrievalPreviewRequest)
 	if err := c.BodyParser(request); err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
 	if err := u.Validate.Struct(request); err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, helper.ValidationError(err))
 	}
 	message := strings.TrimSpace(request.Message)
 	if message == "" {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan tidak boleh kosong"))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan tidak boleh kosong"))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"message": message})).Info("")

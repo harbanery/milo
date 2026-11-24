@@ -12,8 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
+
+	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
 // WorkerNodeTelemetry is the per-instance payload published to the Redis key
@@ -219,19 +222,22 @@ func (t *NodeTelemetry) RunPublisher(ctx context.Context, rdb *redis.Client, log
 }
 
 func (t *NodeTelemetry) publish(ctx context.Context, rdb *redis.Client, log *logrus.Logger) {
+	// DROID.md fix-list (logger logrus #3): telemetry publishes follow the
+	// chat format too; they are degraded-but-continuing (the next tick
+	// retries), so failures stay Debug/Warn rather than Error.
 	now := time.Now().UTC()
 	payload, err := json.Marshal(t.snapshot(now))
 	if err != nil {
-		log.Debugf("worker telemetry marshal: %v", err)
+		log.WithFields(helper.LogFields(helper.GenerateSessionID(), "INGEST WORKER - TELEMETRY", "response", fiber.Map{"step": "marshal", "error": err.Error(), "note": "next tick retries"})).Debug("")
 		return
 	}
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	if err := rdb.Set(pctx, telemetryKeyPrefix+t.instanceID, payload, telemetryTTL).Err(); err != nil {
-		log.Debugf("worker telemetry publish: %v", err)
+		log.WithFields(helper.LogFields(helper.GenerateSessionID(), "INGEST WORKER - TELEMETRY", "response", fiber.Map{"step": "publish node telemetry", "instance": t.instanceID, "error": err.Error(), "note": "next tick retries"})).Debug("")
 	}
 	// Legacy liveness key (spec §2C backward compatibility) — same ticker.
 	if err := rdb.Set(pctx, heartbeatKey, now.Format(time.RFC3339Nano), heartbeatTTL).Err(); err != nil {
-		log.Debugf("worker heartbeat: %v", err)
+		log.WithFields(helper.LogFields(helper.GenerateSessionID(), "INGEST WORKER - TELEMETRY", "response", fiber.Map{"step": "publish heartbeat", "error": err.Error(), "note": "next tick retries"})).Debug("")
 	}
 }

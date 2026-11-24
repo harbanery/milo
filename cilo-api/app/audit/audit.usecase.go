@@ -145,7 +145,7 @@ func (u *auditUseCase) List(c *fiber.Ctx) error {
 	if start := c.Query("start"); start != "" {
 		parsed, ok := parseTimeParam(start)
 		if !ok {
-			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Parameter start tidak valid"))).Warn("")
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Parameter start tidak valid"))).Error("")
 			return fiber.NewError(fiber.StatusBadRequest, "Parameter start tidak valid (gunakan YYYY-MM-DD atau RFC3339)")
 		}
 		filter.StartTime = parsed
@@ -153,7 +153,7 @@ func (u *auditUseCase) List(c *fiber.Ctx) error {
 	if end := c.Query("end"); end != "" {
 		parsed, ok := parseTimeParam(end)
 		if !ok {
-			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Parameter end tidak valid"))).Warn("")
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Parameter end tidak valid"))).Error("")
 			return fiber.NewError(fiber.StatusBadRequest, "Parameter end tidak valid (gunakan YYYY-MM-DD atau RFC3339)")
 		}
 		if len(end) == len("2006-01-02") {

@@ -41,9 +41,24 @@ func FailLog(code int, message string) ResponseMessageLog {
 // logrus chains fields through WithFields instead of .Str(...).
 //
 // Action is "request" when a usecase starts processing input and "response"
-// when it produces output: log Info for success, Error for 5xx failures, and
-// Warn for 4xx business rejections. Content carries the request/response
-// payload, or MessageLog/FailLog for error responses.
+// when it produces output. Content carries the request/response payload, or
+// MessageLog/FailLog for error responses.
+//
+// Level rules (DROID.md fix-list "logger logrus" #3 — they apply to EVERY
+// structured log, including config/bootstrap, middleware, helpers, and the
+// ingest worker):
+//   - Info    = success: the response (or step) completed.
+//   - Error   = failed: the response did not succeed and the flow STOPS
+//     (4xx business rejections and 5xx failures alike — a rejected request
+//     is a failed request, never a warning).
+//   - Warn    = degraded but continuing: the step did not fully succeed yet
+//     the flow keeps going (e.g. embedding failed so the search falls back
+//     to keyword matching; quick-chat chips failed to load so the answer
+//     ships without them).
+//   - Debug   = verbose progress detail not needed in normal operation.
+//
+// Starting/boot steps count as "request" (DROID.md: "starting juga termasuk
+// request") and their completion as "response".
 func LogFields(sessionID, module, action string, content any) logrus.Fields {
 	return logrus.Fields{
 		"session_id": sessionID,

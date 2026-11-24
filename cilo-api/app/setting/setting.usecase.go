@@ -79,7 +79,7 @@ func (u *settingUseCase) Update(c *fiber.Ctx) error {
 
 	request := new(UpdateSettingsRequest)
 	if err := c.BodyParser(request); err != nil {
-		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Warn("")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "Body permintaan tidak valid")
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", request)).Info("")
@@ -92,21 +92,21 @@ func (u *settingUseCase) Update(c *fiber.Ctx) error {
 
 	if request.Threshold != nil {
 		if *request.Threshold < 0 || *request.Threshold > 100 {
-			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Threshold harus antara 0 dan 100"))).Warn("")
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Threshold harus antara 0 dan 100"))).Error("")
 			return fiber.NewError(fiber.StatusBadRequest, "Threshold harus antara 0 dan 100")
 		}
 		setting.Threshold = *request.Threshold
 	}
 	if request.TimeoutSeconds != nil {
 		if *request.TimeoutSeconds < 1 || *request.TimeoutSeconds > 300 {
-			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Timeout harus antara 1 dan 300 detik"))).Warn("")
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Timeout harus antara 1 dan 300 detik"))).Error("")
 			return fiber.NewError(fiber.StatusBadRequest, "Timeout harus antara 1 dan 300 detik")
 		}
 		setting.TimeoutSeconds = *request.TimeoutSeconds
 	}
 	if request.PageSize != nil {
 		if *request.PageSize < 1 || *request.PageSize > 100 {
-			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Page size harus antara 1 dan 100"))).Warn("")
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Page size harus antara 1 dan 100"))).Error("")
 			return fiber.NewError(fiber.StatusBadRequest, "Page size harus antara 1 dan 100")
 		}
 		setting.PageSize = *request.PageSize
@@ -140,7 +140,7 @@ func (u *settingUseCase) Update(c *fiber.Ctx) error {
 			TimeoutSeconds: data.TimeoutSeconds,
 			PageSize:       data.PageSize,
 		}); err != nil {
-			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Warn("")
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		}
 	}
 

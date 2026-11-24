@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/pgvector/pgvector-go"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
@@ -26,6 +27,15 @@ import (
 	"github.com/cilo-chatbot/cilo-api/entity"
 	"github.com/cilo-chatbot/cilo-api/helper"
 )
+
+// stepLog emits one ingest-service step log in the standard chat format
+// (DROID.md fix-list "logger logrus" #3). module names the pipeline step
+// with its parent ("INGEST WORKER - ..."); action is "response" for step
+// outcomes and "request" for step starts — the caller picks the level
+// (Info success / Warn degraded-but-continuing / Error failed).
+func (s *Service) stepLog(module, action string, content fiber.Map) *logrus.Entry {
+	return s.log.WithFields(helper.LogFields(helper.GenerateSessionID(), module, action, content))
+}
 
 // Job is the payload pushed to the Redis list `chatbot:worker:ingest` (by cilo-admin,
 // fullstack since DROID.md): {"document_id":"<bigint>","action":"ingest"|"reindex"|"delete"}
@@ -118,28 +128,28 @@ func (s *Service) Process(ctx context.Context, job Job) error {
 	case "delete":
 		if err := s.processDelete(ctx, job); err != nil {
 			s.recordFailure(err)
-			s.log.Errorf("job failed: document=%s action=delete: %v", job.DocumentID, err)
+			s.stepLog("INGEST WORKER - PROCESS JOB", "response", fiber.Map{"target": job.DocumentID, "action": "delete", "status": "failed", "error": err.Error()}).Error("")
 			return err
 		}
 		s.recordSuccess()
 	case "ingest", "reindex":
 		if err := s.processIngest(ctx, job); err != nil {
 			s.recordFailure(err)
-			s.log.Errorf("job failed: document=%s action=%s: %v", job.DocumentID, job.Action, err)
+			s.stepLog("INGEST WORKER - PROCESS JOB", "response", fiber.Map{"target": job.DocumentID, "action": job.Action, "status": "failed", "error": err.Error()}).Error("")
 			return err
 		}
 		s.recordSuccess()
 	case "faq_embed":
 		if err := s.processFaqEmbed(ctx, job); err != nil {
 			s.recordFailure(err)
-			s.log.Errorf("job failed: faq=%s action=faq_embed: %v", job.FaqID, err)
+			s.stepLog("INGEST WORKER - PROCESS JOB", "response", fiber.Map{"target": "faq:" + job.FaqID, "action": "faq_embed", "status": "failed", "error": err.Error()}).Error("")
 			return err
 		}
 		s.recordSuccess()
 	default:
-		s.recordFailure(fmt.Errorf("unknown action %q", job.Action))
 		err := fmt.Errorf("unknown action %q", job.Action)
-		s.log.Errorf("job failed: document=%s %v", job.DocumentID, err)
+		s.recordFailure(err)
+		s.stepLog("INGEST WORKER - PROCESS JOB", "response", fiber.Map{"target": job.DocumentID, "action": job.Action, "status": "failed", "error": err.Error()}).Error("")
 		return err
 	}
 	return nil
@@ -182,7 +192,8 @@ func (s *Service) mirrorStats(key string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := s.rdb.Incr(ctx, key).Err(); err != nil {
-		s.log.Warnf("mirror worker stats %s: %v", key, err)
+		// Degraded-but-continuing: the in-memory counter already moved.
+		s.stepLog("INGEST WORKER - MIRROR STATS", "response", fiber.Map{"key": key, "error": err.Error()}).Warn("")
 	}
 }
 
@@ -228,7 +239,7 @@ func (s *Service) processFaqEmbed(ctx context.Context, job Job) error {
 	if err := s.db.WithContext(ctx).Model(&entity.Faq{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 		return fmt.Errorf("save faq embedding: %w", err)
 	}
-	s.log.Infof("faq=%d embedded (%d dims)", id, len(vector))
+	s.stepLog("INGEST WORKER - PROCESS JOB - FAQ EMBED", "response", fiber.Map{"faq_id": id, "status": "embedded", "dims": len(vector)}).Info("")
 	return nil
 }
 
@@ -253,7 +264,8 @@ func (s *Service) touch() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := s.rdb.Set(ctx, "chatbot:worker:last_job_at", now.Format(time.RFC3339Nano), 0).Err(); err != nil {
-		s.log.Warnf("mirror worker last_job_at: %v", err)
+		// Degraded-but-continuing: the in-memory timestamp already moved.
+		s.stepLog("INGEST WORKER - MIRROR STATS", "response", fiber.Map{"key": "chatbot:worker:last_job_at", "error": err.Error()}).Warn("")
 	}
 }
 
@@ -269,7 +281,7 @@ func (s *Service) processDelete(ctx context.Context, job Job) error {
 	if res.Error != nil {
 		return fmt.Errorf("delete chunks: %w", res.Error)
 	}
-	s.log.Infof("document=%d deleted %d chunks", id, res.RowsAffected)
+	s.stepLog("INGEST WORKER - PROCESS JOB - DELETE", "response", fiber.Map{"document_id": id, "status": "chunks deleted", "chunks": res.RowsAffected}).Info("")
 	return nil
 }
 
@@ -288,7 +300,8 @@ func (s *Service) processIngest(ctx context.Context, job Job) error {
 
 	startedAt := time.Now()
 	if err := s.updateJobStatus(ctx, id, entity.IngestRunning, startedAt, nil, ""); err != nil {
-		s.log.Warnf("document=%d could not mark ingest_jobs running: %v", id, err)
+		// Degraded-but-continuing: the ingest itself still proceeds.
+		s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": id, "step": "mark ingest_jobs running", "error": err.Error()}).Warn("")
 	}
 	if err := s.updateStatus(ctx, id, entity.DocumentProcessing); err != nil {
 		return fmt.Errorf("mark processing: %w", err)
@@ -296,7 +309,7 @@ func (s *Service) processIngest(ctx context.Context, job Job) error {
 
 	if err := s.ingestDocument(ctx, &doc); err != nil {
 		if uerr := s.updateStatus(ctx, id, entity.DocumentFailed); uerr != nil {
-			s.log.Errorf("document=%d could not set status=GAGAL: %v", id, uerr)
+			s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": id, "step": "set status GAGAL", "error": uerr.Error(), "note": "ingest already failed; status could not be recorded"}).Error("")
 		}
 		s.updateJobStatus(ctx, id, entity.IngestFailed, startedAt, nil, err.Error())
 		s.notifyIndex(ctx, &doc, false, err)
@@ -330,7 +343,9 @@ func (s *Service) notifyIndex(ctx context.Context, doc *entity.Document, success
 	}
 
 	if err := s.db.WithContext(ctx).Create(notification).Error; err != nil {
-		s.log.Warnf("document=%d could not write %s notification: %v", doc.ID, notification.Type, err)
+		// Degraded-but-continuing: a broken notification must not fail the
+		// ingest job itself.
+		s.stepLog("INGEST WORKER - PROCESS JOB - NOTIFY", "response", fiber.Map{"document_id": doc.ID, "notification_type": notification.Type, "error": err.Error()}).Warn("")
 	}
 }
 
@@ -342,7 +357,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	if err != nil {
 		return fmt.Errorf("download: %w", err)
 	}
-	s.log.Debugf("document=%d downloaded %s (%d bytes)", doc.ID, doc.FileName, len(data))
+	s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": doc.ID, "step": "download", "file": doc.FileName, "bytes": len(data)}).Debug("")
 
 	// 2. Parse by file name extension with mime_type fallback.
 	text, err := s.parseDocument(ctx, doc, data)
@@ -360,7 +375,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	// wrecks both the chunk embeddings and LLM-1's readability. Flowing text
 	// passes through unchanged.
 	text = helper.ReflowText(text)
-	s.log.Debugf("document=%d extracted %d chars of text", doc.ID, len(text))
+	s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": doc.ID, "step": "extract", "chars": len(text)}).Debug("")
 
 	// 3. Chunk (~1200 chars, 150 overlap). DROID.md fix-list: "untuk
 	// document chunking, dapatkan page number, bab, dan pasal karena untuk
@@ -381,7 +396,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 		// LLM-2 membaca prefix ini; kutipan/citation tetap memakai content.
 		embedTexts[i] = chunkEmbedText(doc.Title, chunk.Bab, chunk.Pasal, chunk.Content)
 	}
-	s.log.Infof("document=%d parsed %d chars into %d chunks", doc.ID, len(text), len(chunks))
+	s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": doc.ID, "step": "chunk", "chars": len(text), "chunks": len(chunks)}).Info("")
 
 	// 4. Embed in batches of <=32 (768-dim float32 vectors, LLM-2).
 	embeddings, err := s.gemini.EmbedBatch(ctx, embedTexts)
@@ -426,7 +441,7 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 		return fmt.Errorf("mark active: %w", err)
 	}
 
-	s.log.Infof("document=%d indexed successfully (%d chunks)", doc.ID, len(chunks))
+	s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": doc.ID, "status": "indexed", "chunks": len(chunks)}).Info("")
 	return nil
 }
 
@@ -484,15 +499,17 @@ func (s *Service) downloadDocument(ctx context.Context, doc *entity.Document) ([
 	for _, deliveryType := range []string{"upload", "authenticated"} {
 		signed, signErr := cloudinary.SignedDeliveryURL(publicID, resourceType, deliveryType)
 		if signErr != nil {
-			s.log.Warnf("document=%d signed url (%s/%s) failed: %v", doc.ID, resourceType, deliveryType, signErr)
+			// Degraded-but-continuing: the other delivery type is still
+			// attempted below.
+			s.stepLog("INGEST WORKER - PROCESS JOB - DOWNLOAD", "response", fiber.Map{"document_id": doc.ID, "step": "signed url " + resourceType + "/" + deliveryType, "error": signErr.Error()}).Warn("")
 			continue
 		}
 		data, err = helper.DownloadFile(ctx, signed, helper.MaxDownloadBytes)
 		if err == nil {
-			s.log.Infof("document=%d downloaded via signed %s/%s url", doc.ID, resourceType, deliveryType)
+			s.stepLog("INGEST WORKER - PROCESS JOB - DOWNLOAD", "response", fiber.Map{"document_id": doc.ID, "status": "downloaded via signed url", "resource_type": resourceType, "delivery_type": deliveryType}).Info("")
 			return data, nil
 		}
-		s.log.Warnf("document=%d signed %s/%s download failed: %v", doc.ID, resourceType, deliveryType, err)
+		s.stepLog("INGEST WORKER - PROCESS JOB - DOWNLOAD", "response", fiber.Map{"document_id": doc.ID, "step": "signed " + resourceType + "/" + deliveryType + " download", "error": err.Error()}).Warn("")
 	}
 	return nil, err
 }
@@ -550,9 +567,10 @@ func (s *Service) extractViaVision(ctx context.Context, doc *entity.Document, da
 	}
 
 	if local.Text == "" {
-		s.log.Warnf("document=%d has no extractable text — extracting via Gemini vision (scanned/image pdf, %d bytes)", doc.ID, len(data))
+		// Degraded-but-continuing: the vision pass below recovers the text.
+		s.stepLog("INGEST WORKER - PROCESS JOB - VISION", "response", fiber.Map{"document_id": doc.ID, "step": "vision fallback", "reason": "no extractable text (scanned/image pdf)", "bytes": len(data)}).Warn("")
 	} else {
-		s.log.Warnf("document=%d is a mixed pdf: %d text page(s) kept, %d image page(s) via Gemini vision", doc.ID, local.TotalPages-len(local.EmptyPages), len(local.EmptyPages))
+		s.stepLog("INGEST WORKER - PROCESS JOB - VISION", "response", fiber.Map{"document_id": doc.ID, "step": "vision fallback", "reason": "mixed pdf", "text_pages": local.TotalPages - len(local.EmptyPages), "image_pages": len(local.EmptyPages)}).Warn("")
 	}
 
 	visionCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -571,7 +589,7 @@ func (s *Service) extractViaVision(ctx context.Context, doc *entity.Document, da
 	if length := len(strings.TrimSpace(final)); length < minimalVisionText {
 		return "", fmt.Errorf("vision extraction returned too little text (%d chars) — document stays failed", length)
 	}
-	s.log.Infof("document=%d vision extraction produced %d chars (%d image page(s))", doc.ID, len(final), len(local.EmptyPages))
+	s.stepLog("INGEST WORKER - PROCESS JOB - VISION", "response", fiber.Map{"document_id": doc.ID, "status": "extracted", "chars": len(final), "image_pages": len(local.EmptyPages)}).Info("")
 	return final, nil
 }
 

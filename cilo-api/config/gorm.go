@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 	"gorm.io/driver/postgres"
@@ -20,22 +21,34 @@ import (
 
 var schemaNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
+// dbBootLog emits one database-bootstrap log line in the standard chat
+// format (DROID.md fix-list "logger logrus" #3): "request" marks a starting
+// step, "response" its outcome — the caller picks the level (Info success,
+// Warn degraded-but-continuing, Fatal when the process cannot start).
+func dbBootLog(log *logrus.Logger, sessionID, action string, content any) *logrus.Entry {
+	return log.WithFields(helper.LogFields(sessionID, "DATABASE CONFIG", action, content))
+}
+
 // NewDatabase connects Postgres, migrates the schema, and ensures the core
 // bootstrap rows exist (admin user + system_settings; insert-only). The
 // knowledge-base seed is TAKEN OUT (DROID.md fix-list: "takeout seed-nya
 // tanpa menghapus datanya") — boot never creates or touches knowledge
 // content; the rows already in the database stay as they are.
 func NewDatabase(viper *viper.Viper, log *logrus.Logger) *gorm.DB {
+	// DROID.md fix-list (logger logrus #3): starting counts as "request".
+	sessionID := helper.GenerateSessionID()
+	dbBootLog(log, sessionID, "request", fiber.Map{"step": "connect"}).Info("")
+
 	rawURL := viper.GetString("database_url")
 	if rawURL == "" {
-		log.Fatal("DATABASE_URL is required")
+		dbBootLog(log, sessionID, "response", helper.FailLog(fiber.StatusInternalServerError, "DATABASE_URL is required")).Fatal("")
 	}
 
 	dsn, schema, err := helper.NormalizeDSN(rawURL)
 	if err != nil {
-		log.Fatalf("invalid DATABASE_URL: %v", err)
+		dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 	}
-	fmt.Printf("database schema: %s\n", schema)
+	dbBootLog(log, sessionID, "response", fiber.Map{"step": "dsn", "schema": schema}).Info("")
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		Logger: logger.New(&logrusWriter{Logger: log}, logger.Config{
@@ -47,21 +60,21 @@ func NewDatabase(viper *viper.Viper, log *logrus.Logger) *gorm.DB {
 		}),
 	})
 	if err != nil {
-		log.Fatalf("failed to connect database: %v", err)
+		dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 	}
 
 	sqlDB, err := db.DB()
 	if err != nil {
-		log.Fatalf("failed to access underlying database connection: %v", err)
+		dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 	}
 	sqlDB.SetMaxIdleConns(5)
 	sqlDB.SetMaxOpenConns(20)
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 
-	ensureSchema(db, schema, log)
-	ensureVectorExtension(db, log)
-	migrateSchema(db, log)
-	bootstrapCoreRows(db, viper, log)
+	ensureSchema(db, schema, log, sessionID)
+	ensureVectorExtension(db, log, sessionID)
+	migrateSchema(db, log, sessionID)
+	bootstrapCoreRows(db, viper, log, sessionID)
 
 	return db
 }
@@ -74,25 +87,25 @@ func (l *logrusWriter) Printf(message string, args ...interface{}) {
 	l.Logger.Tracef(message, args...)
 }
 
-func ensureSchema(db *gorm.DB, schema string, log *logrus.Logger) {
+func ensureSchema(db *gorm.DB, schema string, log *logrus.Logger, sessionID string) {
 	if !schemaNamePattern.MatchString(schema) {
-		log.Fatalf("invalid database schema name: %s", schema)
+		dbBootLog(log, sessionID, "response", helper.FailLog(fiber.StatusInternalServerError, "invalid database schema name: "+schema)).Fatal("")
 	}
 	if err := db.Exec(fmt.Sprintf("CREATE SCHEMA IF NOT EXISTS %s", schema)).Error; err != nil {
-		log.Fatalf("failed to create schema %s: %v", schema, err)
+		dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 	}
 }
 
 // ensureVectorExtension installs the pgvector extension. The DROID.md schema
 // stores the embeddings on document_chunks.embedding and faqs.embedding, so the
 // extension is mandatory: without it those tables cannot be created.
-func ensureVectorExtension(db *gorm.DB, log *logrus.Logger) {
+func ensureVectorExtension(db *gorm.DB, log *logrus.Logger, sessionID string) {
 	if err := db.Exec("CREATE EXTENSION IF NOT EXISTS vector").Error; err != nil {
-		fmt.Printf("pgvector extension is not available: %v\n", err)
-		log.Fatal("pgvector is required by the cilo schema (document_chunks.embedding, faqs.embedding). " +
-			"Install it on the database server: Docker -> use image pgvector/pgvector (same Postgres major version); " +
-			"Debian/Ubuntu -> apt-get install postgresql-<major>-pgvector, then restart cilo-api. " +
-			"Verify with: go run ./tools/dbcheck")
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "pgvector", "error": err.Error()}).Warn("")
+		dbBootLog(log, sessionID, "response", helper.FailLog(fiber.StatusInternalServerError, "pgvector is required by the cilo schema (document_chunks.embedding, faqs.embedding). "+
+			"Install it on the database server: Docker -> use image pgvector/pgvector (same Postgres major version); "+
+			"Debian/Ubuntu -> apt-get install postgresql-<major>-pgvector, then restart cilo-api. "+
+			"Verify with: go run ./tools/dbcheck")).Fatal("")
 	}
 }
 
@@ -127,17 +140,18 @@ func schemaColumnExists(db *gorm.DB, table string, column string) bool {
 // is dropped first and recreated (DROID.md explicitly allows resetting the
 // dev database). Detection is idempotent: once the new schema is in place no
 // further drops happen.
-func migrateSchema(db *gorm.DB, log *logrus.Logger) {
+func migrateSchema(db *gorm.DB, log *logrus.Logger, sessionID string) {
+	dbBootLog(log, sessionID, "request", fiber.Map{"step": "migrate"}).Info("")
 	for _, table := range obsoleteTables {
 		if err := db.Migrator().DropTable(table); err != nil {
-			fmt.Printf("failed to drop obsolete table %s: %v\n", table, err)
+			dbBootLog(log, sessionID, "response", fiber.Map{"step": "drop obsolete table " + table, "error": err.Error()}).Warn("")
 		}
 	}
 
 	if needsSchemaReset(db) || hasUUIDIDs(db) {
-		fmt.Println("incompatible cilo schema detected (pre-DROID.md layout / uuid ids): dropping and recreating the tables")
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "schema reset", "reason": "incompatible cilo schema detected (pre-DROID.md layout / uuid ids): dropping and recreating the tables"}).Info("")
 		if err := db.Migrator().DropTable(knownTables()...); err != nil {
-			log.Fatalf("failed to reset cilo schema: %v", err)
+			dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 		}
 	}
 
@@ -153,11 +167,11 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		if err := db.Raw(`SELECT data_type FROM information_schema.columns
 			WHERE table_schema = 'cilo' AND table_name = 'feedbacks' AND column_name = 'rating'`).
 			Scan(&ratingType).Error; err != nil {
-			fmt.Printf("could not inspect feedbacks.rating type: %v\n", err)
+			dbBootLog(log, sessionID, "response", fiber.Map{"step": "inspect feedbacks.rating type", "error": err.Error()}).Warn("")
 		} else if ratingType == "character varying" || ratingType == "varchar" || ratingType == "text" {
 			if err := db.Exec(`ALTER TABLE cilo.feedbacks ALTER COLUMN rating TYPE boolean
 				USING CASE UPPER(btrim(rating)) WHEN 'PUAS' THEN true WHEN 'BERGUNA' THEN true ELSE false END`).Error; err != nil {
-				fmt.Printf("could not convert feedbacks.rating to boolean: %v\n", err)
+				dbBootLog(log, sessionID, "response", fiber.Map{"step": "convert feedbacks.rating to boolean", "error": err.Error()}).Warn("")
 			}
 		}
 	}
@@ -197,14 +211,14 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		if schemaColumnExists(db, step.table, "user_id") && !schemaColumnExists(db, step.table, "nik") {
 			for _, statement := range step.ddl {
 				if err := db.Exec(statement).Error; err != nil {
-					fmt.Printf("could not convert %s user_id -> nik: %v\n", step.table, err)
+					dbBootLog(log, sessionID, "response", fiber.Map{"step": "convert " + step.table + " user_id -> nik", "error": err.Error()}).Warn("")
 					break
 				}
 			}
 		}
 	}
 	if err := db.Exec(`DELETE FROM cilo.users WHERE role = 'EMPLOYEE'`).Error; err != nil {
-		fmt.Printf("could not take EMPLOYEE rows out of cilo.users: %v\n", err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "take EMPLOYEE rows out of cilo.users", "error": err.Error()}).Warn("")
 	}
 
 	// DROID.md fix-list ("untuk nik table users, not null dan unique"):
@@ -215,26 +229,26 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 	if schemaColumnExists(db, "cilo.users", "nik") {
 		if err := db.Exec(`UPDATE cilo.users SET nik = 'admin:' || sso_id
 			WHERE COALESCE(btrim(nik), '') = ''`).Error; err != nil {
-			fmt.Printf("could not backfill empty cilo.users.nik: %v\n", err)
+			dbBootLog(log, sessionID, "response", fiber.Map{"step": "backfill empty cilo.users.nik", "error": err.Error()}).Warn("")
 		}
 		if err := db.Exec(`ALTER TABLE cilo.users ALTER COLUMN nik SET NOT NULL`).Error; err != nil {
-			fmt.Printf("could not set cilo.users.nik NOT NULL: %v\n", err)
+			dbBootLog(log, sessionID, "response", fiber.Map{"step": "set cilo.users.nik NOT NULL", "error": err.Error()}).Warn("")
 		}
 	}
 
 	if err := db.AutoMigrate(targets...); err != nil {
-		log.Fatalf("failed to migrate database: %v", err)
+		dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 	}
 
 	// HNSW cosine indexes for fast semantic search (DROID.md: similarity
 	// search over document_chunks.embedding and faqs.embedding).
 	if err := db.Exec(`CREATE INDEX IF NOT EXISTS document_chunks_embedding_hnsw
 		ON cilo.document_chunks USING hnsw (embedding vector_cosine_ops)`).Error; err != nil {
-		fmt.Printf("could not create document_chunks hnsw index: %v\n", err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "document_chunks hnsw index", "error": err.Error()}).Warn("")
 	}
 	if err := db.Exec(`CREATE INDEX IF NOT EXISTS faqs_embedding_hnsw
 		ON cilo.faqs USING hnsw (embedding vector_cosine_ops)`).Error; err != nil {
-		fmt.Printf("could not create faqs hnsw index: %v\n", err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "faqs hnsw index", "error": err.Error()}).Warn("")
 	}
 
 	// DROID.md fix-list ("untuk feedback, walaupun chat/message sudah
@@ -251,11 +265,11 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		WHERE connamespace = 'cilo'::regnamespace
 		  AND conrelid = 'cilo.feedbacks'::regclass
 		  AND contype = 'f'`).Scan(&dropFeedbackFKs).Error; err != nil {
-		fmt.Printf("could not list feedbacks foreign keys: %v\n", err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "list feedbacks foreign keys", "error": err.Error()}).Warn("")
 	}
 	for _, ddl := range dropFeedbackFKs {
 		if err := db.Exec(ddl).Error; err != nil {
-			fmt.Printf("could not drop feedbacks foreign key: %v\n", err)
+			dbBootLog(log, sessionID, "response", fiber.Map{"step": "drop feedbacks foreign key", "error": err.Error()}).Warn("")
 		}
 	}
 
@@ -272,7 +286,7 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 		"DROP INDEX IF EXISTS cilo.idx_cilo_quick_chats_shortcut",
 	} {
 		if err := db.Exec(legacy).Error; err != nil {
-			fmt.Printf("could not drop legacy unique index: %v\n", err)
+			dbBootLog(log, sessionID, "response", fiber.Map{"step": "drop legacy unique index", "error": err.Error()}).Warn("")
 		}
 	}
 
@@ -280,28 +294,28 @@ func migrateSchema(db *gorm.DB, log *logrus.Logger) {
 	// repeat, non-empty values must be unique.
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS quick_chats_shortcut_unique
 		ON cilo.quick_chats (LOWER(shortcut)) WHERE shortcut <> ''`).Error; err != nil {
-		fmt.Printf("could not create quick_chats shortcut unique index: %v\n", err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "quick_chats shortcut unique index", "error": err.Error()}).Warn("")
 	}
 	// users.nik is NOT NULL (backfilled above), so its uniqueness is a FULL
 	// unique index (DROID.md fix-list) — drop the old partial index first:
 	// CREATE ... IF NOT EXISTS would keep the partial one alive by name.
 	if err := db.Exec(`DROP INDEX IF EXISTS cilo.users_nik_unique`).Error; err != nil {
-		fmt.Printf("could not drop partial users_nik_unique: %v\n", err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "drop partial users_nik_unique", "error": err.Error()}).Warn("")
 	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_nik_unique
 		ON cilo.users (nik)`).Error; err != nil {
-		fmt.Printf("could not create users nik unique index: %v\n", err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "users nik unique index", "error": err.Error()}).Warn("")
 	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS categories_code_unique
 		ON cilo.categories (code) WHERE code <> ''`).Error; err != nil {
-		fmt.Printf("could not create categories code unique index: %v\n", err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "categories code unique index", "error": err.Error()}).Warn("")
 	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS conversations_code_unique
 		ON cilo.conversations (code) WHERE code <> ''`).Error; err != nil {
-		fmt.Printf("could not create conversations code unique index: %v\n", err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "conversations code unique index", "error": err.Error()}).Warn("")
 	}
 
-	fmt.Printf("database migration completed (%d tables)\n", len(targets))
+	dbBootLog(log, sessionID, "response", fiber.Map{"step": "migrate", "status": "completed", "tables": len(targets)}).Info("")
 }
 
 // knownTables returns the 14 DROID.md tables plus the Feedback table
@@ -356,9 +370,9 @@ func hasUUIDIDs(db *gorm.DB) bool {
 // modified or deleted. The knowledge-base seed is taken out (DROID.md
 // fix-list: "takeout seed-nya tanpa menghapus datanya"); knowledge content
 // lives in the database and is managed entirely from the admin UI.
-func bootstrapCoreRows(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
-	ensureAdminUser(db, viper, log)
-	ensureSystemSettings(db, log)
+func bootstrapCoreRows(db *gorm.DB, viper *viper.Viper, log *logrus.Logger, sessionID string) {
+	ensureAdminUser(db, viper, log, sessionID)
+	ensureSystemSettings(db, log, sessionID)
 }
 
 // ensureAdminUser creates the initial ADMIN users row when missing. The
@@ -374,7 +388,7 @@ func bootstrapCoreRows(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 // but its role is not ADMIN it is normalized back to ADMIN (the only
 // documented users.role value, DROID.md enum EMPLOYEE|ADMIN after the
 // EMPLOYEE takeout), and empty nik / is_active are self-healed.
-func ensureAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
+func ensureAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger, sessionID string) {
 	email := viper.GetString("admin_email")
 
 	// Unscoped: the unique index on sso_id is FULL (ignores deleted_at), so a
@@ -383,11 +397,11 @@ func ensureAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	var user entity.User
 	err := db.Unscoped().Where("sso_id = ?", email).First(&user).Error
 	if err == nil {
-		repairAdminUser(db, &user, email, log)
+		repairAdminUser(db, &user, email, log, sessionID)
 		return
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		log.Fatalf("failed to query admin bootstrap: %v", err)
+		dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 	}
 
 	admin := entity.User{
@@ -403,31 +417,32 @@ func ensureAdminUser(db *gorm.DB, viper *viper.Viper, log *logrus.Logger) {
 	// fatal 23505.
 	if err := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "sso_id"}}, DoNothing: true}).
 		Create(&admin).Error; err != nil {
-		log.Fatalf("failed to create admin user: %v", err)
+		dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 	}
 	if admin.ID == 0 {
 		// The row already existed (conflict) — load and repair it.
 		if err := db.Unscoped().Where("sso_id = ?", email).First(&user).Error; err != nil {
-			log.Fatalf("failed to load admin user after conflict: %v", err)
+			dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 		}
-		repairAdminUser(db, &user, email, log)
+		repairAdminUser(db, &user, email, log, sessionID)
 		return
 	}
-	fmt.Printf("admin user available: %s\n", email)
+	dbBootLog(log, sessionID, "response", fiber.Map{"step": "admin user", "status": "available", "email": email}).Info("")
 }
 
 // repairAdminUser self-heals the bootstrap admin row in place when it exists
 // under a drifted role, a soft-deleted state, or with missing NOT NULL /
 // activity values — without touching a healthy row (no writes at all in the
 // common case).
-func repairAdminUser(db *gorm.DB, user *entity.User, email string, log *logrus.Logger) {
+func repairAdminUser(db *gorm.DB, user *entity.User, email string, log *logrus.Logger, sessionID string) {
 	updates := map[string]any{}
 	if user.DeletedAt.Valid {
-		log.Warnf("admin user %s is soft-deleted; reviving it", email)
+		// Degraded-but-continuing: the repair below revives the row.
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "admin user repair", "email": email, "warning": "soft-deleted; reviving it"}).Warn("")
 		updates["deleted_at"] = nil
 	}
 	if !strings.EqualFold(strings.TrimSpace(user.Role), entity.RoleAdmin) {
-		log.Warnf("admin user %s has role %q (expected %s); normalizing", email, user.Role, entity.RoleAdmin)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "admin user repair", "email": email, "warning": fmt.Sprintf("role %q (expected %s); normalizing", user.Role, entity.RoleAdmin)}).Warn("")
 		updates["role"] = entity.RoleAdmin
 	}
 	if strings.TrimSpace(user.NIK) == "" {
@@ -441,10 +456,10 @@ func repairAdminUser(db *gorm.DB, user *entity.User, email string, log *logrus.L
 	}
 	// Unscoped so a soft-deleted row can be updated (and revived).
 	if err := db.Unscoped().Model(&entity.User{}).Where("id = ?", user.ID).Updates(updates).Error; err != nil {
-		log.Warnf("failed to repair admin user %s: %v", email, err)
+		dbBootLog(log, sessionID, "response", fiber.Map{"step": "admin user repair", "email": email, "error": err.Error()}).Warn("")
 		return
 	}
-	fmt.Printf("admin user repaired: %s\n", email)
+	dbBootLog(log, sessionID, "response", fiber.Map{"step": "admin user repair", "email": email, "status": "repaired"}).Info("")
 }
 
 // defaultBootstrapThreshold mirrors the system_settings default (50 = the
@@ -456,10 +471,10 @@ const defaultBootstrapThreshold = 50
 // the documented defaults when missing. An existing row is NEVER touched —
 // threshold recalibration and every other change belongs to
 // PUT /v1/admin/settings (DROID.md fix-list: takeout seed).
-func ensureSystemSettings(db *gorm.DB, log *logrus.Logger) {
+func ensureSystemSettings(db *gorm.DB, log *logrus.Logger, sessionID string) {
 	var count int64
 	if err := db.Model(&entity.SystemSetting{}).Where("id = ?", 1).Count(&count).Error; err != nil {
-		log.Fatalf("failed to query system_settings: %v", err)
+		dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 	}
 	if count > 0 {
 		return
@@ -472,7 +487,7 @@ func ensureSystemSettings(db *gorm.DB, log *logrus.Logger) {
 		UpdatedAt:      time.Now(),
 	}
 	if err := db.Create(&setting).Error; err != nil {
-		log.Fatalf("failed to create system_settings: %v", err)
+		dbBootLog(log, sessionID, "response", helper.MessageLog(fiber.StatusInternalServerError, err)).Fatal("")
 	}
-	fmt.Println("default system settings are available")
+	dbBootLog(log, sessionID, "response", fiber.Map{"step": "system settings", "status": "default row created"}).Info("")
 }

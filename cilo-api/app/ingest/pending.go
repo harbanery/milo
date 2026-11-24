@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/gofiber/fiber/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
@@ -37,9 +38,13 @@ const pendingHardTimeout = 10 * time.Minute
 // notifications, worker counters), and kb_version is bumped after each
 // success so cached answers cannot outlive the new knowledge.
 func ProcessPending(svc *Service, db *gorm.DB, rdb *redis.Client, log *logrus.Logger) {
+	// DROID.md fix-list (logger logrus #3): chat log format — module
+	// "INGEST PENDING", request when the pass starts, response per outcome.
+	sessionID := helper.GenerateSessionID()
+	module := "INGEST PENDING"
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			log.Errorf("pending knowledge pass panicked: %v", recovered)
+			log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"step": "pending pass", "error": fmt.Sprint(recovered), "status": "panicked"})).Error("")
 		}
 	}()
 
@@ -49,7 +54,8 @@ func ProcessPending(svc *Service, db *gorm.DB, rdb *redis.Client, log *logrus.Lo
 		Where("deleted_at IS NULL").
 		Order("id").
 		Find(&documents).Error; err != nil {
-		log.Warnf("pending knowledge pass: load documents: %v", err)
+		// Degraded-but-continuing: the pass keeps going with the FAQs.
+		log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"step": "load documents", "error": err.Error()})).Warn("")
 	}
 
 	var faqs []entity.Faq
@@ -57,13 +63,13 @@ func ProcessPending(svc *Service, db *gorm.DB, rdb *redis.Client, log *logrus.Lo
 		Where("embedding IS NULL AND status IN ?", []string{entity.FaqActive, entity.FaqNeedsReview}).
 		Order("id").
 		Find(&faqs).Error; err != nil {
-		log.Warnf("pending knowledge pass: load faqs: %v", err)
+		log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"step": "load faqs", "error": err.Error()})).Warn("")
 	}
 
 	if len(documents) == 0 && len(faqs) == 0 {
 		return
 	}
-	log.Infof("pending knowledge pass: %d document(s), %d faq(s)", len(documents), len(faqs))
+	log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"step": "pending pass", "documents": len(documents), "faqs": len(faqs)})).Info("")
 
 	for _, doc := range documents {
 		ctx, cancel := context.WithTimeout(context.Background(), pendingHardTimeout)
@@ -71,12 +77,11 @@ func ProcessPending(svc *Service, db *gorm.DB, rdb *redis.Client, log *logrus.Lo
 		err := svc.Process(ctx, job)
 		cancel()
 		if err != nil {
-			log.Warnf("pending knowledge pass: document=%d (%s) failed: %v — use Indeks Ulang from the admin UI after fixing the cause",
-				doc.ID, doc.Title, err)
+			log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"step": "document", "id": doc.ID, "title": doc.Title, "status": "failed", "error": err.Error(), "note": "use Indeks Ulang from the admin UI after fixing the cause"})).Warn("")
 			continue
 		}
-		bumpKBVersion(rdb, log)
-		log.Infof("pending knowledge pass: document=%d (%s) indexed", doc.ID, doc.Title)
+		bumpKBVersion(rdb, log, sessionID, module)
+		log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"step": "document", "id": doc.ID, "title": doc.Title, "status": "indexed"})).Info("")
 	}
 
 	for _, faq := range faqs {
@@ -85,18 +90,17 @@ func ProcessPending(svc *Service, db *gorm.DB, rdb *redis.Client, log *logrus.Lo
 		err := svc.Process(ctx, job)
 		cancel()
 		if err != nil {
-			log.Warnf("pending knowledge pass: faq=%d (%s) embedding failed: %v — re-save the FAQ from the admin UI to retry",
-				faq.ID, faq.Question, err)
+			log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"step": "faq", "id": faq.ID, "question": faq.Question, "status": "failed", "error": err.Error(), "note": "re-save the FAQ from the admin UI to retry"})).Warn("")
 			continue
 		}
-		bumpKBVersion(rdb, log)
-		log.Infof("pending knowledge pass: faq=%d (%s) embedded", faq.ID, faq.Question)
+		bumpKBVersion(rdb, log, sessionID, module)
+		log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"step": "faq", "id": faq.ID, "question": faq.Question, "status": "embedded"})).Info("")
 	}
 }
 
 // bumpKBVersion raises the knowledge-base version so cached answers built
 // against the old knowledge are dropped (same contract as the queue loop).
-func bumpKBVersion(rdb *redis.Client, log *logrus.Logger) {
+func bumpKBVersion(rdb *redis.Client, log *logrus.Logger, sessionID string, module string) {
 	if rdb == nil {
 		return
 	}
@@ -104,8 +108,9 @@ func bumpKBVersion(rdb *redis.Client, log *logrus.Logger) {
 	defer cancel()
 	version, err := helper.BumpKBVersion(ctx, rdb)
 	if err != nil {
-		log.Warnf("pending knowledge pass: kb_version bump failed (answers stay cached until TTL): %v", err)
+		// Degraded-but-continuing: answers stay cached until TTL.
+		log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"step": "kb_version bump", "error": err.Error(), "note": "answers stay cached until TTL"})).Warn("")
 		return
 	}
-	log.Infof("kb_version bumped to %d, cached answers dropped", version)
+	log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{"step": "kb_version bump", "kb_version": version, "note": "cached answers dropped"})).Info("")
 }
