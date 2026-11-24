@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -148,6 +149,42 @@ func (m *MinioClient) RemoveObject(ctx context.Context, objectURL string) error 
 		return fmt.Errorf("failed to remove minio object %s/%s: %w", bucket, objectKey, err)
 	}
 	return nil
+}
+
+// PresignEndpointURL rewrites an UNSIGNED http(s) URL that points at the
+// configured MinIO endpoint into a presigned GET URL (DROID.md fix-list
+// minio: the admin stores documents.file_url as Storage::url() —
+// "http://<endpoint>/<bucket>/<key>" without a token — so a PRIVATE bucket
+// denies the link on mobile; see docs/document.php resolveStorageFileUrl).
+// Matching is host-based (scheme ignored, host[:port] must equal the
+// configured endpoint) and path-style ("/<bucket>/<key>"): URLs on other
+// hosts (Cloudinary secure URLs) report matched=false and stay untouched.
+// Signing is local — no network round trip — like ResolveObjectURL.
+func (m *MinioClient) PresignEndpointURL(ctx context.Context, raw string, expires time.Duration) (signed string, matched bool, err error) {
+	if m == nil || m.SDK == nil {
+		return "", false, nil
+	}
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Host == "" {
+		return "", false, nil
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", false, nil
+	}
+	endpoint := m.SDK.EndpointURL()
+	if endpoint == nil || !strings.EqualFold(parsed.Host, endpoint.Host) {
+		return "", false, nil
+	}
+	cleanPath := strings.Trim(path.Clean("/"+parsed.Path), "/")
+	bucket, objectKey, found := strings.Cut(cleanPath, "/")
+	if !found || bucket == "" || objectKey == "" || bucket != m.Bucket {
+		return "", false, nil
+	}
+	signedURL, err := m.SDK.PresignedGetObject(ctx, bucket, objectKey, expires, nil)
+	if err != nil {
+		return "", true, fmt.Errorf("failed to presign minio endpoint url %s: %w", raw, err)
+	}
+	return signedURL.String(), true, nil
 }
 
 // IsBareObjectKey reports whether a stored file URL is a scheme-less MinIO

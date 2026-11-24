@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // DROID.md fix-list (minio): "jika ada cloudinary url maka pakai cloudinary,
@@ -131,6 +132,91 @@ func TestStoragePresignsBareObjectKeyRows(t *testing.T) {
 		}
 		if !IsBareObjectKey("chatbot/documents/a.pdf") {
 			t.Fatal("chatbot/documents/a.pdf must be detected as a bare object key")
+		}
+	})
+}
+
+// DROID.md fix-list (minio bucket private): the admin stores
+// documents.file_url as an UNSIGNED Storage::url()
+// ("http://<endpoint>/<bucket>/<key>", docs/document.php
+// resolveStorageFileUrl) — such URLs must presign instead of denying the
+// mobile "Buka dokumen" link, while URLs on other hosts (Cloudinary) pass
+// through untouched.
+func TestStoragePresignsEndpointURLs(t *testing.T) {
+	ctx := context.Background()
+	client, err := NewMinioClient("s3-dev.kci.id:9000", "access", "secret", "campion", false, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	storage := &Storage{Minio: client}
+	unsigned := "http://s3-dev.kci.id:9000/campion/chatbot/documents/uuid/MAKLUMAT.pdf"
+
+	t.Run("worker document url presigns with a signature", func(t *testing.T) {
+		resolved, err := storage.ResolveDocumentURL(ctx, unsigned)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.HasPrefix(resolved, "http://s3-dev.kci.id:9000/campion/chatbot/documents/uuid/MAKLUMAT.pdf") {
+			t.Fatalf("endpoint url must presign on the same object, got %q", resolved)
+		}
+		if !strings.Contains(resolved, "X-Amz-Signature") {
+			t.Fatalf("presigned url must carry a signature, got %q", resolved)
+		}
+	})
+
+	t.Run("citation url presigns with a signature", func(t *testing.T) {
+		resolved := storage.ResolveCitationURL(ctx, unsigned)
+		if !strings.HasPrefix(resolved, "http://s3-dev.kci.id:9000/campion/chatbot/documents/uuid/MAKLUMAT.pdf") {
+			t.Fatalf("citation url must presign on the same object, got %q", resolved)
+		}
+		if !strings.Contains(resolved, "X-Amz-Signature") {
+			t.Fatalf("presigned citation url must carry a signature, got %q", resolved)
+		}
+	})
+
+	t.Run("citation url presigns minio references and bare keys", func(t *testing.T) {
+		resolved := storage.ResolveCitationURL(ctx, "minio://campion/chatbot/documents/uuid/MAKLUMAT.pdf")
+		if !strings.Contains(resolved, "X-Amz-Signature") {
+			t.Fatalf("minio reference citation must presign, got %q", resolved)
+		}
+		resolved = storage.ResolveCitationURL(ctx, "chatbot/documents/uuid/MAKLUMAT.pdf")
+		if !strings.HasPrefix(resolved, "http://s3-dev.kci.id:9000/campion/chatbot/documents/uuid/MAKLUMAT.pdf") ||
+			!strings.Contains(resolved, "X-Amz-Signature") {
+			t.Fatalf("bare key citation must presign against the configured bucket, got %q", resolved)
+		}
+	})
+
+	t.Run("other hosts pass through", func(t *testing.T) {
+		cloudinary := "https://res.cloudinary.com/demo/raw/upload/v1/cilo/documents/a.pdf"
+		if got := storage.ResolveCitationURL(ctx, cloudinary); got != cloudinary {
+			t.Fatalf("cloudinary citation url must pass through, got %q", got)
+		}
+		resolved, err := storage.ResolveDocumentURL(ctx, cloudinary)
+		if err != nil || resolved != cloudinary {
+			t.Fatalf("cloudinary document url must pass through, got %q err=%v", resolved, err)
+		}
+	})
+
+	t.Run("different host, bucket, or scheme never matches", func(t *testing.T) {
+		for _, raw := range []string{
+			"http://elsewhere.example.com/campion/chatbot/documents/a.pdf", // other host
+			"http://s3-dev.kci.id:9000/other-bucket/chatbot/documents/a.pdf", // other bucket
+			"http://s3-dev.kci.id:9000/",                                     // no object key
+			"minio://campion/chatbot/documents/a.pdf",                        // not an http url
+		} {
+			if _, matched, _ := client.PresignEndpointURL(ctx, raw, time.Minute); matched {
+				t.Fatalf("%q must not match the configured endpoint", raw)
+			}
+		}
+	})
+
+	t.Run("citation url without a minio provider degrades safely", func(t *testing.T) {
+		bare := &Storage{}
+		if got := bare.ResolveCitationURL(ctx, "minio://campion/chatbot/documents/a.pdf"); got != "" {
+			t.Fatalf("minio citation without the provider must hide the link, got %q", got)
+		}
+		if got := bare.ResolveCitationURL(ctx, ""); got != "" {
+			t.Fatalf("empty citation url must stay empty, got %q", got)
 		}
 	})
 }

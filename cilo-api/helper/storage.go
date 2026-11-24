@@ -27,6 +27,12 @@ const imagePresignTTL = 24 * time.Hour
 // job consumes it immediately, so a short lease is enough).
 const documentPresignTTL = 15 * time.Minute
 
+// citationPresignTTL is how long a presigned document link inside a chat
+// response stays valid. Citations presign fresh on every read (live answer,
+// proven replay, history detail), so like imagePresignTTL this only bounds
+// a single response — the stored file_url itself never expires.
+const citationPresignTTL = 24 * time.Hour
+
 // NewStorage builds the provider pair from configuration. A provider is
 // enabled only when its values are present; a BROKEN configuration (values
 // set but invalid) is an error so misconfiguration is visible at boot
@@ -105,13 +111,21 @@ func (s *Storage) UploadImage(ctx context.Context, fileName string, contentType 
 // ResolveImageURL turns a stored image reference into a renderable URL.
 // Cloudinary references are permanent and pass through unchanged; minio://
 // references are presigned fresh (imagePresignTTL) so chat history keeps
-// working long after the upload. An unresolvable reference returns "" —
-// callers hide the image rather than render a dead URL.
+// working long after the upload; an UNSIGNED http(s) URL pointing at the
+// configured MinIO endpoint is presigned too (DROID.md fix-list minio:
+// private bucket URLs without a token are denied on mobile). An
+// unresolvable reference returns "" — callers hide the image rather than
+// render a dead URL.
 func (s *Storage) ResolveImageURL(ctx context.Context, storedRef string) string {
 	if storedRef == "" {
 		return ""
 	}
 	if !IsMinioObjectURL(storedRef) {
+		if s != nil && s.Minio != nil {
+			if signed, matched, err := s.Minio.PresignEndpointURL(ctx, storedRef, imagePresignTTL); matched && err == nil {
+				return signed
+			}
+		}
 		return storedRef
 	}
 	if s == nil || s.Minio == nil {
@@ -128,9 +142,11 @@ func (s *Storage) ResolveImageURL(ctx context.Context, storedRef string) string 
 // URL for the ingest worker. minio:// references are presigned with a short
 // lease (documentPresignTTL); BARE object keys (no scheme, DROID.md fix-list
 // worker "unsupported protocol scheme") were stored by builds that saved the
-// key itself — they are presigned against the configured bucket; everything
-// else (Cloudinary secure URLs) is returned as-is — the worker's signed-URL
-// fallback keeps handling those.
+// key itself — they are presigned against the configured bucket; an
+// UNSIGNED http(s) URL pointing at the configured MinIO endpoint (the
+// admin's Storage::url(), docs/document.php) is presigned too so the worker
+// survives a private bucket; everything else (Cloudinary secure URLs) is
+// returned as-is — the worker's signed-URL fallback keeps handling those.
 func (s *Storage) ResolveDocumentURL(ctx context.Context, fileURL string) (string, error) {
 	if IsBareObjectKey(fileURL) {
 		if s == nil || s.Minio == nil {
@@ -139,10 +155,62 @@ func (s *Storage) ResolveDocumentURL(ctx context.Context, fileURL string) (strin
 		fileURL = BuildMinioObjectURL(s.Minio.Bucket, fileURL)
 	}
 	if !IsMinioObjectURL(fileURL) {
+		if s != nil && s.Minio != nil {
+			if signed, matched, err := s.Minio.PresignEndpointURL(ctx, fileURL, documentPresignTTL); matched {
+				if err != nil {
+					return "", err
+				}
+				return signed, nil
+			}
+		}
 		return fileURL, nil
 	}
 	if s == nil || s.Minio == nil {
 		return "", fmt.Errorf("document is stored on minio but the minio provider is not configured")
 	}
 	return s.Minio.ResolveObjectURL(ctx, fileURL, documentPresignTTL)
+}
+
+// ResolveCitationURL turns a stored document file_url into the download URL
+// placed on a chat citation (DROID.md fix-list minio: a PRIVATE bucket
+// denies the unsigned "http://<endpoint>/<bucket>/<key>" the admin stores,
+// so the mobile "Buka dokumen" link needs a signed token). minio://
+// references and bare object keys presign against the configured bucket;
+// unsigned http(s) URLs that point at the configured MinIO endpoint presign
+// as well; everything else (Cloudinary secure URLs) passes through
+// unchanged. An unresolvable minio reference returns "" so callers hide the
+// link instead of rendering a dead URL. Presigning happens per read with
+// citationPresignTTL — nothing long-lived is persisted or cached.
+func (s *Storage) ResolveCitationURL(ctx context.Context, fileURL string) string {
+	fileURL = strings.TrimSpace(fileURL)
+	if fileURL == "" {
+		return ""
+	}
+	if s == nil || s.Minio == nil {
+		// Without the minio provider only public URLs (Cloudinary) stay
+		// usable; minio object references degrade to "" (hidden link).
+		if IsMinioObjectURL(fileURL) || IsBareObjectKey(fileURL) {
+			return ""
+		}
+		return fileURL
+	}
+	if !IsMinioObjectURL(fileURL) && !IsBareObjectKey(fileURL) {
+		signed, matched, err := s.Minio.PresignEndpointURL(ctx, fileURL, citationPresignTTL)
+		if !matched {
+			return fileURL
+		}
+		if err != nil {
+			return ""
+		}
+		return signed
+	}
+	ref := fileURL
+	if IsBareObjectKey(fileURL) {
+		ref = BuildMinioObjectURL(s.Minio.Bucket, fileURL)
+	}
+	resolved, err := s.Minio.ResolveObjectURL(ctx, ref, citationPresignTTL)
+	if err != nil {
+		return ""
+	}
+	return resolved
 }

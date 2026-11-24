@@ -849,7 +849,11 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		Source:         answer.Source,
 		Confidence:     answer.Confidence,
 		Bubbles:        answer.Bubbles,
-		Citations:      withCitations(answer.Citations),
+		// DROID.md fix-list minio: the citation "Buka dokumen" link must
+		// carry a signed token — this single choke point covers the fresh
+		// RAG answer, the Redis answer cache, and the proven replay (they
+		// all flow into answer.Citations).
+		Citations:      withCitations(u.presignCitations(c.Context(), answer.Citations)),
 		ContactCard:    answer.ContactCard,
 		CreatedAt:      assistantMessage.CreatedAt,
 	}
@@ -2821,6 +2825,28 @@ func withCitations(data []CitationData) []CitationData {
 	return data
 }
 
+// presignCitations rewrites every citation's document URL into a fresh
+// signed download link (DROID.md fix-list minio: the admin stores
+// documents.file_url as an UNSIGNED "http://<endpoint>/<bucket>/<key>"
+// Storage::url() — docs/document.php — so a PRIVATE bucket denies the
+// mobile "Buka dokumen" link). minio:// references and endpoint URLs are
+// presigned per response (citationPresignTTL); Cloudinary URLs pass
+// through; unresolvable minio links degrade to "" so the client hides the
+// button instead of rendering a dead URL. Presigning happens at READ time:
+// the raw file_url stays in the answer cache and message_citations.
+func (u *chatUseCase) presignCitations(ctx context.Context, citations []CitationData) []CitationData {
+	if u.Storage == nil || len(citations) == 0 {
+		return citations
+	}
+	for i := range citations {
+		if citations[i].URL == "" {
+			continue
+		}
+		citations[i].URL = u.Storage.ResolveCitationURL(ctx, citations[i].URL)
+	}
+	return citations
+}
+
 // topicSystemInstruction guides LLM-1 to label the opening discussion of a
 // conversation (DROID.md fix-list history conversations): a short specific
 // noun phrase — never a generic category name.
@@ -3168,6 +3194,10 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		// references are permanent and pass through unchanged. An empty
 		// result simply hides the image (never renders a dead URL).
 		messageImageURL := u.Storage.ResolveImageURL(c.Context(), message.ImageURL)
+		// DROID.md fix-list minio (bucket private): the history citation
+		// "Buka dokumen" link presigns fresh per read too — the stored
+		// file_url is an unsigned Storage::url() the bucket would deny.
+		messageCitations = u.presignCitations(c.Context(), messageCitations)
 		items = append(items, MessageItem{
 			ID:         message.ID,
 			Sender:     message.Sender,
