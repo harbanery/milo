@@ -14,8 +14,8 @@ import (
 )
 
 // pptxTokenRe matches, inside ppt/slides/slideN.xml: <a:t ...>…</a:t> text
-// runs, </a:p> paragraph ends and <a:br/> line breaks — the same minimal
-// tokenizer approach as ParseDOCX (no heavy XML dependencies, SPEC section
+// runs, </a:p> paragraph ends and <a:br/> line breaks — a minimal token
+// tokenizer with no heavy XML dependencies (SPEC section
 // 5). Shape geometry (<a:prstGeom>) and other drawing nodes are ignored;
 // only literal text runs are extracted.
 var pptxTokenRe = regexp.MustCompile(`(?s)<a:t\b[^>]*>.*?</a:t>|</a:p>|<a:br\b[^>]*/>`)
