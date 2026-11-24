@@ -826,7 +826,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	if image != nil {
 		// Image answers are request-specific: the Redis answer cache is
 		// bypassed (DROID.md chat upload image).
-		answer, err = u.generateImageAnswer(c.Context(), settings, message, image, embedQuery)
+		answer, err = u.generateImageAnswer(c.Context(), sessionID, module, settings, message, image, embedQuery)
 		if err != nil {
 			// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak lagi
 			// memutus request â€” chat menjawab dengan fallback error saja
@@ -848,7 +848,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 				replayed = true
 				u.writeAnswerCache(context.Background(), cacheKey, *proven)
 			} else {
-				answer, err = u.generateAnswer(c.Context(), settings, message, embedQuery, conversation.CategoryID)
+				answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.CategoryID)
 				if err != nil {
 					// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
 					// lagi memutus request — chat menjawab dengan fallback
@@ -1492,6 +1492,32 @@ func maxInt(a, b int) int {
 	return b
 }
 
+// logLLMRequest records the exact prompt + system instruction that is about
+// to be sent to LLM-1 (DROID.md fix-list "logger logrus"): one structured
+// "request" line right BEFORE every generate-answer call, so what the model
+// was asked is always auditable. kind labels the path ("rag", "image",
+// "conversational").
+func (u *chatUseCase) logLLMRequest(sessionID, module, kind, systemInstruction, prompt string) {
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"llm":                kind,
+		"system_instruction": systemInstruction,
+		"prompt":             prompt,
+	})).Info("")
+}
+
+// logLLMAnswer records the LLM-1 turn outcome in ONE merged "response" line
+// (DROID.md fix-list "logger logrus ... untuk response, digabung saja"):
+// answer_raw is the model reply EXACTLY as returned — BEFORE any flag marker
+// was extracted — while answer is the final, scrubbed text the user actually
+// sees, together with the flags the turn carried.
+func (u *chatUseCase) logLLMAnswer(sessionID, module, kind, rawAnswer, answer string, flags fiber.Map) {
+	content := fiber.Map{"llm": kind, "answer_raw": rawAnswer, "answer": answer}
+	for key, value := range flags {
+		content[key] = value
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", content)).Info("")
+}
+
 // generateAnswer runs the RAG pipeline (DROID.md): embed the question with
 // LLM-2, search documents + FAQs, apply the threshold, then let LLM-1 compose
 // the answer (or serve the structured fallback below the threshold).
@@ -1500,7 +1526,12 @@ func maxInt(a, b int) int {
 // is the category the conversation already discussed (history title anchor):
 // the below-threshold fallback offers THAT category's contact card before
 // the default one (DROID.md fix-list: kontak fallback menyesuaikan kategori).
-func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSettings, message string, embedQuery string, conversationCategory *int64) (cachedAnswer, error) {
+func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, embedQuery string, conversationCategory *int64) (cachedAnswer, error) {
+	// DROID.md fix-list (logger logrus #2): log di dalam fungsi anak
+	// menyertakan induknya — dari SendMessage ("SEND MESSAGE CHAT")
+	// modulnya menjadi "SEND MESSAGE CHAT - GENERATE ANSWER" di sini,
+	// sehingga baris LLM (prompt/answer) mudah dilacak asal fungsinya.
+	module += " - GENERATE ANSWER"
 	threshold := float64(settings.Threshold)
 
 	chunks := []VectorResult{}
@@ -1568,10 +1599,16 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	genCtx, cancel := context.WithTimeout(ctx, generationTimeout(settings))
 	defer cancel()
 
+	// DROID.md fix-list (logger logrus): prompt & system instruction
+	// dicatat sebagai "request" tepat sebelum LLM-1 menyusun jawaban;
+	// jawaban mentah & final (sebelum + sesudah ekstraksi flag) dicatat
+	// sebagai SATU baris "response" gabungan setelahnya.
+	u.logLLMRequest(sessionID, module, "rag", systemInstruction, prompt)
 	gen, err := u.Gemini.GenerateAnswer(genCtx, systemInstruction, prompt, 0.2, 1024)
 	if err != nil {
 		return cachedAnswer{}, fmt.Errorf("gemini generateContent failed: %w", err)
 	}
+	rawAnswer := gen.Text
 
 	// DROID.md fix-list (flag terjawab): LLM-1 menutup jawabannya dengan
 	// [[FLAG: yes|no|ask]]. Skor kemiripan boleh lolos ambang, tetapi bila
@@ -1593,6 +1630,14 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, settings helper.AppSet
 	// jalur manapun (penolakan, klarifikasi, maupun jawaban sukses).
 	var feedbackFlag string
 	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
+	// DROID.md fix-list (logger logrus, "digabung saja"): satu baris
+	// "response" memuat answer_raw (sebelum ekstraksi flag) + answer final
+	// yang dilihat pengguna + flag gilirannya.
+	u.logLLMAnswer(sessionID, module, "rag", rawAnswer, gen.Text, fiber.Map{
+		"flag":          flag,
+		"flag_sitasi":   wantsSitasi,
+		"flag_feedback": feedbackFlag,
+	})
 	if flag == "no" {
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
 		// any [n] source markers LLM-1 copied from the prompt are stripped
@@ -1713,7 +1758,10 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 // LLM-1 together; without text (or without matches) the model answers from
 // the image alone. Fallback bubbles do not apply here â€” the image itself
 // gives the model something to answer.
-func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.AppSettings, message string, image *chatImage, embedQuery string) (cachedAnswer, error) {
+func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, image *chatImage, embedQuery string) (cachedAnswer, error) {
+	// DROID.md fix-list (logger logrus #2): sama dengan generateAnswer —
+	// "SEND MESSAGE CHAT - GENERATE IMAGE ANSWER".
+	module += " - GENERATE IMAGE ANSWER"
 	threshold := float64(settings.Threshold)
 	matchedChunks := []VectorResult{}
 	matchedFaqs := []FaqVectorResult{}
@@ -1762,10 +1810,15 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	genCtx, cancel := context.WithTimeout(ctx, generationTimeout(settings))
 	defer cancel()
 
+	// DROID.md fix-list (logger logrus): sama dengan jalur teks — prompt &
+	// system instruction dicatat sebelum generate; jawaban mentah & final
+	// digabung satu baris "response" setelah ekstraksi flag.
+	u.logLLMRequest(sessionID, module, "image", imageSystemInstruction, prompt)
 	gen, err := u.Gemini.GenerateAnswerWithImage(genCtx, imageSystemInstruction, prompt, image.Mime, image.Data, 0.2, 1024)
 	if err != nil {
 		return cachedAnswer{}, fmt.Errorf("gemini multimodal generateContent failed: %w", err)
 	}
+	rawAnswer := gen.Text
 
 	// DROID.md fix-list (flag terjawab): sama dengan jalur teks — bila
 	// LLM-1 menutup dengan [[FLAG: no]], jawaban gambar pun dihitung tidak
@@ -1784,6 +1837,13 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, settings helper.A
 	// kontak, pujian → quick chat; marker tidak pernah bocor ke teks.
 	var feedbackFlag string
 	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
+	// DROID.md fix-list (logger logrus, "digabung saja"): satu baris
+	// "response" gabungan pada jalur gambar.
+	u.logLLMAnswer(sessionID, module, "image", rawAnswer, gen.Text, fiber.Map{
+		"flag":          flag,
+		"flag_sitasi":   wantsSitasi,
+		"flag_feedback": feedbackFlag,
+	})
 	if flag == "no" {
 		// DROID.md fix-list: refused answers carry no citations — strip the
 		// copied [n] markers, exactly like the text path. The contact card
@@ -2261,6 +2321,9 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 // citations but DOES show the quick chat groups, and the exchange is
 // persisted like any other turn.
 func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module string, settings helper.AppSettings, conversation *entity.Conversation, userMessage *entity.Message) error {
+	// DROID.md fix-list (logger logrus #2): sama dengan generateAnswer —
+	// "SEND MESSAGE CHAT - REPLY CONVERSATIONAL".
+	module += " - REPLY CONVERSATIONAL"
 	started := time.Now()
 	topics := ""
 	if groups := u.loadQuickChatGroups(); len(groups) > 0 {
@@ -2283,13 +2346,23 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	genCtx, cancel := context.WithTimeout(c.Context(), generationTimeout(settings))
 	defer cancel()
 
+	// DROID.md fix-list (logger logrus): sama dengan jalur RAG — prompt &
+	// system instruction dicatat sebelum generate; jawaban mentah & final
+	// digabung satu baris "response" setelah ekstraksi flag.
+	u.logLLMRequest(sessionID, module, "conversational", conversationalSystemInstruction, prompt)
 	gen, genErr := u.Gemini.GenerateAnswer(genCtx, conversationalSystemInstruction, prompt, 0.5, 256)
+	rawAnswer := gen.Text
 	// DROID.md fix-list terbaru (flag pujian/kritikan): nada pesan pada
 	// jalur basa-basi — kritik mengganti chips quick chat dengan kartu
 	// kontak kategori percakapan (fallback default), pujian mempertahankan
 	// chips seperti perilaku semula.
 	replyText, feedbackFlag := extractFeedbackFlag(gen.Text)
 	gen.Text = replyText
+	if genErr == nil {
+		u.logLLMAnswer(sessionID, module, "conversational", rawAnswer, gen.Text, fiber.Map{
+			"flag_feedback": feedbackFlag,
+		})
+	}
 	reply := cachedAnswer{
 		Answer:    gen.Text,
 		Answered:  true,
