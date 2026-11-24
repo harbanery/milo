@@ -599,26 +599,13 @@ func (r *chatRepository) IncrementQuickChatUsage(id int64) error {
 		Update("usage_count", gorm.Expr("usage_count + 1")).Error
 }
 
-// quickChatCategoryHiddenExpr is the "kategori master data tidak aktif maka
-// kategori quick chat juga tidak muncul" guard (DROID.md fix-list terbaru).
-// quick_chat_categories and categories are NOT related in the DB — the link
-// is the same NAME relation tagNameMatchesCategory uses: equal ignoring
-// case, or either name containing the other while the quick-chat tag is at
-// least 3 characters ("Kepegawaian" ~ "Kepegawaian & HR"). A quick chat
-// category (parameter tagAlias) is HIDDEN from the chat surfaces when any
-// name-related master category exists with status <> 'AKTIF'; tags without
-// a master counterpart stay visible (the two tables are independent).
-//
-// quickChatCategoryHiddenExpr returns a boolean SQL expression: TRUE = hidden.
+// quickChatCategoryHiddenExpr delegates to the shared chat-surface guard
+// (helper.QuickChatCategoryHiddenExpr): a Master Chat Cepat category is
+// hidden when a name-related master category is NONAKTIF or carries no
+// active knowledge base (DROID.md fix-list terbaru). Kept as a thin local
+// alias so the raw queries below stay readable. TRUE = hidden.
 func quickChatCategoryHiddenExpr(tagAlias string) string {
-	return `EXISTS (
-	SELECT 1 FROM cilo.categories cat
-	WHERE (LOWER(cat.name) = LOWER(` + tagAlias + `.name)
-	   OR (char_length(BTRIM(` + tagAlias + `.name)) >= 3
-	       AND (strpos(LOWER(cat.name), LOWER(BTRIM(` + tagAlias + `.name))) > 0
-	            OR strpos(LOWER(` + tagAlias + `.name), LOWER(cat.name)) > 0)))
-	  AND cat.status <> 'AKTIF'
-	  AND cat.deleted_at IS NULL)`
+	return helper.QuickChatCategoryHiddenExpr(tagAlias)
 }
 
 // ListRankedQuickChats returns every AKTIF quick chat ordered by usage_count

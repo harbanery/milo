@@ -931,6 +931,7 @@
           "Portal"
         ],
         "summary": "Daftar quick chat aktif (publik)",
+        "description": "Hanya quick chat yang kategori Master Chat Cepat-nya terlihat di chat: kategori master terkait AKTIF dan memiliki knowledge base aktif (dokumen/FAQ AKTIF).",
         "responses": {
           "200": {
             "description": "ok",
@@ -1012,7 +1013,7 @@
           "Portal"
         ],
         "summary": "Pesan pembuka percakapan baru beserta quick chat",
-        "description": "Sapaan memakai nama depan user login. Urutan tampil: sapaan, intro, lalu quick chat.",
+        "description": "Sapaan memakai nama depan user login. Urutan tampil: sapaan, intro, lalu quick chat. Kategori grup/quick chat hanya tampil bila kategori masternya AKTIF dan ber-knowledge base aktif (dokumen/FAQ AKTIF).",
         "security": [
           {
             "userBearer": []

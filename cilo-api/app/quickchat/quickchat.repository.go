@@ -6,6 +6,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
+	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
 type QuickChatRepository interface {
@@ -51,7 +52,20 @@ func (r *quickChatRepository) FindAll() ([]entity.QuickChat, error) {
 
 func (r *quickChatRepository) ListActive() ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
-	err := r.DB.Where("status = ?", entity.QuickChatActive).Order("created_at ASC").Find(&quickChats).Error
+	// Public portal surface (GET /v1/portal/quick-chats). DROID.md fix-list
+	// terbaru: quick chats (and their quick-chat categories) only surface
+	// when the name-related master category is AKTIF and carries an active
+	// knowledge base — the same guard the chat surfaces use
+	// (helper.QuickChatCategoryHiddenExpr). Uncategorized chats stay.
+	err := r.DB.Raw(`
+		SELECT qc.*
+		FROM cilo.quick_chats qc
+		LEFT JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id AND qcc.deleted_at IS NULL
+		WHERE qc.status = ?
+		  AND qc.deleted_at IS NULL
+		  AND (qc.category_id IS NULL OR NOT `+helper.QuickChatCategoryHiddenExpr("qcc")+`)
+		ORDER BY qc.created_at ASC, qc.id ASC`,
+		entity.QuickChatActive).Scan(&quickChats).Error
 	return quickChats, err
 }
 
