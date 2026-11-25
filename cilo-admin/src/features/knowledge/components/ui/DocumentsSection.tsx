@@ -39,7 +39,8 @@ const DOCUMENT_STATUS_OPTIONS: SelectOption[] = [
   { value: "GAGAL", label: "Gagal" },
 ];
 
-// DROID.md: unggah dokumen maksimal 10 MB; ekstensi hanya PPTX, PDF, TXT.
+// DROID.md: unggah dokumen maksimal 10 MB; ekstensi PPTX, PDF, TXT, DOCX,
+// XLSX (fix-list terbaru: "kembalikan word dan excel").
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 function documentCategoryName(document: DocumentItem): string {
@@ -397,7 +398,7 @@ export function DocumentsSection() {
       <Modal
         open={uploadOpen}
         title="Unggah Dokumen"
-        description="PDF, DOC, DOCX, XLS, XLSX, atau TXT hingga 10 MB."
+        description="PPTX, PDF, TXT, DOCX (Word), atau XLSX (Excel) hingga 10 MB."
         onClose={closeUploadModal}
         footer={
           <>
@@ -428,7 +429,7 @@ export function DocumentsSection() {
               id="document-file"
               name="file"
               type="file"
-              accept=".pptx,.pdf,.txt"
+              accept=".pptx,.pdf,.txt,.docx,.xlsx"
               onChange={handleFileChange}
               className="w-full cursor-pointer rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-indigo-600"
             />

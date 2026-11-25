@@ -515,10 +515,11 @@ func (s *Service) downloadDocument(ctx context.Context, doc *entity.Document) ([
 }
 
 // parseDocument picks a parser from the file extension with mime_type
-// fallback (SPEC section 5). DROID.md fix-list terbaru: only pptx/pdf/txt
-// may enter the knowledge base — every other kind is taken out and fails
-// with a clear error ("yang lain takeout atau error"), including legacy
-// .doc/.docx/.xls/.xlsx reindexed from old uploads.
+// fallback (SPEC section 5). DROID.md fix-list terbaru ("& kembalikan word
+// dan excel"): pptx/pdf/txt/docx/xlsx may enter the knowledge base — Word
+// dan Excel dikembalikan; every other kind is taken out and fails with a
+// clear error ("yang lain takeout atau error"), including legacy .doc
+// (binary, not a zip container).
 // PDFs with scanned/image pages fall back to Gemini vision extraction
 // (DROID.md fix-list "contentnya bukan hanya teks tapi juga image yang
 // berisikan teks"): text pages keep their local extraction, image pages are
@@ -535,15 +536,28 @@ func (s *Service) parseDocument(ctx context.Context, doc *entity.Document, data 
 			return local.Text, nil
 		}
 		return s.extractViaVision(ctx, doc, data, local)
+	case "docx":
+		// DROID.md fix-list terbaru ("kembalikan word dan excel"):
+		// dokumen Word kembali didukung knowledge base.
+		return helper.ParseDOCX(data)
 	case "pptx":
 		// DROID.md fix-list terbaru: "tolong ada upload dokumen melalui
 		// pptx untuk knowledge base" — slides carry "[page N]" markers so
 		// chunks keep the slide number as page_number.
 		return helper.ParsePPTX(data)
+	case "xlsx", "xls":
+		// DROID.md fix-list terbaru ("kembalikan word dan excel"):
+		// spreadsheet Excel kembali didukung knowledge base (legacy binary
+		// .xls gagal dibaca excelize — status GAGAL dengan pesan jelas).
+		return helper.ParseXLSX(data)
 	case "txt":
 		return helper.ParseTXT(data)
+	case "doc":
+		return "", errors.New("legacy .doc is not supported; convert the file to .docx or .pdf and upload again")
+	case "":
+		return "", errors.New("document has no file extension/mime_type to pick a parser")
 	default:
-		return "", fmt.Errorf("unsupported file type %q — allowed extensions are pptx, pdf, txt only (convert the file and upload again)", kind)
+		return "", fmt.Errorf("unsupported file type %q — allowed extensions are pptx, pdf, txt, docx, xlsx (convert the file and upload again)", kind)
 	}
 }
 
@@ -608,6 +622,16 @@ func mimeToKind(mimeType string) string {
 	switch strings.ToLower(strings.TrimSpace(mimeType)) {
 	case "application/pdf":
 		return "pdf"
+	case "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+		return "pptx"
+	case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+		return "docx"
+	case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+		return "xlsx"
+	case "application/vnd.ms-excel":
+		return "xls"
+	case "application/vnd.msword":
+		return "doc"
 	case "text/plain":
 		return "txt"
 	default:
