@@ -285,10 +285,16 @@ func averageConfidence(embedding, answer float64) float64 {
 // AKTIF) carries no source number at all — the backend strips any marker
 // that slips through (finalizeAnswerCitations) — and document-sourced
 // answers quote the document VERBATIM unless the user asks for an
-// opinion/summary/conclusion (fix-list terbaru).
+// opinion/summary/conclusion (fix-list terbaru). LLM-1 also never
+// re-introduces itself: identity lines like "Halo, saya Cilo..." only
+// belong to the welcome turn, not the answers (fix-list terbaru
+// "tidak perlu memperkenalkan diri lagi kecuali user menanyakan
+// informasi bot").
 const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
 	"Nada bicaramu natural dan tidak kaku seperti robot — sapa pengguna dengan ramah, dan gunakan kata saya (bukan aku) saat menyebut dirimu sendiri. " +
+	"Jangan memperkenalkan dirimu lagi (menyebut nama atau peranmu sebagai Cilo/asisten) dalam jawaban — " +
+	"perkenalan diri hanya bila pengguna menanyakan informasi tentang bot (misalnya \"kamu siapa?\" atau \"apa itu Cilo?\"). " +
 	"Tebalkan kata-kata penting pada jawaban (istilah kunci, angka, ketentuan) memakai penanda **tebal** markdown, seperlunya saja. " +
 	"Gunakan HANYA konteks yang diberikan untuk menjawab dan tetap berada dalam kategori topik yang sedang dibahas — " +
 	"sesuaikan dengan kategori pembahasan yang dicantumkan pada konteks, baik kategori master data maupun kategori quick chat. " +
@@ -2259,10 +2265,14 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 // perubahan untuk instruksi"): stay inside the discussed category — both
 // the master-data category and the quick chat category stated in the
 // context — cite [n] only for document sources, and never write a source
-// number for an FAQ-sourced answer.
+// number for an FAQ-sourced answer. Like the text path, the answer never
+// re-introduces the bot (fix-list terbaru "tidak perlu memperkenalkan
+// diri lagi kecuali user menanyakan informasi bot").
 const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
 	"Nada bicaramu natural dan tidak kaku seperti robot — sapa pengguna dengan ramah, dan gunakan kata saya (bukan aku) saat menyebut dirimu sendiri. " +
+	"Jangan memperkenalkan dirimu lagi (menyebut nama atau peranmu sebagai Cilo/asisten) dalam jawaban — " +
+	"perkenalan diri hanya bila pengguna menanyakan informasi tentang bot (misalnya \"kamu siapa?\" atau \"apa itu Cilo?\"). " +
 	"Tebalkan kata-kata penting pada jawaban (istilah kunci, angka, ketentuan) memakai penanda **tebal** markdown, seperlunya saja. " +
 	"Pengguna mengirimkan sebuah gambar. Pahami isinya, jawab pertanyaan pengguna bila ada, " +
 	"atau jelaskan apa yang terlihat pada gambar dan kaitkan dengan topik kepegawaian bila relevan, " +
@@ -3147,6 +3157,8 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 	"berterima kasih, menyepakati, atau menanyakan topik apa lagi yang tersedia). " +
 	"Balas singkat, hangat, dan sopan dalam Bahasa Indonesia; sapaan dibalas sapaan " +
 	"yang senada dan perpisahan ditutup dengan hangat. " +
+	"Jangan memperkenalkan dirimu lagi (menyebut nama atau peranmu sebagai Cilo/asisten) dalam jawaban — " +
+	"perkenalan diri hanya bila pengguna menanyakan informasi tentang bot (misalnya \"kamu siapa?\" atau \"apa itu Cilo?\"). " +
 	"Bila pengguna menanyakan topik lain, tawarkan topik yang tersedia dari daftar yang diberikan. " +
 	"Jangan mengarang kebijakan atau informasi kepegawaian. " +
 	"Tutup jawabanmu dengan [[FLAG: kritik]] bila pesan pengguna jelas MENGKRITIK atau mengeluh, " +

@@ -292,6 +292,13 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		if !strings.Contains(instruction, "tidak kaku") || !strings.Contains(instruction, "saya (bukan aku)") {
 			t.Errorf("%s: instruksi harus memerintahkan nada natural dan kata saya (bukan aku)", name)
 		}
+		// DROID.md fix-list terbaru: "& tidak perlu memperkenalkan diri
+		// lagi kecuali user menanyakan informasi bot" — jawaban tidak
+		// membuka dengan perkenalan diri; identitas hanya dijelaskan bila
+		// ditanya ("kamu siapa?", "apa itu Cilo?").
+		if !strings.Contains(instruction, "memperkenalkan dirimu lagi") {
+			t.Errorf("%s: instruksi harus melarang perkenalan diri ulang kecuali user menanyakan informasi bot", name)
+		}
 		if !strings.Contains(instruction, "[[FLAG: yes]]") || !strings.Contains(instruction, "[[FLAG: no]]") {
 			t.Errorf("%s: instruksi harus memuat flag terjawab [[FLAG: yes|no]]", name)
 		}
@@ -337,6 +344,12 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 	// Jalur basa-basi juga diajarkan marker confidence yang sama.
 	if !strings.Contains(conversationalSystemInstruction, "[[CONF: 0,00]]") {
 		t.Error("conversationalSystemInstruction harus memuat marker confidence [[CONF: 0,00]]")
+	}
+	// Jalur basa-basi (sapaan/ucapan terima kasih) juga dilarang
+	// memperkenalkan diri ulang (fix-list terbaru) — balasan sapaan
+	// langsung menanggapi, bukan membuka "Halo, saya Cilo...".
+	if !strings.Contains(conversationalSystemInstruction, "memperkenalkan dirimu lagi") {
+		t.Error("conversationalSystemInstruction harus melarang perkenalan diri ulang kecuali user menanyakan informasi bot")
 	}
 }
 
