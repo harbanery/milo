@@ -3089,10 +3089,15 @@ var greetingPhrases = []string{
 
 // greetingWords are bare time-of-day/farewell words that carry the greeting
 // intent on their own when the whole message is at most two of them plus a
-// softener ("pagi", "malam ya", "sampai jumpa ya").
+// softener ("pagi", "malam ya", "sampai jumpa ya"). DROID.md fix-list
+// terbaru (behaviour FAQ, contoh keluhan "misalkan halo atau apapun"):
+// sapaan telanjang "halo"/"hai"/"hello" juga masuk — pesan pembuka seperti
+// itu dibalas konversasional di giliran mana pun, bukan fallback/kartu
+// kontak, dan tidak pernah menyentuh retrieval FAQ.
 var greetingWords = map[string]struct{}{
 	"pagi": {}, "siang": {}, "sore": {}, "malam": {},
 	"jumpa": {}, "sampai": {}, "selamat": {},
+	"halo": {}, "hai": {}, "hello": {},
 }
 
 // isGreeting reports whether the message is a greeting or farewell: the

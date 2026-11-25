@@ -12,6 +12,9 @@ func TestIsGreeting(t *testing.T) {
 		"selamat sore", "selamat malam", "pagi", "Pagi!", "malam", "siang",
 		"sampai jumpa", "Sampai jumpa ya", "sampai bertemu lagi",
 		"assalamualaikum", "selamat beristirahat",
+		// DROID.md fix-list terbaru (behaviour FAQ, contoh "misalkan halo"):
+		// sapaan telanjang dibalas di giliran mana pun.
+		"halo", "Halo!", "hai", "hello", "halo pagi",
 	}
 	for _, message := range greetings {
 		if !isGreeting(message) {
@@ -25,6 +28,11 @@ func TestIsGreeting(t *testing.T) {
 		"selamat pagi, saya mau tanya cuti tahunan",
 		"jam berapa malam ini kantor tutup",
 		"selamat pagi bagaimana prosedur klaim kesehatan",
+		// A greeting that opens a REAL question is not a bare greeting
+		// (behaviour FAQ: pertanyaan tetap jalan ke retrieval, bukan balasan
+		// basa-basi).
+		"halo saya mau tanya cuti",
+		"halo apakah gajian tanggal berapa",
 		// Courtesy follow-ups are NOT greetings (they keep the citations
 		// gate of isConversationalFollowUp).
 		"terima kasih", "oke",
