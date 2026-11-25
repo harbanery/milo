@@ -87,7 +87,9 @@ func main() {
 		Table string `json:"table"`
 		Total int64  `json:"total"`
 	}
-	for _, t := range []string{"admins", "settings", "categories", "quick_chats"} {
+	// Table names must match the entity TableName() values (cilo.users,
+	// cilo.system_settings, ...) — "admins"/"settings" no longer exist.
+	for _, t := range []string{"users", "system_settings", "categories", "quick_chats"} {
 		var n int64
 		if err := db.Raw(fmt.Sprintf("SELECT count(*) FROM cilo.%s", t)).Scan(&n).Error; err == nil {
 			counts = append(counts, struct {

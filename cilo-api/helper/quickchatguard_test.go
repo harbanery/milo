@@ -21,6 +21,16 @@ func TestQuickChatCategoryHiddenExpr(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			expr := QuickChatCategoryHiddenExpr(tc.alias)
 
+			// Regression: seluruh guard HARUS dibungkus kurung — pemanggil
+			// menyisipkannya sebagai "AND NOT <expr>". Tanpa kurung luar,
+			// AND mengikat lebih kuat dari OR sehingga cabang
+			// "OR NOT EXISTS(...)" meloloskan baris tombstone/soft-delete
+			// melewati filter (fix-list !IMPORTANT "_deleted_at_ masih
+			// muncul di welcome dan chat").
+			if !strings.HasPrefix(expr, "(") || !strings.HasSuffix(expr, ")") {
+				t.Error("guard harus berupa boolean dalam kurung agar aman digabung dengan AND NOT")
+			}
+
 			// Relasi nama tag <-> kategori master data memakai alias yang
 			// diberikan (tidak ada alias default yang bocor).
 			if !strings.Contains(expr, "LOWER("+tc.alias+".name)") {

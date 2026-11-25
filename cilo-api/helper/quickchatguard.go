@@ -97,7 +97,14 @@ func QuickChatCategoryHiddenExpr(tagAlias string) string {
 	// not surface either).
 	catVisible := `cat.deleted_at IS NULL
 	  AND NOT ` + SoftDeleteMarkerExpr("cat", "name")
-	return `EXISTS (
+	// The whole guard MUST be parenthesized: callers embed it as
+	// "AND NOT <expr>". Without the outer parens SQL binds AND tighter than
+	// OR, so "... AND NOT EXISTS(A) OR NOT EXISTS(B)" let every row without
+	// an AKTIF knowledge-base master bypass the deleted_at / tombstone
+	// filters entirely (the "_deleted_at_ names still surface in welcome
+	// and chat" report, DROID.md fix-list !IMPORTANT).
+	return `(
+EXISTS (
 	SELECT 1 FROM cilo.categories cat
 	WHERE ` + quickChatGuardNameMatch(tagAlias) + `
 	  AND ` + catVisible + `
@@ -114,5 +121,5 @@ OR NOT EXISTS (
 	   OR EXISTS (SELECT 1 FROM cilo.faqs kbfaq
 	              WHERE kbfaq.category_id = cat.id
 	                AND kbfaq.deleted_at IS NULL
-	                AND kbfaq.status = 'AKTIF')))`
+	                AND kbfaq.status = 'AKTIF'))))`
 }
