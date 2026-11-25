@@ -175,6 +175,10 @@ export interface ChatResponse {
   answered: boolean;
   source: string;
   confidence: number;
+  /** Retrieval-side confidence (similarity of the matched context, 0-1). */
+  confidence_embedding: number;
+  /** Generation-side confidence (LLM-1 self-assessment, 0-1). */
+  confidence_answer: number;
   bubbles: Bubble[];
   citations: Citation[];
   contact_card?: ContactCard | null;

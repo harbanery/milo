@@ -108,6 +108,8 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"Tulis juga [[FLAG: kritik]] bila nada pesan pengguna jelas MENGKRITIK atau mengeluh (misalnya kecewa terhadap layanan, jawaban, atau proses), " +
 	"atau [[FLAG: pujian]] bila pengguna MEMUJI atau mengucapkan terima kasih — " +
 	"di luar dua nada itu jangan tulis keduanya. " +
+	"Masih pada baris terakhir yang sama, tuliskan juga tingkat keyakinanmu atas jawaban ini dalam format [[CONF: 0,00]] sampai [[CONF: 1,00]] " +
+	"(satu angka desimal 0 sampai 1; titik atau koma sama saja) — seberapa yakin jawabanmu benar dan lengkap dari konteks/gambar yang diberikan. " +
 	"Saat kamu menyebut sumber dalam jawaban, tulis secara naratif seperti \"Menurut <nama dokumen>, ...\"."
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
@@ -208,6 +210,69 @@ func extractFeedbackFlag(text string) (string, string) {
 		return strings.TrimSpace(cleaned), ""
 	}
 	return strings.TrimSpace(cleaned), strings.ToLower(matches[len(matches)-1][1])
+}
+
+// answerConfRegex matches the [[CONF: 0,85]] self-assessed confidence marker
+// (DROID.md fix-list terbaru: "confidence itu value average dari confidence
+// embedding dan generate answer"). The model closes its last line with the
+// marker right next to the [[FLAG: ...]] markers; the value is a decimal
+// 0–1 written with a dot OR a comma (Indonesian locale). extractAnswerConf
+// scrubs it before the text reaches the user.
+var answerConfRegex = regexp.MustCompile(`(?i)\[\[CONF[\t ]*:[\t ]*([0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)[\t ]*\]\]`)
+
+// extractAnswerConf scrubs every [[CONF: x]] marker from the LLM-1 reply and
+// reports the self-assessed answer confidence (0–1). ok is false when the
+// model did not emit the marker — callers then fall back to
+// flagDefaultConfidence. Values above 1 (a model writing [[CONF: 85]] as a
+// percent) are rescaled to 0–1; the result is clamped and rounded to two
+// decimals so it matches the confidence scale everywhere else.
+func extractAnswerConf(text string) (string, float64, bool) {
+	matches := answerConfRegex.FindAllStringSubmatch(text, -1)
+	cleaned := answerConfRegex.ReplaceAllString(text, "\x00")
+	cleaned = inlineFlagGapRegex.ReplaceAllStringFunc(cleaned, func(gap string) string {
+		if strings.Contains(gap, " ") {
+			return " "
+		}
+		return ""
+	})
+	if len(matches) == 0 {
+		return strings.TrimSpace(cleaned), 0, false
+	}
+	// The marker rides the last line per the prompt; take the final match.
+	raw := strings.ReplaceAll(matches[len(matches)-1][1], ",", ".")
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return strings.TrimSpace(cleaned), 0, false
+	}
+	// Values >= 2 are percents the model wrote ("85" for 85%); values just
+	// above 1 ("1,4") mean "slightly over confident" and clamp to 1.
+	if value >= 2 {
+		value /= 100
+	}
+	value = math.Min(math.Max(value, 0), 1)
+	return strings.TrimSpace(cleaned), math.Round(value*100) / 100, true
+}
+
+// flagDefaultConfidence is the answer confidence used when LLM-1 closed
+// without a [[CONF: x]] marker: a plain answered turn is fully confident
+// (yes → 1), a refusal is not (no → 0), and a clarifying question sits in
+// between (ask → 0.5).
+func flagDefaultConfidence(flag string) float64 {
+	switch flag {
+	case "no":
+		return 0
+	case "ask":
+		return 0.5
+	default:
+		return 1
+	}
+}
+
+// averageConfidence blends the two confidence components of an answer
+// (DROID.md fix-list terbaru: "confidence itu value average dari confidence
+// embedding dan generate answer"). Both inputs live on the 0–1 scale.
+func averageConfidence(embedding, answer float64) float64 {
+	return math.Round((embedding+answer)/2*100) / 100
 }
 
 // systemInstruction guides LLM-1 on the text path (DROID.md fix-list
@@ -537,9 +602,13 @@ func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, 
 		Unanswered:     false,
 		Source:         entity.SourceShortcut,
 		Confidence:     1,
-		Bubbles:        bubbles,
-		Citations:      []CitationData{},
-		CreatedAt:      assistantMessage.CreatedAt,
+		// DROID.md fix-list terbaru (confidence average): balasan topik
+		// sepenuhnya deterministik — kedua komponen 1.
+		ConfidenceEmbedding: 1,
+		ConfidenceAnswer:    1,
+		Bubbles:             bubbles,
+		Citations:           []CitationData{},
+		CreatedAt:           assistantMessage.CreatedAt,
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"conversation_id": response.ConversationID,
@@ -924,22 +993,29 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		Unanswered:     !answer.Answered,
 		Source:         answer.Source,
 		Confidence:     answer.Confidence,
-		Bubbles:        answer.Bubbles,
+		// DROID.md fix-list terbaru (confidence average): confidence final
+		// = rata-rata confidence embedding & confidence answer; kedua
+		// komponennya dikirim terpisah di response.
+		ConfidenceEmbedding: answer.ConfidenceEmbedding,
+		ConfidenceAnswer:    answer.ConfidenceAnswer,
+		Bubbles:             answer.Bubbles,
 		// DROID.md fix-list minio: the citation "Buka dokumen" link must
 		// carry a signed token — this single choke point covers the fresh
 		// RAG answer, the Redis answer cache, and the proven replay (they
 		// all flow into answer.Citations).
-		Citations:      withCitations(u.presignCitations(c.Context(), answer.Citations)),
-		ContactCard:    answer.ContactCard,
-		CreatedAt:      assistantMessage.CreatedAt,
+		Citations:   withCitations(u.presignCitations(c.Context(), answer.Citations)),
+		ContactCard: answer.ContactCard,
+		CreatedAt:   assistantMessage.CreatedAt,
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
-		"conversation_id": response.ConversationID,
-		"source":          response.Source,
-		"answered":        response.Answered,
-		"cache_hit":       hit,
-		"confidence":      response.Confidence,
-		"citations":       len(response.Citations),
+		"conversation_id":      response.ConversationID,
+		"source":               response.Source,
+		"answered":             response.Answered,
+		"cache_hit":            hit,
+		"confidence":           response.Confidence,
+		"confidence_embedding": response.ConfidenceEmbedding,
+		"confidence_answer":    response.ConfidenceAnswer,
+		"citations":            len(response.Citations),
 	})).Info("")
 	return helper.OK(c, "Jawaban berhasil dibuat", response)
 }
@@ -985,9 +1061,13 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module strin
 		Unanswered:     false,
 		Source:         entity.SourceShortcut,
 		Confidence:     1,
-		Bubbles:        bubbles,
-		Citations:      []CitationData{},
-		CreatedAt:      assistantMessage.CreatedAt,
+		// DROID.md fix-list terbaru (confidence average): template pintasan
+		// sepenuhnya deterministik — kedua komponen 1.
+		ConfidenceEmbedding: 1,
+		ConfidenceAnswer:    1,
+		Bubbles:             bubbles,
+		Citations:           []CitationData{},
+		CreatedAt:           assistantMessage.CreatedAt,
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"conversation_id": response.ConversationID,
@@ -1077,12 +1157,18 @@ func (u *chatUseCase) lookupProvenAnswer(message string) *cachedAnswer {
 		replayed = append(replayed, data)
 	}
 	return &cachedAnswer{
-		Answer:     row.Text,
+		Answer: row.Text,
 		Answered:   true,
 		Source:     entity.SourceCache,
 		Confidence: row.Confidence,
-		Bubbles:    textBubbles(row.Text),
-		Citations:  replayed,
+		// DROID.md fix-list terbaru (confidence average): replay dari
+		// messages.confidence hanya menyimpan nilai rata-ratanya, jadi
+		// kedua komponen mirror nilai tersebut (split aslinya tidak
+		// dipertahankan di tabel — skema 14 tabel tetap).
+		ConfidenceEmbedding: row.Confidence,
+		ConfidenceAnswer:    row.Confidence,
+		Bubbles:             textBubbles(row.Text),
+		Citations:           replayed,
 	}
 }
 
@@ -1097,6 +1183,14 @@ func (u *chatUseCase) readAnswerCache(ctx context.Context, key string) (cachedAn
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil || answer.Answer == "" {
 		return cachedAnswer{}, false
+	}
+	// DROID.md fix-list terbaru (confidence average): entri cache yang
+	// ditulis sebelum split confidence ada hanya memuat rata-ratanya —
+	// mirror-kan ke kedua komponen supaya payload cache hit tetap
+	// konsisten (TTL 10 menit, jadi hanya entri transisi).
+	if answer.ConfidenceEmbedding == 0 && answer.ConfidenceAnswer == 0 && answer.Confidence > 0 {
+		answer.ConfidenceEmbedding = answer.Confidence
+		answer.ConfidenceAnswer = answer.Confidence
 	}
 	return answer, true
 }
@@ -1590,7 +1684,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	}
 
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
-		return u.buildFallbackAnswer(message, conversationCategory)
+		return u.buildFallbackAnswer(message, conversationCategory, bestConfidence(chunks, faqs))
 	}
 
 	confidence := bestConfidence(matchedChunks, matchedFaqs)
@@ -1619,6 +1713,16 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// namun masih dalam konteks — bot membalas dengan pertanyaan klarifikasi.
 	answerText, flag := extractAnswerFlag(gen.Text)
 	gen.Text = answerText
+	// DROID.md fix-list terbaru (confidence average): LLM-1 menutup baris
+	// terakhirnya juga dengan [[CONF: x]] — keyakinan model atas jawabannya
+	// sendiri. Tanpa marker, fallback mengikuti flag-nya (yes → 1, ask →
+	// 0.5, no → 0).
+	var answerConf float64
+	var hasAnswerConf bool
+	gen.Text, answerConf, hasAnswerConf = extractAnswerConf(gen.Text)
+	if !hasAnswerConf {
+		answerConf = flagDefaultConfidence(flag)
+	}
 	// DROID.md fix-list terbaru (flag sitasi): buang marker opsional
 	// [[FLAG: sitasi]] sebelum cabut mana pun menampilkan teksnya — hadir
 	// hanya bila pengguna meminta sitasi/dokumen/sumbernya.
@@ -1632,11 +1736,13 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
 	// DROID.md fix-list (logger logrus, "digabung saja"): satu baris
 	// "response" memuat answer_raw (sebelum ekstraksi flag) + answer final
-	// yang dilihat pengguna + flag gilirannya.
+	// yang dilihat pengguna + flag gilirannya + confidence jawaban dari
+	// generate answer (bukan confidence embedding).
 	u.logLLMAnswer(sessionID, module, "rag", rawAnswer, gen.Text, fiber.Map{
-		"flag":          flag,
-		"flag_sitasi":   wantsSitasi,
-		"flag_feedback": feedbackFlag,
+		"flag":              flag,
+		"flag_sitasi":       wantsSitasi,
+		"flag_feedback":     feedbackFlag,
+		"confidence_answer": answerConf,
 	})
 	if flag == "no" {
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
@@ -1644,7 +1750,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// before the text is displayed. The contact card follows the
 		// DISCUSSED category of the retrieved context (fallback: default).
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), confidence, gen.TokensIn, gen.TokensOut), nil
+		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), confidence, answerConf, gen.TokensIn, gen.TokensOut), nil
 	}
 	if flag == "ask" {
 		// DROID.md fix-list terbaru (flag ask): kurang yakin karena
@@ -1653,7 +1759,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// dihitung terjawab, TANPA sitasi, TANPA quick chat/groups, dan
 		// TANPA kartu kontak.
 		askText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildAskedAnswer(askText, confidence, gen.TokensIn, gen.TokensOut), nil
+		return u.buildAskedAnswer(askText, confidence, answerConf, gen.TokensIn, gen.TokensOut), nil
 	}
 
 	// DROID.md fix-list: citations are DOCUMENTS ONLY — the reply may cite
@@ -1708,12 +1814,17 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	}
 
 	return cachedAnswer{
-		Answer:     gen.Text,
+		Answer: gen.Text,
 		Answered:   true,
 		Source:     source,
-		Confidence: confidence,
-		Bubbles:    bubbles,
-		Citations:  citations,
+		// DROID.md fix-list terbaru (confidence average): confidence final
+		// = rata-rata confidence embedding (skor retrieval terbaik) dan
+		// confidence answer (self-assessment [[CONF: x]] LLM-1).
+		Confidence:          averageConfidence(confidence, answerConf),
+		ConfidenceEmbedding: confidence,
+		ConfidenceAnswer:    answerConf,
+		Bubbles:             bubbles,
+		Citations:           citations,
 		// Discussed category of the cited context (DROID.md fix-list:
 		// history title = kategori yang sedang dibahas) — also the anchor
 		// that filters cross-category FAQ citations.
@@ -1827,6 +1938,14 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// [[FLAG: ask]] = pertanyaan klarifikasi tanpa sitasi/chip/kontak.
 	answerText, flag := extractAnswerFlag(gen.Text)
 	gen.Text = answerText
+	// DROID.md fix-list terbaru (confidence average): self-assessment
+	// [[CONF: x]] LLM-1 di jalur gambar — sama seperti jalur teks.
+	var answerConf float64
+	var hasAnswerConf bool
+	gen.Text, answerConf, hasAnswerConf = extractAnswerConf(gen.Text)
+	if !hasAnswerConf {
+		answerConf = flagDefaultConfidence(flag)
+	}
 	// DROID.md fix-list terbaru (flag sitasi): marker opsional
 	// [[FLAG: sitasi]] ikut dibersihkan di jalur gambar — hadir hanya bila
 	// pengguna meminta sitasi/dokumen/sumbernya.
@@ -1838,24 +1957,26 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	var feedbackFlag string
 	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
 	// DROID.md fix-list (logger logrus, "digabung saja"): satu baris
-	// "response" gabungan pada jalur gambar.
+	// "response" gabungan pada jalur gambar, termasuk confidence jawaban
+	// dari generate answer (bukan confidence embedding).
 	u.logLLMAnswer(sessionID, module, "image", rawAnswer, gen.Text, fiber.Map{
-		"flag":          flag,
-		"flag_sitasi":   wantsSitasi,
-		"flag_feedback": feedbackFlag,
+		"flag":              flag,
+		"flag_sitasi":       wantsSitasi,
+		"flag_feedback":     feedbackFlag,
+		"confidence_answer": answerConf,
 	})
 	if flag == "no" {
 		// DROID.md fix-list: refused answers carry no citations — strip the
 		// copied [n] markers, exactly like the text path. The contact card
 		// follows the DISCUSSED category (fallback: default).
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
+		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), bestConfidence(matchedChunks, matchedFaqs), answerConf, gen.TokensIn, gen.TokensOut), nil
 	}
 	if flag == "ask" {
 		// DROID.md fix-list terbaru (flag ask): pertanyaan klarifikasi di
 		// jalur gambar juga tanpa sitasi, quick chat/groups, dan kontak.
 		askText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildAskedAnswer(askText, bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut), nil
+		return u.buildAskedAnswer(askText, bestConfidence(matchedChunks, matchedFaqs), answerConf, gen.TokensIn, gen.TokensOut), nil
 	}
 
 	// DROID.md fix-list: citations are DOCUMENTS ONLY (FAQs live in the
@@ -1900,13 +2021,25 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups()})
 	}
 
+	// DROID.md fix-list terbaru (confidence average): sama dengan jalur
+	// teks — confidence final adalah rata-rata skor retrieval dan
+	// self-assessment LLM-1. Gambar tanpa teks tidak menjalankan retrieval,
+	// jadi komponen embedding mengikuti komponen answer.
+	imageConfidence := bestConfidence(matchedChunks, matchedFaqs)
+	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
+		imageConfidence = answerConf
+	}
 	return cachedAnswer{
-		Answer:     gen.Text,
+		Answer: gen.Text,
 		Answered:   true,
 		Source:     source,
-		Confidence: bestConfidence(matchedChunks, matchedFaqs),
-		Bubbles:    bubbles,
-		Citations:  citations,
+		// DROID.md fix-list terbaru (confidence average): confidence final
+		// = rata-rata confidence embedding dan confidence answer.
+		Confidence:          averageConfidence(imageConfidence, answerConf),
+		ConfidenceEmbedding: imageConfidence,
+		ConfidenceAnswer:    answerConf,
+		Bubbles:             bubbles,
+		Citations:           citations,
 		// Discussed category of the cited context (DROID.md fix-list:
 		// history title = kategori yang sedang dibahas) — also the anchor
 		// that filters cross-category FAQ citations.
@@ -2314,7 +2447,9 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 	"Bila pengguna menanyakan topik lain, tawarkan topik yang tersedia dari daftar yang diberikan. " +
 	"Jangan mengarang kebijakan atau informasi kepegawaian. " +
 	"Tutup jawabanmu dengan [[FLAG: kritik]] bila pesan pengguna jelas MENGKRITIK atau mengeluh, " +
-	"atau [[FLAG: pujian]] bila pengguna MEMUJI atau mengucapkan terima kasih — di luar dua nada itu jangan tulis flag apa pun."
+	"atau [[FLAG: pujian]] bila pengguna MEMUJI atau mengucapkan terima kasih — di luar dua nada itu jangan tulis flag apa pun. " +
+	"Masih pada baris terakhir yang sama, tuliskan juga tingkat keyakinanmu atas jawaban ini dalam format [[CONF: 0,00]] sampai [[CONF: 1,00]] " +
+	"(satu angka desimal 0 sampai 1; titik atau koma sama saja)."
 
 // replyConversational serves the mild follow-up answer (DROID.md chat item
 // 3): LLM-1 replies without retrieved context, the response carries NO
@@ -2358,18 +2493,33 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	// chips seperti perilaku semula.
 	replyText, feedbackFlag := extractFeedbackFlag(gen.Text)
 	gen.Text = replyText
+	// DROID.md fix-list terbaru (confidence average): self-assessment
+	// [[CONF: x]] LLM-1 pada jalur basa-basi; tanpa marker dianggap penuh
+	// (jawaban konversasional bukan jawaban berbasis konteks).
+	replyText, answerConf, hasAnswerConf := extractAnswerConf(gen.Text)
+	gen.Text = replyText
+	if !hasAnswerConf {
+		answerConf = 1
+	}
 	if genErr == nil {
 		u.logLLMAnswer(sessionID, module, "conversational", rawAnswer, gen.Text, fiber.Map{
-			"flag_feedback": feedbackFlag,
+			"flag_feedback":     feedbackFlag,
+			"confidence_answer": answerConf,
 		})
 	}
 	reply := cachedAnswer{
-		Answer:    gen.Text,
-		Answered:  true,
-		Source:    entity.SourceRAG,
-		Bubbles:   textBubbles(gen.Text),
-		TokensIn:  gen.TokensIn,
-		TokensOut: gen.TokensOut,
+		Answer: gen.Text,
+		Answered: true,
+		Source:  entity.SourceRAG,
+		// DROID.md fix-list terbaru (confidence average): jalur basa-basi
+		// tidak menjalankan retrieval, jadi komponen embedding mengikuti
+		// komponen answer (rata-ratanya = answer).
+		Confidence:          answerConf,
+		ConfidenceEmbedding: answerConf,
+		ConfidenceAnswer:    answerConf,
+		Bubbles:             textBubbles(gen.Text),
+		TokensIn:            gen.TokensIn,
+		TokensOut:           gen.TokensOut,
 	}
 	if genErr != nil {
 		// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak lagi
@@ -2446,12 +2596,12 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 // claiming the data is missing.
 const geminiFailureApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Cilo sedang kesulitan menghubungi pusat pengetahuan sekarang. Silakan coba kirimkan pertanyaannya beberapa saat lagi."
 
-func (u *chatUseCase) buildFallbackAnswer(message string, conversationCategory *int64) (cachedAnswer, error) {
+func (u *chatUseCase) buildFallbackAnswer(message string, conversationCategory *int64, embeddingConfidence float64) (cachedAnswer, error) {
 	subject := strings.TrimSpace(message)
 	if subject == "" {
 		subject = "gambar yang Anda kirim"
 	}
-	return u.buildFallbackWithApology(fmt.Sprintf(fallbackApologyFormat, subject), conversationCategory)
+	return u.buildFallbackWithApology(fmt.Sprintf(fallbackApologyFormat, subject), conversationCategory, embeddingConfidence)
 }
 
 // buildErrorFallback serves the structured fallback layout when LLM-1 itself
@@ -2459,7 +2609,7 @@ func (u *chatUseCase) buildFallbackAnswer(message string, conversationCategory *
 // Like every unanswered fallback it carries NO citations, and it is never
 // written to the answer cache â€” the failure is transient.
 func (u *chatUseCase) buildErrorFallback(conversationCategory *int64) cachedAnswer {
-	fallback, _ := u.buildFallbackWithApology(geminiFailureApology, conversationCategory)
+	fallback, _ := u.buildFallbackWithApology(geminiFailureApology, conversationCategory, 0)
 	return fallback
 }
 
@@ -2476,7 +2626,7 @@ const geminiLocationUnsupportedApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Layanan A
 // failure copy.
 func (u *chatUseCase) buildErrorFallbackFor(err error, conversationCategory *int64) cachedAnswer {
 	if helper.IsGeminiLocationUnsupported(err) {
-		fallback, _ := u.buildFallbackWithApology(geminiLocationUnsupportedApology, conversationCategory)
+		fallback, _ := u.buildFallbackWithApology(geminiLocationUnsupportedApology, conversationCategory, 0)
 		return fallback
 	}
 	return u.buildErrorFallback(conversationCategory)
@@ -2491,7 +2641,7 @@ func (u *chatUseCase) buildErrorFallbackFor(err error, conversationCategory *int
 // one, otherwise the default contact category (DROID.md fix-list: "kontak
 // yang dihubungi menyesuaikan kategorinya, jika kategori tidak ada atau
 // Umum maka menghubungi nomor default").
-func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCategory *int64) (cachedAnswer, error) {
+func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCategory *int64, embeddingConfidence float64) (cachedAnswer, error) {
 	quickChats := []entity.QuickChat{}
 	if list, err := u.Repo.ListRankedQuickChats(); err == nil {
 		quickChats = limitQuickChats(list)
@@ -2524,13 +2674,18 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: contactCard})
 
 	answer := cachedAnswer{
-		Answer:      apology + "\n\n" + chatHint + "\n\n" + fallbackContactHint,
-		Answered:    false,
-		Source:      entity.SourceFallback,
-		Confidence:  0,
-		Bubbles:     bubbles,
-		Citations:   []CitationData{},
-		ContactCard: contactCard,
+		Answer:    apology + "\n\n" + chatHint + "\n\n" + fallbackContactHint,
+		Answered:  false,
+		Source:    entity.SourceFallback,
+		// DROID.md fix-list terbaru (confidence average): fallback tidak
+		// menghasilkan jawaban dari LLM-1, jadi confidence answer = 0 dan
+		// confidence final = rata-rata skor embedding dengan 0.
+		Confidence:          averageConfidence(embeddingConfidence, 0),
+		ConfidenceEmbedding: embeddingConfidence,
+		ConfidenceAnswer:    0,
+		Bubbles:             bubbles,
+		Citations:           []CitationData{},
+		ContactCard:         contactCard,
 	}
 
 	return answer, nil
@@ -2546,16 +2701,20 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 // to the user. The turn counts as ANSWERED (not the unanswered fallback —
 // feedback stays available) and, per the fix-list, carries NO citations,
 // NO quick chats / quick chat groups, and NO contact card.
-func (u *chatUseCase) buildAskedAnswer(question string, confidence float64, tokensIn int, tokensOut int) cachedAnswer {
+func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence float64, answerConfidence float64, tokensIn int, tokensOut int) cachedAnswer {
 	return cachedAnswer{
-		Answer:     question,
+		Answer: question,
 		Answered:   true,
 		Source:     entity.SourceRAG,
-		Confidence: confidence,
-		Bubbles:    textBubbles(question),
-		Citations:  []CitationData{},
-		TokensIn:   tokensIn,
-		TokensOut:  tokensOut,
+		Confidence: averageConfidence(embeddingConfidence, answerConfidence),
+		// DROID.md fix-list terbaru (confidence average): split komponen
+		// confidence ikut dikirim ke response.
+		ConfidenceEmbedding: embeddingConfidence,
+		ConfidenceAnswer:    answerConfidence,
+		Bubbles:             textBubbles(question),
+		Citations:           []CitationData{},
+		TokensIn:            tokensIn,
+		TokensOut:           tokensOut,
 	}
 }
 
@@ -2570,7 +2729,7 @@ func (u *chatUseCase) buildAskedAnswer(question string, confidence float64, toke
 // DISCUSSED category's contact when it carries one, otherwise the default
 // contact category); citations are dropped, and feedback will not be
 // offered.
-func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *int64, confidence float64, tokensIn int, tokensOut int) cachedAnswer {
+func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *int64, embeddingConfidence float64, answerConfidence float64, tokensIn int, tokensOut int) cachedAnswer {
 	quickChats := []entity.QuickChat{}
 	if list, err := u.Repo.ListRankedQuickChats(); err == nil {
 		quickChats = limitQuickChats(list)
@@ -2599,12 +2758,16 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 		Answer:      answerText,
 		Answered:    false,
 		Source:      entity.SourceFallback,
-		Confidence:  confidence,
-		Bubbles:     bubbles,
-		Citations:   []CitationData{},
-		ContactCard: contactCard,
-		TokensIn:    tokensIn,
-		TokensOut:   tokensOut,
+		Confidence:  averageConfidence(embeddingConfidence, answerConfidence),
+		// DROID.md fix-list terbaru (confidence average): split komponen
+		// confidence ikut dikirim ke response.
+		ConfidenceEmbedding: embeddingConfidence,
+		ConfidenceAnswer:    answerConfidence,
+		Bubbles:             bubbles,
+		Citations:           []CitationData{},
+		ContactCard:         contactCard,
+		TokensIn:            tokensIn,
+		TokensOut:           tokensOut,
 	}
 }
 
@@ -2664,13 +2827,18 @@ func bestActiveFaq(faqs []FaqVectorResult) *FaqVectorResult {
 // and the FAQ's own category anchors the conversation history title.
 func faqDirectAnswer(faq FaqVectorResult) cachedAnswer {
 	return cachedAnswer{
-		Answer:     faq.Answer,
+		Answer: faq.Answer,
 		Answered:   true,
 		Source:     entity.SourceFAQ,
-		Confidence: faq.Score,
-		Bubbles:    textBubbles(faq.Answer),
-		CategoryID: faq.CategoryID,
-		FaqID:      &faq.ID,
+		Confidence: averageConfidence(faq.Score, 1),
+		// DROID.md fix-list terbaru (confidence average): jawaban FAQ AKTIF
+		// dikirim verbatim dari admin (tidak di-generate LLM-1), jadi
+		// confidence answer = 1; komponen embedding tetap skor kecocokan.
+		ConfidenceEmbedding: faq.Score,
+		ConfidenceAnswer:    1,
+		Bubbles:             textBubbles(faq.Answer),
+		CategoryID:          faq.CategoryID,
+		FaqID:               &faq.ID,
 	}
 }
 

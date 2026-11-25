@@ -328,5 +328,138 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		if !strings.Contains(instruction, "**tebal**") {
 			t.Errorf("%s: instruksi harus memerintahkan bold kata penting memakai **tebal**", name)
 		}
+		// DROID.md fix-list terbaru (confidence average): instruksi harus
+		// meminta self-assessment [[CONF: x]] pada baris terakhir.
+		if !strings.Contains(instruction, "[[CONF: 0,00]]") {
+			t.Errorf("%s: instruksi harus memuat marker confidence [[CONF: 0,00]]", name)
+		}
+	}
+	// Jalur basa-basi juga diajarkan marker confidence yang sama.
+	if !strings.Contains(conversationalSystemInstruction, "[[CONF: 0,00]]") {
+		t.Error("conversationalSystemInstruction harus memuat marker confidence [[CONF: 0,00]]")
+	}
+}
+
+// DROID.md fix-list terbaru (confidence average): "confidence itu value
+// average dari confidence embedding dan generate answer, ada confidence
+// embedding dan confidence answer". extractAnswerConf harus membuang marker
+// [[CONF: x]] dari teks (titik/koma desimal, model menulis persen) dan
+// flagDefaultConfidence memberi default per flag; averageConfidence
+// merata-rata kedua komponen (2 desimal).
+func TestExtractAnswerConf(t *testing.T) {
+	cases := []struct {
+		name      string
+		input     string
+		wantText  string
+		wantConf  float64
+		wantFound bool
+	}{
+		{
+			name:      "koma desimal di baris terakhir",
+			input:     "Cuti tahunan 12 hari kerja.\n[[FLAG: yes]] [[CONF: 0,85]]",
+			wantText:  "Cuti tahunan 12 hari kerja.\n[[FLAG: yes]]",
+			wantConf:  0.85,
+			wantFound: true,
+		},
+		{
+			name:      "titik desimal",
+			input:     "Jawaban.\n[[CONF: 0.7]]",
+			wantText:  "Jawaban.",
+			wantConf:  0.7,
+			wantFound: true,
+		},
+		{
+			name:      "model menulis persen — diskalakan",
+			input:     "Jawaban.\n[[CONF: 85]]",
+			wantText:  "Jawaban.",
+			wantConf:  0.85,
+			wantFound: true,
+		},
+		{
+			name:      "nilai di luar rentang di-clamp",
+			input:     "Jawaban.\n[[CONF: 1,4]]",
+			wantText:  "Jawaban.",
+			wantConf:  1,
+			wantFound: true,
+		},
+		{
+			name:      "marker inline di tengah kalimat dibersihkan",
+			input:     "Keyakinan [[CONF: 0.9]] penuh.",
+			wantText:  "Keyakinan penuh.",
+			wantConf:  0.9,
+			wantFound: true,
+		},
+		{
+			name:      "tanpa marker",
+			input:     "Jawaban biasa.",
+			wantText:  "Jawaban biasa.",
+			wantConf:  0,
+			wantFound: false,
+		},
+		{
+			name:      "dua marker — terakhir menang",
+			input:     "Jawaban.\n[[CONF: 0.4]] [[CONF: 0,95]]",
+			wantText:  "Jawaban.",
+			wantConf:  0.95,
+			wantFound: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotText, gotConf, gotFound := extractAnswerConf(tc.input)
+			if gotText != tc.wantText {
+				t.Errorf("teks = %q, ingin %q", gotText, tc.wantText)
+			}
+			if gotConf != tc.wantConf {
+				t.Errorf("confidence = %v, ingin %v", gotConf, tc.wantConf)
+			}
+			if gotFound != tc.wantFound {
+				t.Errorf("found = %v, ingin %v", gotFound, tc.wantFound)
+			}
+		})
+	}
+
+	// Ekstraksi berantai penuh (terjawab → conf → sitasi → nada) tidak
+	// boleh menyisakan marker apa pun di teks.
+	raw := "Jawaban.\n[[FLAG: yes]] [[CONF: 0,8]] [[FLAG: sitasi]] [[FLAG: pujian]]"
+	text, flag := extractAnswerFlag(raw)
+	text, conf, found := extractAnswerConf(text)
+	text, wantsSitasi := extractSitasiFlag(text)
+	text, feedback := extractFeedbackFlag(text)
+	if text != "Jawaban." || flag != "yes" || conf != 0.8 || !found || !wantsSitasi || feedback != "pujian" {
+		t.Errorf("ekstraksi berantai = (%q, %q, %v, %v, %v, %q), ingin (%q, %q, 0.8, true, true, %q)",
+			text, flag, conf, found, wantsSitasi, feedback, "Jawaban.", "yes", "pujian")
+	}
+}
+
+// flagDefaultConfidence mengikuti flag jawaban saat marker [[CONF: x]]
+// tidak ditulis LLM-1: yes → 1, ask → 0.5, no → 0.
+func TestFlagDefaultConfidence(t *testing.T) {
+	cases := map[string]float64{
+		"yes": 1,
+		"ask": 0.5,
+		"no":  0,
+		"":    1,
+	}
+	for flag, want := range cases {
+		if got := flagDefaultConfidence(flag); got != want {
+			t.Errorf("flagDefaultConfidence(%q) = %v, ingin %v", flag, got, want)
+		}
+	}
+}
+
+// averageConfidence merata-ratakan komponen embedding dan answer dengan
+// pembulatan 2 desimal (0.72 dan 0.85 → 0.78; konvensi rounding sama dengan
+// bestConfidence).
+func TestAverageConfidence(t *testing.T) {
+	if got := averageConfidence(0.72, 0.85); got != 0.78 {
+		t.Errorf("averageConfidence(0.72, 0.85) = %v, ingin 0.78", got)
+	}
+	if got := averageConfidence(0.45, 0); got != 0.23 {
+		t.Errorf("averageConfidence(0.45, 0) = %v, ingin 0.23 (fallback tanpa jawaban)", got)
+	}
+	if got := averageConfidence(1, 1); got != 1 {
+		t.Errorf("averageConfidence(1, 1) = %v, ingin 1", got)
 	}
 }

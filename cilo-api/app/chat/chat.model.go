@@ -82,10 +82,21 @@ type ChatResponse struct {
 	Unanswered     bool             `json:"unanswered"`
 	Source         string           `json:"source"`
 	Confidence     float64          `json:"confidence"`
-	Bubbles        []Bubble         `json:"bubbles"`
-	Citations      []CitationData   `json:"citations"`
-	ContactCard    *ContactCardData `json:"contact_card"`
-	CreatedAt      time.Time        `json:"created_at"`
+	// ConfidenceEmbedding is the retrieval-side confidence: the best
+	// cosine/hybrid similarity score of the matched context (0 when the
+	// path never ran a retrieval). ConfidenceAnswer is the generation-side
+	// confidence: LLM-1's own [[CONF: x]] self-assessment (1 for fully
+	// deterministic answers — shortcut templates and verbatim AKTIF FAQ
+	// replies; 0 when nothing was generated at all). Confidence is the
+	// AVERAGE of the two (DROID.md fix-list terbaru); when a component does
+	// not exist for the path it mirrors the other so the average degrades
+	// gracefully.
+	ConfidenceEmbedding float64          `json:"confidence_embedding"`
+	ConfidenceAnswer    float64          `json:"confidence_answer"`
+	Bubbles             []Bubble         `json:"bubbles"`
+	Citations           []CitationData   `json:"citations"`
+	ContactCard         *ContactCardData `json:"contact_card"`
+	CreatedAt           time.Time        `json:"created_at"`
 }
 
 // cachedAnswer is the Redis-cached answer payload (TTL 600s).
@@ -94,9 +105,15 @@ type cachedAnswer struct {
 	Answered    bool             `json:"answered"`
 	Source      string           `json:"source"`
 	Confidence  float64          `json:"confidence"`
-	Bubbles     []Bubble         `json:"bubbles"`
-	Citations   []CitationData   `json:"citations"`
-	ContactCard *ContactCardData `json:"contact_card,omitempty"`
+	// ConfidenceEmbedding / ConfidenceAnswer carry the split behind
+	// Confidence (DROID.md fix-list terbaru): the retrieval-side score and
+	// the LLM-1 [[CONF: x]] self-assessment. Cached together with the blend
+	// so a cache hit / proven replay re-serves the same triple.
+	ConfidenceEmbedding float64          `json:"confidence_embedding,omitempty"`
+	ConfidenceAnswer    float64          `json:"confidence_answer,omitempty"`
+	Bubbles             []Bubble         `json:"bubbles"`
+	Citations           []CitationData   `json:"citations"`
+	ContactCard         *ContactCardData `json:"contact_card,omitempty"`
 	// CategoryID is the knowledge category of the cited context
 	// (DROID.md fix-list history conversations: conversations.category_id
 	// tracks the discussed category so the history title is the category).

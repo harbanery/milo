@@ -493,7 +493,18 @@
           },
           "confidence": {
             "type": "number",
-            "format": "double"
+            "format": "double",
+            "description": "Rata-rata confidence_embedding dan confidence_answer."
+          },
+          "confidence_embedding": {
+            "type": "number",
+            "format": "double",
+            "description": "Confidence retrieval: skor kemiripan konteks terpilih (0-1)."
+          },
+          "confidence_answer": {
+            "type": "number",
+            "format": "double",
+            "description": "Confidence generate answer: self-assessment LLM-1 (0-1); 1 untuk jawaban deterministik."
           },
           "bubbles": {
             "type": "array",
@@ -663,7 +674,8 @@
           },
           "confidence": {
             "type": "number",
-            "format": "double"
+            "format": "double",
+            "description": "Nilai rata-rata (embedding & answer) yang tersimpan di messages.confidence."
           },
           "unanswered": {
             "type": "boolean"

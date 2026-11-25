@@ -49,8 +49,14 @@ func TestFaqDirectAnswerShipsStoredWording(t *testing.T) {
 	if !answer.Answered || answer.Source != entity.SourceFAQ {
 		t.Fatalf("direct FAQ answer = answered %v source %s; want true/%s", answer.Answered, answer.Source, entity.SourceFAQ)
 	}
-	if answer.Confidence != faq.Score {
-		t.Fatalf("confidence = %v; want the FAQ similarity score %v", answer.Confidence, faq.Score)
+	if answer.ConfidenceEmbedding != faq.Score {
+		t.Fatalf("confidence_embedding = %v; want the FAQ similarity score %v", answer.ConfidenceEmbedding, faq.Score)
+	}
+	if answer.ConfidenceAnswer != 1 {
+		t.Fatalf("confidence_answer = %v; want 1 (admin-authored verbatim, no generation)", answer.ConfidenceAnswer)
+	}
+	if want := averageConfidence(faq.Score, 1); answer.Confidence != want {
+		t.Fatalf("confidence = %v; want the embedding/answer average %v (DROID.md fix-list terbaru)", answer.Confidence, want)
 	}
 	if len(answer.Citations) != 0 {
 		t.Fatalf("AKTIF FAQ answer needs no citations, got %d", len(answer.Citations))
