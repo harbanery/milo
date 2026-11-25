@@ -58,6 +58,13 @@ type CitationData struct {
 	SourceID        string  `json:"source_id,omitempty"`
 	DocumentTitle   string  `json:"document_title,omitempty"`
 	DocumentVersion string  `json:"document_version,omitempty"`
+	// DocumentFileName is the complete stored file name of the cited
+	// document (DROID.md fix-list terbaru: "nama file/dokumen harus
+	// lengkap") and DocumentType its short display kind — "pdf", "pptx",
+	// "txt" (DROID.md fix-list: "tipe dokumennya tolong tampilkan di
+	// response baik pdf, pptx atau txt"). Empty for FAQ citations.
+	DocumentFileName string  `json:"document_file_name,omitempty"`
+	DocumentType     string  `json:"document_type,omitempty"`
 	PageNumber      int     `json:"page_number,omitempty"`
 	Bab             string  `json:"bab,omitempty"`
 	Pasal           string  `json:"pasal,omitempty"`
@@ -143,6 +150,12 @@ type VectorResult struct {
 	DocumentTitle   string
 	DocumentVersion string
 	DocumentURL     string
+	// DocumentFileName/DocumentMime ride along so every citation can show
+	// the complete file name and the pdf/pptx/txt type (DROID.md fix-list:
+	// "nama file/dokumen harus lengkap" + "tipe dokumennya tolong
+	// tampilkan di response baik pdf, pptx atau txt").
+	DocumentFileName string
+	DocumentMime     string
 	CategoryID      *int64
 	ChunkIndex      int
 	PageNumber      int
@@ -260,6 +273,8 @@ type RetrievalPreviewDocument struct {
 	DocumentID      int64   `json:"document_id"`
 	Title           string  `json:"title"`
 	Version         string  `json:"version"`
+	DocumentType    string  `json:"document_type,omitempty"`
+	FileName        string  `json:"document_file_name,omitempty"`
 	PageNumber      int     `json:"page_number"`
 	Bab             string  `json:"bab,omitempty"`
 	Pasal           string  `json:"pasal,omitempty"`

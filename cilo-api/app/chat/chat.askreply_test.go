@@ -3,6 +3,8 @@ package chat
 import (
 	"strings"
 	"testing"
+
+	"github.com/sirupsen/logrus"
 )
 
 // DROID.md fix-list terbaru (follow-up flag ask): "saat user menjawab yes
@@ -83,8 +85,8 @@ func TestAskReplayContext(t *testing.T) {
 // mencatat pending ask di Redis — properti lain (terjawab, tanpa sitasi,
 // tanpa chips/kontak) tetap sama.
 func TestBuildAskedAnswerMarksIsAsk(t *testing.T) {
-	u := &chatUseCase{}
-	answer := u.buildAskedAnswer("Maksudnya rawat inap atau rawat jalan?", 0.62, 0.5, 120, 40)
+	u := &chatUseCase{Log: logrus.New()}
+	answer := u.buildAskedAnswer("Maksudnya rawat inap atau rawat jalan?", 0.62, 0.5, 120, 40, "test-session", "TEST")
 	if !answer.IsAsk {
 		t.Error("jawaban ask harus membawa IsAsk=true (pending ask di Redis)")
 	}
@@ -102,12 +104,12 @@ func TestBuildAskedAnswerMarksIsAsk(t *testing.T) {
 // Pending ask di Redis bersifat best-effort: tanpa klien Redis (mis. unit
 // test), loadPendingAsk mengembalikan nil dan store/clear tidak panic.
 func TestPendingAskWithoutRedis(t *testing.T) {
-	u := &chatUseCase{}
-	if got := u.loadPendingAsk(42); got != nil {
+	u := &chatUseCase{Log: logrus.New()}
+	if got := u.loadPendingAsk(42, "test-session", "TEST"); got != nil {
 		t.Errorf("loadPendingAsk tanpa Redis = %+v, ingin nil", got)
 	}
-	u.storePendingAsk(42, "q", "a")
-	u.clearPendingAsk(42)
+	u.storePendingAsk(42, "q", "a", "test-session", "TEST")
+	u.clearPendingAsk(42, "test-session", "TEST")
 	if key := pendingAskKey(42); key != "chatbot:ask:42" {
 		t.Errorf("pendingAskKey = %q, ingin chatbot:ask:42", key)
 	}

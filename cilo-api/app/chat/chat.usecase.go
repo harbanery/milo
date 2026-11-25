@@ -110,7 +110,8 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"di luar dua nada itu jangan tulis keduanya. " +
 	"Masih pada baris terakhir yang sama, tuliskan juga tingkat keyakinanmu atas jawaban ini dalam format [[CONF: 0,00]] sampai [[CONF: 1,00]] " +
 	"(satu angka desimal 0 sampai 1; titik atau koma sama saja) — seberapa yakin jawabanmu benar dan lengkap dari konteks/gambar yang diberikan. " +
-	"Saat kamu menyebut sumber dalam jawaban, tulis secara naratif seperti \"Menurut <nama dokumen>, ...\"."
+	"Saat kamu menyebut sumber dalam jawaban, tulis secara naratif seperti \"Menurut <nama dokumen>, ...\" " +
+	"memakai NAMA FILE dokumen yang LENGKAP persis seperti tercantum pada konteks (mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf, ...\")."
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
 // [[FLAG: ask]] marker.
@@ -367,7 +368,7 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
 
-	requester, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c, sessionID, module)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
@@ -471,14 +472,27 @@ func (u *chatUseCase) chatQuickChatGroups(rankedChats []entity.QuickChat) []Quic
 // chips without retrieved context (the fallback and the conversational
 // follow-up, DROID.md item 3). Repository errors degrade to an empty slice —
 // the reply then simply ships without the chips.
-func (u *chatUseCase) loadQuickChatGroups() []QuickChatGroup {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) loadQuickChatGroups(sessionID string, module string) []QuickChatGroup {
+	module += " - LOAD QUICK CHAT GROUPS"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", nil)).Info("")
 	rankedChats := []entity.QuickChat{}
 	if list, err := u.Repo.ListRankedQuickChats(); err == nil {
 		rankedChats = list
 	} else {
-		u.Log.Warnf("failed to list quick chats for reply chips: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat quick chat, chip tidak dikirim",
+			"error":   err.Error(),
+		})).Warn("")
 	}
-	return u.chatQuickChatGroups(rankedChats)
+	groups := u.chatQuickChatGroups(rankedChats)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"groups":      len(groups),
+		"quick_chats": len(rankedChats),
+	})).Info("")
+	return groups
 }
 
 // greetName renders the ", Arif" suffix from a full name (empty when absent).
@@ -527,7 +541,14 @@ func joinChatTitles(chats []entity.QuickChat) string {
 // a greeting bubble plus either the quick-chat hint bubble (chips included)
 // or the text-only invitation (DROID.md conversations item 1). category nil
 // addresses the synthetic "Lainnya" bucket of uncategorized quick chats.
-func (u *chatUseCase) buildTopicBubbles(requester *requesterIdentity, category *entity.QuickChatCategory) ([]Bubble, string) {
+func (u *chatUseCase) buildTopicBubbles(requester *requesterIdentity, category *entity.QuickChatCategory, sessionID string, module string) ([]Bubble, string) {
+	// DROID.md fix-list terbaru (logger logrus #2): setiap fungsi alur
+	// SendMessage mencatat request/response-nya sendiri; modul anak
+	// menyertakan induknya.
+	module += " - BUILD TOPIC BUBBLES"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"category": topicName(category),
+	})).Info("")
 	categoryName := topicUncategorized
 	quickChats := []entity.QuickChat{}
 	if category != nil {
@@ -535,7 +556,10 @@ func (u *chatUseCase) buildTopicBubbles(requester *requesterIdentity, category *
 		if list, err := u.Repo.ListRankedQuickChatsByCategoryID(category.ID); err == nil {
 			quickChats = limitQuickChats(list)
 		} else {
-			u.Log.Warnf("failed to list quick chats for topic: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal memuat quick chat topik, chip tidak dikirim",
+				"error":   err.Error(),
+			})).Warn("")
 		}
 	} else if list, err := u.Repo.ListRankedQuickChats(); err == nil {
 		for _, chat := range list {
@@ -545,7 +569,10 @@ func (u *chatUseCase) buildTopicBubbles(requester *requesterIdentity, category *
 		}
 		quickChats = limitQuickChats(quickChats)
 	} else {
-		u.Log.Warnf("failed to list quick chats for topic: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat quick chat topik, chip tidak dikirim",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	greeting := fmt.Sprintf(topicGreetingFormat, greetName(requester.Name), categoryName)
@@ -557,9 +584,15 @@ func (u *chatUseCase) buildTopicBubbles(requester *requesterIdentity, category *
 	if len(quickChats) > 0 {
 		hint := "Kamu dapat menanyakan " + joinChatTitles(quickChats) + ":"
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChats, Text: hint, QuickChats: quickChats})
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"quick_chats": len(quickChats),
+		})).Info("")
 		return bubbles, greeting + "\n\n" + hint
 	}
 	bubbles = append(bubbles, Bubble{Type: BubbleText, Text: topicNoChatsHint})
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"quick_chats": 0,
+	})).Info("")
 	return bubbles, greeting + "\n\n" + topicNoChatsHint
 }
 
@@ -569,11 +602,19 @@ func (u *chatUseCase) buildTopicBubbles(requester *requesterIdentity, category *
 // bot reply is stored (source SHORTCUT â€” an instant template answer) and the
 // conversation stats advance, exactly like a shortcut reply.
 func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, requester *requesterIdentity, category *entity.QuickChatCategory) error {
+	// DROID.md fix-list terbaru (logger logrus #2): setiap fungsi alur
+	// SendMessage mencatat request/response-nya sendiri; modul anak
+	// menyertakan induknya ("SEND MESSAGE CHAT - REPLY TOPIC").
+	module += " - REPLY TOPIC"
 	started := time.Now()
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversation.ID,
+		"topic":           topicName(category),
+	})).Info("")
 	// DROID.md fix-list terbaru (ask replay): pilihan topik berarti pengguna
 	// melanjutkan hal lain — klarifikasi tertanda hangus.
-	u.clearPendingAsk(conversation.ID)
-	bubbles, answer := u.buildTopicBubbles(requester, category)
+	u.clearPendingAsk(conversation.ID, sessionID, module)
+	bubbles, answer := u.buildTopicBubbles(requester, category, sessionID, module)
 
 	assistantMessage := &entity.Message{
 		ConversationID: conversation.ID,
@@ -589,10 +630,16 @@ func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, 
 	}
 
 	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, false); err != nil {
-		u.Log.Warnf("failed to update unanswered flag: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menandai pesan terjawab",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, true); err != nil {
-		u.Log.Warnf("failed to update conversation stats: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memperbarui statistik percakapan",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	response := ChatResponse{
@@ -643,21 +690,49 @@ type requesterIdentity struct {
 // holds {fullname, email, nik, userRole} (unverified decode); portal
 // requests carry the internal verified token whose claims embed the same
 // identity (sub = nik). Neither kind touches the users table.
-func (u *chatUseCase) resolveRequester(c *fiber.Ctx) (*requesterIdentity, error) {
+//
+// DROID.md fix-list terbaru (logger logrus #2): setiap fungsi alur
+// SendMessage mencatat request/response-nya sendiri dengan modul anak
+// yang menyertakan induknya ("SEND MESSAGE CHAT - RESOLVE REQUESTER").
+func (u *chatUseCase) resolveRequester(c *fiber.Ctx, sessionID string, module string) (*requesterIdentity, error) {
+	module += " - RESOLVE REQUESTER"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"has_token": c.Get(fiber.HeaderAuthorization) != "",
+	})).Info("")
+	source := "token internal"
+	requester, fromMobile, err := u.resolveRequesterClaims(c)
+	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
+		return nil, err
+	}
+	if fromMobile {
+		source = "token mobile"
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"nik":    requester.NIK,
+		"name":   requester.Name,
+		"source": source,
+	})).Info("")
+	return &requesterIdentity{NIK: requester.NIK, Name: requester.Name, Email: requester.Email}, nil
+}
+
+// resolveRequesterClaims decodes the token identity without logging —
+// resolveRequester wraps it with the step logger above.
+func (u *chatUseCase) resolveRequesterClaims(c *fiber.Ctx) (*requesterIdentity, bool, error) {
 	if mobile := middleware.GetMobileClaims(c); mobile != nil {
-		return &requesterIdentity{NIK: mobile.NIK, Name: mobile.Fullname, Email: mobile.Email}, nil
+		return &requesterIdentity{NIK: mobile.NIK, Name: mobile.Fullname, Email: mobile.Email}, true, nil
 	}
 
 	claims := middleware.GetClaims(c)
 	if claims == nil {
-		return nil, fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
+		return nil, false, fiber.NewError(fiber.StatusUnauthorized, "Token tidak ditemukan")
 	}
 	// Tokens minted before the nik-bypass switch carry a user UUID instead —
 	// reject them so the client re-logs in (employees have no row anymore).
 	if strings.TrimSpace(claims.NIK) == "" {
-		return nil, fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid atau kedaluwarsa")
+		return nil, false, fiber.NewError(fiber.StatusUnauthorized, "Token tidak valid atau kedaluwarsa")
 	}
-	return &requesterIdentity{NIK: claims.NIK, Name: claims.Name, Email: claims.Email}, nil
+	return &requesterIdentity{NIK: claims.NIK, Name: claims.Name, Email: claims.Email}, false, nil
 }
 
 // chatImage is one validated image attachment of a multipart chat request.
@@ -679,7 +754,31 @@ var allowedChatImageMimes = map[string]bool{
 // text-only messages; multipart/form-data bodies may attach one image
 // (field "image") plus optional text (field "message") â€” DROID.md chat
 // upload image.
-func (u *chatUseCase) parseChatRequest(c *fiber.Ctx) (string, *string, *chatImage, error) {
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) parseChatRequest(c *fiber.Ctx, sessionID string, module string) (string, *string, *chatImage, error) {
+	module += " - PARSE CHAT REQUEST"
+	multipart := strings.HasPrefix(string(c.Request().Header.ContentType()), fiber.MIMEMultipartForm)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"multipart": multipart,
+	})).Info("")
+	message, conversationID, image, err := u.parseChatRequestBody(c)
+	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Error("")
+		return "", nil, nil, err
+	}
+	responseLog := fiber.Map{"message": message, "conversation_id": conversationID}
+	if image != nil {
+		responseLog["image_name"] = image.FileName
+		responseLog["image_size"] = len(image.Data)
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Info("")
+	return message, conversationID, image, nil
+}
+
+// parseChatRequestBody decodes the inbound body without logging —
+// parseChatRequest wraps it with the step logger above.
+func (u *chatUseCase) parseChatRequestBody(c *fiber.Ctx) (string, *string, *chatImage, error) {
 	contentType := string(c.Request().Header.ContentType())
 	if !strings.HasPrefix(contentType, fiber.MIMEMultipartForm) {
 		request := new(ChatRequest)
@@ -734,15 +833,33 @@ func (u *chatUseCase) parseChatRequest(c *fiber.Ctx) (string, *string, *chatImag
 // for the message row: a Cloudinary secure URL or a minio:// object
 // reference (presigned fresh on every history read, DROID.md fix-list
 // minio) — the Gemini call receives the image bytes inline, not the URL.
-func (u *chatUseCase) uploadChatImage(ctx context.Context, image *chatImage) (string, error) {
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) uploadChatImage(ctx context.Context, image *chatImage, sessionID string, module string) (string, error) {
+	module += " - UPLOAD CHAT IMAGE"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"image_name": image.FileName,
+		"image_size": len(image.Data),
+		"mime":       image.Mime,
+	})).Info("")
 	if u.Storage == nil {
-		return "", fiber.NewError(fiber.StatusServiceUnavailable, "Penyimpanan gambar belum dikonfigurasi")
+		err := fiber.NewError(fiber.StatusServiceUnavailable, "Penyimpanan gambar belum dikonfigurasi")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusServiceUnavailable, err))).Error("")
+		return "", err
 	}
 	storedRef, _, err := u.Storage.UploadImage(ctx, image.FileName, image.Mime, bytes.NewReader(image.Data), int64(len(image.Data)))
 	if err != nil {
-		u.Log.Errorf("failed to upload chat image: %v", err)
-		return "", fiber.NewError(fiber.StatusBadGateway, "Gagal mengunggah gambar, silakan coba lagi")
+		wrapped := fiber.NewError(fiber.StatusBadGateway, "Gagal mengunggah gambar, silakan coba lagi")
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"code":    fiber.StatusBadGateway,
+			"message": wrapped.Message,
+			"error":   err.Error(),
+		})).Error("")
+		return "", wrapped
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"image_url": storedRef,
+	})).Info("")
 	return storedRef, nil
 }
 
@@ -754,13 +871,13 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "SEND MESSAGE CHAT"
 
-	requester, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c, sessionID, module)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
 	}
 
-	message, conversationID, image, err := u.parseChatRequest(c)
+	message, conversationID, image, err := u.parseChatRequest(c, sessionID, module)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadRequest, err))).Error("")
 		return err
@@ -780,14 +897,14 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 	var imageURL string
 	if image != nil {
-		imageURL, err = u.uploadChatImage(c.Context(), image)
+		imageURL, err = u.uploadChatImage(c.Context(), image, sessionID, module)
 		if err != nil {
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 			return err
 		}
 	}
 
-	conversation, err := u.resolveConversation(requester, conversationID, message)
+	conversation, err := u.resolveConversation(requester, conversationID, message, sessionID, module)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return err
@@ -806,7 +923,10 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		if quickChat, err := u.Repo.FindActiveQuickChatByMatch(message); err == nil {
 			matchedQuickChat = quickChat
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			u.Log.Warnf("failed to resolve quick chat for %q: %v", message, err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal mencocokkan quick chat, pesan diproses tanpa linkage",
+				"error":   err.Error(),
+			})).Warn("")
 		}
 	}
 
@@ -821,7 +941,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		userMessage.QuickChatID = &matchedQuickChat.ID
 	}
 	if err := u.Repo.CreateMessage(userMessage); err != nil {
-		u.Log.Errorf("failed to save user message: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan pesan")
 	}
 
@@ -834,7 +954,10 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 			return u.replyShortcut(c, sessionID, module, conversation, userMessage, quickChat)
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			u.Log.Warnf("failed to resolve shortcut %q: %v", message, err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal mencocokkan pintasan, diproses sebagai pesan biasa",
+				"error":   err.Error(),
+			})).Warn("")
 		}
 	}
 
@@ -849,7 +972,10 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 			return u.replyTopic(c, sessionID, module, conversation, userMessage, requester, category)
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			u.Log.Warnf("failed to resolve quick chat category for %q: %v", message, err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal mencocokkan kategori quick chat, diproses sebagai pesan biasa",
+				"error":   err.Error(),
+			})).Warn("")
 		} else if strings.EqualFold(strings.TrimSpace(message), topicUncategorized) {
 			return u.replyTopic(c, sessionID, module, conversation, userMessage, requester, nil)
 		}
@@ -871,7 +997,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	// tidak tertelan jalur conversational.
 	var askReplay *askReplayContext
 	if image == nil {
-		if pending := u.loadPendingAsk(conversation.ID); pending != nil {
+		if pending := u.loadPendingAsk(conversation.ID, sessionID, module); pending != nil {
 			if kind := askReplyKind(message); kind != "" {
 				askReplay = &askReplayContext{
 					Question: pending.Question,
@@ -895,7 +1021,10 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	// cuti di knowledge base) keep the normal flow and fall back.
 	if image == nil && isConversationalFollowUp(message) {
 		if hadCitations, err := u.Repo.ConversationHasCitations(conversation.ID); err != nil {
-			u.Log.Warnf("failed to check conversation citations: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal memeriksa sitasi percakapan, jalur follow-up dilewati",
+				"error":   err.Error(),
+			})).Warn("")
 		} else if hadCitations {
 			return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
 		}
@@ -911,7 +1040,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	// keyword paths keep the raw message. DROID.md fix-list terbaru (ask
 	// replay): jawaban yes/no atas klarifikasi di-embed sebagai pertanyaan
 	// asli + teks klarifikasi (sinyal retrieval, bukan "iya" telanjang).
-	embedQuery := u.buildEmbedQuery(conversation.ID, message)
+	embedQuery := u.buildEmbedQuery(conversation.ID, message, sessionID, module)
 	if askReplay != nil {
 		embedQuery = askReplay.embedText()
 	}
@@ -931,7 +1060,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 			// memutus request â€” chat menjawab dengan fallback error saja
 			// dan pertukaran pesan tetap tersimpan normal.
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-			answer = u.buildErrorFallbackFor(err, conversation.CategoryID)
+			answer = u.buildErrorFallbackFor(err, conversation.CategoryID, sessionID, module)
 		}
 	} else if askReplay != nil {
 		// DROID.md fix-list terbaru (ask replay): jawaban klarifikasi selalu
@@ -941,7 +1070,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.CategoryID, askReplay)
 		if err != nil {
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-			answer = u.buildErrorFallbackFor(err, conversation.CategoryID)
+			answer = u.buildErrorFallbackFor(err, conversation.CategoryID, sessionID, module)
 		}
 	} else {
 		// DROID.md Â§2A: kunci cache = hash pertanyaan + versi pengetahuan
@@ -950,12 +1079,12 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		// docs/score.md §3.5: hash memakai query embedding yang diperkaya
 		// riwayat — jawaban follow-up tidak tertukar antar konteks.
 		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(embedQuery))
-		answer, hit = u.readAnswerCache(c.Context(), cacheKey)
+		answer, hit = u.readAnswerCache(c.Context(), cacheKey, sessionID, module)
 		if !hit {
-			if proven := u.lookupProvenAnswer(message); proven != nil {
+			if proven := u.lookupProvenAnswer(message, sessionID, module); proven != nil {
 				answer = *proven
 				replayed = true
-				u.writeAnswerCache(context.Background(), cacheKey, *proven)
+				u.writeAnswerCache(context.Background(), cacheKey, *proven, sessionID, module)
 			} else {
 				answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.CategoryID, nil)
 				if err != nil {
@@ -963,9 +1092,9 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 					// lagi memutus request — chat menjawab dengan fallback
 					// error saja; fallback error TIDAK di-cache.
 					u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-					answer = u.buildErrorFallbackFor(err, conversation.CategoryID)
+					answer = u.buildErrorFallbackFor(err, conversation.CategoryID, sessionID, module)
 				} else {
-					u.writeAnswerCache(context.Background(), cacheKey, answer)
+					u.writeAnswerCache(context.Background(), cacheKey, answer, sessionID, module)
 				}
 			}
 		} else {
@@ -998,16 +1127,25 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
 	}
 
-	if err := u.Repo.CreateCitations(u.toCitations(assistantMessage.ID, answer)); err != nil {
-		u.Log.Errorf("failed to save citations: %v", err)
+	if err := u.Repo.CreateCitations(u.toCitations(assistantMessage.ID, answer, sessionID, module)); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menyimpan sitasi, jawaban tetap dikirim",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, !answer.Answered); err != nil {
-		u.Log.Warnf("failed to update unanswered flag: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menandai pesan",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, answer.Answered); err != nil {
-		u.Log.Warnf("failed to update conversation stats: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memperbarui statistik percakapan",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	// DROID.md fix-list terbaru (follow-up flag ask): buku-bersih klarifikasi
@@ -1019,22 +1157,25 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		if askReplay != nil {
 			askQuestion = askReplay.Question
 		}
-		u.storePendingAsk(conversation.ID, askQuestion, answer.Answer)
+		u.storePendingAsk(conversation.ID, askQuestion, answer.Answer, sessionID, module)
 	} else {
-		u.clearPendingAsk(conversation.ID)
+		u.clearPendingAsk(conversation.ID, sessionID, module)
 	}
 
 	// DROID.md fix-list (history conversations): catat kategori yang sedang
 	// dibahas dari sitasi jawaban (menjadi title riwayat)...
 	if answer.CategoryID != nil {
 		if err := u.Repo.UpdateConversationCategory(conversation.ID, *answer.CategoryID); err != nil {
-			u.Log.Warnf("failed to update conversation category: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal memperbarui kategori percakapan",
+				"error":   err.Error(),
+			})).Warn("")
 		}
 	}
 	// ...dan sekali per percakapan, minta LLM-1 merangkum pembahasan awal
 	// menjadi label pendek (menjadi message riwayat, bukan nama kategori).
 	if conversation.Topic == "" {
-		u.generateConversationTopic(conversation, userMessage.Text, answer.Answer, settings)
+		u.generateConversationTopic(conversation, userMessage.Text, answer.Answer, settings, sessionID, module)
 	}
 
 	response := ChatResponse{
@@ -1057,7 +1198,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		// carry a signed token — this single choke point covers the fresh
 		// RAG answer, the Redis answer cache, and the proven replay (they
 		// all flow into answer.Citations).
-		Citations:   withCitations(u.presignCitations(c.Context(), answer.Citations)),
+		Citations:   withCitations(u.presignCitations(c.Context(), answer.Citations, sessionID, module)),
 		ContactCard: answer.ContactCard,
 		CreatedAt:   assistantMessage.CreatedAt,
 	}
@@ -1077,12 +1218,23 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 // replyShortcut serves the instant template reply of a quick-chat shortcut
 // (DROID.md flowchart step A.2) and increments usage_count.
 func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, quickChat *entity.QuickChat) error {
+	// DROID.md fix-list terbaru (logger logrus #2): setiap fungsi alur
+	// SendMessage mencatat request/response-nya sendiri; modul anak
+	// menyertakan induknya ("SEND MESSAGE CHAT - REPLY SHORTCUT").
+	module += " - REPLY SHORTCUT"
 	started := time.Now()
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversation.ID,
+		"shortcut":        quickChat.Shortcut,
+	})).Info("")
 	// DROID.md fix-list terbaru (ask replay): aksi pintasan berarti pengguna
 	// melanjutkan hal lain — klarifikasi tertanda hangus.
-	u.clearPendingAsk(conversation.ID)
+	u.clearPendingAsk(conversation.ID, sessionID, module)
 	if err := u.Repo.IncrementQuickChatUsage(quickChat.ID); err != nil {
-		u.Log.Warnf("failed to increment quick chat usage: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menaikkan usage count pintasan",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	assistantMessage := &entity.Message{
@@ -1100,10 +1252,16 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module strin
 	}
 
 	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, false); err != nil {
-		u.Log.Warnf("failed to update unanswered flag: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menandai pesan terjawab",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, true); err != nil {
-		u.Log.Warnf("failed to update conversation stats: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memperbarui statistik percakapan",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	bubbles := []Bubble{{Type: BubbleText, Text: quickChat.Message}}
@@ -1134,20 +1292,43 @@ func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module strin
 	return helper.OK(c, "Jawaban berhasil dibuat", response)
 }
 
-func (u *chatUseCase) resolveConversation(requester *requesterIdentity, conversationID *string, message string) (*entity.Conversation, error) {
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) resolveConversation(requester *requesterIdentity, conversationID *string, message string, sessionID string, module string) (*entity.Conversation, error) {
+	module += " - RESOLVE CONVERSATION"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversationID,
+		"nik":             requester.NIK,
+	})).Info("")
+	conversation, created, err := u.resolveConversationRow(requester, conversationID)
+	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
+		return nil, err
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": conversation.ID,
+		"code":            conversation.Code,
+		"new":             created,
+	})).Info("")
+	return conversation, nil
+}
+
+// resolveConversationRow loads or creates the conversation row without
+// logging — resolveConversation wraps it with the step logger above.
+func (u *chatUseCase) resolveConversationRow(requester *requesterIdentity, conversationID *string) (*entity.Conversation, bool, error) {
 	if conversationID != nil && strings.TrimSpace(*conversationID) != "" {
 		id, err := strconv.ParseInt(strings.TrimSpace(*conversationID), 10, 64)
 		if err != nil {
-			return nil, fiber.NewError(fiber.StatusBadRequest, "conversation_id tidak valid")
+			return nil, false, fiber.NewError(fiber.StatusBadRequest, "conversation_id tidak valid")
 		}
 		conversation, err := u.Repo.FindConversationByID(id)
 		if err != nil {
-			return nil, fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
+			return nil, false, fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 		}
 		if conversation.NIK != requester.NIK {
-			return nil, fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
+			return nil, false, fiber.NewError(fiber.StatusNotFound, "Percakapan tidak ditemukan")
 		}
-		return conversation, nil
+		return conversation, false, nil
 	}
 
 	// DROID.md fix-list: conversations key on NIK; user_name freezes the
@@ -1158,10 +1339,9 @@ func (u *chatUseCase) resolveConversation(requester *requesterIdentity, conversa
 		Status:   entity.ConversationPartial,
 	}
 	if err := u.Repo.CreateConversation(conversation); err != nil {
-		u.Log.Errorf("failed to create conversation: %v", err)
-		return nil, fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat percakapan")
+		return nil, false, fiber.NewError(fiber.StatusInternalServerError, "Gagal membuat percakapan")
 	}
-	return conversation, nil
+	return conversation, true, nil
 }
 
 // lookupProvenAnswer replays a previously delivered, citation-backed answer
@@ -1173,10 +1353,32 @@ func (u *chatUseCase) resolveConversation(requester *requesterIdentity, conversa
 // any answered RAG turn whose document citations are still AKTIF
 // qualifies (FindProvenAnswer). The replay re-freezes the citations onto
 // the new BOT message, so the answer and its sources stay identical.
-func (u *chatUseCase) lookupProvenAnswer(message string) *cachedAnswer {
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) lookupProvenAnswer(message string, sessionID string, module string) *cachedAnswer {
+	module += " - LOOKUP PROVEN ANSWER"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"message": message,
+	})).Info("")
+	answer := u.lookupProvenAnswerRow(message, sessionID, module)
+	responseLog := fiber.Map{"found": answer != nil}
+	if answer != nil {
+		responseLog["source"] = answer.Source
+		responseLog["citations"] = len(answer.Citations)
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Info("")
+	return answer
+}
+
+// lookupProvenAnswerRow performs the proven replay lookup without the step
+// logger — lookupProvenAnswer wraps it (DROID.md fix-list logger #2).
+func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, module string) *cachedAnswer {
 	row, err := u.Repo.FindProvenAnswer(message)
 	if err != nil {
-		u.Log.Warnf("proven answer lookup failed: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "pencarian jawaban terbukti gagal, lanjut generate",
+			"error":   err.Error(),
+		})).Warn("")
 		return nil
 	}
 	if row == nil {
@@ -1198,19 +1400,15 @@ func (u *chatUseCase) lookupProvenAnswer(message string) *cachedAnswer {
 			chunkIDs = append(chunkIDs, *citation.ChunkID)
 		}
 	}
-	documentURLs, err := u.Repo.DocumentURLsByChunkIDs(chunkIDs)
+	documentRefs, err := u.Repo.DocumentRefsByChunkIDs(chunkIDs)
 	if err != nil {
-		u.Log.Warnf("failed to resolve proven citation urls: %v", err)
-		documentURLs = map[int64]string{}
+		u.Log.Warnf("failed to resolve proven citation documents: %v", err)
+		documentRefs = map[int64]DocumentRef{}
 	}
 	replayed := make([]CitationData, 0, len(citations))
 	for _, citation := range citations {
 		data := citationToData(citation)
-		if citation.ChunkID != nil {
-			if url, known := documentURLs[*citation.ChunkID]; known && url != "" {
-				data.URL = url
-			}
-		}
+		enrichCitationFromDocument(&data, citation.ChunkID, documentRefs)
 		replayed = append(replayed, data)
 	}
 	return &cachedAnswer{
@@ -1229,17 +1427,46 @@ func (u *chatUseCase) lookupProvenAnswer(message string) *cachedAnswer {
 	}
 }
 
-func (u *chatUseCase) readAnswerCache(ctx context.Context, key string) (cachedAnswer, bool) {
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) readAnswerCache(ctx context.Context, key string, sessionID string, module string) (cachedAnswer, bool) {
+	module += " - READ ANSWER CACHE"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"cache_key": key,
+	})).Info("")
+	answer, hit, err := u.readAnswerCacheRow(ctx, key)
+	responseLog := fiber.Map{"hit": hit}
+	if err != nil {
+		responseLog["warning"] = "cache jawaban tidak terbaca, lanjut generate"
+		responseLog["error"] = err.Error()
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Warn("")
+		return answer, hit
+	}
+	if hit {
+		responseLog["source"] = answer.Source
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Info("")
+	return answer, hit
+}
+
+// readAnswerCacheRow reads the Redis cache without logging —
+// readAnswerCache wraps it (DROID.md fix-list logger #2). The returned
+// error is only a degraded-read signal (Redis down); a miss is not an
+// error.
+func (u *chatUseCase) readAnswerCacheRow(ctx context.Context, key string) (cachedAnswer, bool, error) {
 	var answer cachedAnswer
 	if u.Redis == nil {
-		return answer, false
+		return answer, false, nil
 	}
 	raw, err := u.Redis.Get(ctx, key).Bytes()
 	if err != nil || len(raw) == 0 {
-		return answer, false
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return cachedAnswer{}, false, err
+		}
+		return answer, false, nil
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil || answer.Answer == "" {
-		return cachedAnswer{}, false
+		return cachedAnswer{}, false, nil
 	}
 	// DROID.md fix-list terbaru (confidence average): entri cache yang
 	// ditulis sebelum split confidence ada hanya memuat rata-ratanya —
@@ -1249,22 +1476,43 @@ func (u *chatUseCase) readAnswerCache(ctx context.Context, key string) (cachedAn
 		answer.ConfidenceEmbedding = answer.Confidence
 		answer.ConfidenceAnswer = answer.Confidence
 	}
-	return answer, true
+	return answer, true, nil
 }
 
-func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer cachedAnswer) {
-	if u.Redis == nil {
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer cachedAnswer, sessionID string, module string) {
+	module += " - WRITE ANSWER CACHE"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"cache_key": key,
+		"source":    answer.Source,
+		"answered":  answer.Answered,
+	})).Info("")
+	if err := u.writeAnswerCacheRow(ctx, key, answer); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "jawaban tidak ter-cache, permintaan berikutnya generate ulang",
+			"error":   err.Error(),
+		})).Warn("")
 		return
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"cached": true,
+	})).Info("")
+}
+
+// writeAnswerCacheRow stores the answer without logging — writeAnswerCache
+// wraps it (DROID.md fix-list logger #2).
+func (u *chatUseCase) writeAnswerCacheRow(ctx context.Context, key string, answer cachedAnswer) error {
+	if u.Redis == nil {
+		return nil
 	}
 	encoded, err := json.Marshal(answer)
 	if err != nil {
-		return
+		return err
 	}
 	cacheCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if err := u.Redis.SetEx(cacheCtx, key, encoded, answerCacheTTL).Err(); err != nil {
-		u.Log.Warnf("failed to cache answer: %v", err)
-	}
+	return u.Redis.SetEx(cacheCtx, key, encoded, answerCacheTTL).Err()
 }
 
 // selectRetrieval picks EVERY candidate that clears the threshold
@@ -1421,14 +1669,30 @@ func keywordTerms(message string) []string {
 // is not enough â€” either two distinct terms or one long (>=6 char) term
 // must hit. Chunks that also appear in the vector results keep their real
 // similarity score; the rest carry the nominal keywordChunkScore.
-func (u *chatUseCase) keywordChunkMatch(message string, vectorChunks []VectorResult) *VectorResult {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) keywordChunkMatch(message string, vectorChunks []VectorResult, sessionID string, module string) *VectorResult {
+	module += " - KEYWORD CHUNK MATCH"
 	terms := keywordTerms(message)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"message":   message,
+		"terms":     terms,
+		"pool_size": len(vectorChunks),
+	})).Info("")
 	if len(terms) == 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"rescued": false,
+			"reason":  "tanpa istilah khas",
+		})).Info("")
 		return nil
 	}
 	rows, err := u.Repo.SearchDocumentChunks(terms, 10)
 	if err != nil {
-		u.Log.Warnf("keyword chunk search failed: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "pencarian keyword chunk gagal, rescue dilewati",
+			"error":   err.Error(),
+		})).Warn("")
 		return nil
 	}
 
@@ -1462,6 +1726,13 @@ func (u *chatUseCase) keywordChunkMatch(message string, vectorChunks []VectorRes
 			bestWeight = weight
 		}
 	}
+	responseLog := fiber.Map{"rescued": best != nil}
+	if best != nil {
+		responseLog["chunk_id"] = best.ID
+		responseLog["document_title"] = best.DocumentTitle
+		responseLog["score"] = best.Score
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Info("")
 	return best
 }
 
@@ -1474,14 +1745,29 @@ func (u *chatUseCase) keywordChunkMatch(message string, vectorChunks []VectorRes
 // clear the threshold inside selectRetrieval, so out-of-context candidates
 // cannot sneak in. The merged list is re-sorted best-first because
 // selectRetrieval picks in order.
-func (u *chatUseCase) hybridizeChunks(message string, vectorChunks []VectorResult) []VectorResult {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) hybridizeChunks(message string, vectorChunks []VectorResult, sessionID string, module string) []VectorResult {
+	module += " - HYBRIDIZE CHUNKS"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"message":       message,
+		"vector_chunks": len(vectorChunks),
+	})).Info("")
 	terms := keywordTerms(message)
 	if len(terms) == 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"chunks": len(vectorChunks),
+			"reason": "tanpa istilah khas, hasil vektor dipakai apa adanya",
+		})).Info("")
 		return vectorChunks
 	}
 	rows, err := u.Repo.SearchDocumentChunks(terms, vectorSearchLimit)
 	if err != nil {
-		u.Log.Warnf("hybrid chunk search failed: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "pencarian leksikal gagal, hasil vektor dipakai apa adanya",
+			"error":   err.Error(),
+		})).Warn("")
 		return vectorChunks
 	}
 
@@ -1516,6 +1802,10 @@ func (u *chatUseCase) hybridizeChunks(message string, vectorChunks []VectorResul
 		merged = append(merged, row)
 	}
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Score > merged[j].Score })
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"chunks":        len(merged),
+		"lexical_extra": len(rows),
+	})).Info("")
 	return merged
 }
 
@@ -1544,8 +1834,23 @@ func rerankEnabled() bool {
 // here). Best-effort: any failure or empty reply keeps the retrieval order,
 // and the candidates below the reranked head stay in their original order
 // behind it.
-func (u *chatUseCase) rerankCandidates(ctx context.Context, message string, chunks []VectorResult) []VectorResult {
-	if !rerankEnabled() || strings.TrimSpace(message) == "" || len(chunks) <= 2 {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) rerankCandidates(ctx context.Context, message string, chunks []VectorResult, sessionID string, module string) []VectorResult {
+	module += " - RERANK CANDIDATES"
+	enabled := rerankEnabled()
+	skipped := !enabled || strings.TrimSpace(message) == "" || len(chunks) <= 2
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"message":    message,
+		"candidates": len(chunks),
+		"enabled":    enabled,
+	})).Info("")
+	if skipped {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"reranked": false,
+			"reason":   "nonaktif, pesan kosong, atau kandidat <= 2",
+		})).Info("")
 		return chunks
 	}
 	top := chunks
@@ -1561,10 +1866,17 @@ func (u *chatUseCase) rerankCandidates(ctx context.Context, message string, chun
 	defer cancel()
 	ranked, err := u.Gemini.Rerank(rerankCtx, message, candidates)
 	if err != nil {
-		u.Log.Warnf("rerank failed, keeping retrieval order: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "rerank gagal, urutan retrieval dipertahankan",
+			"error":   err.Error(),
+		})).Warn("")
 		return chunks
 	}
 	if len(ranked) == 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"reranked": false,
+			"reason":   "reranker membalas kosong",
+		})).Warn("")
 		return chunks
 	}
 	reordered := make([]VectorResult, 0, len(chunks))
@@ -1578,6 +1890,10 @@ func (u *chatUseCase) rerankCandidates(ctx context.Context, message string, chun
 			reordered = append(reordered, top[index])
 		}
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"reranked": true,
+		"top_k":    len(top),
+	})).Info("")
 	return append(reordered, chunks[len(top):]...)
 }
 
@@ -1588,11 +1904,33 @@ func (u *chatUseCase) rerankCandidates(ctx context.Context, message string, chun
 // next to the right chunks. LLM-1 keeps the original question verbatim.
 // The current message is the newest row, so it is dropped from the history
 // and appended as the final line (embedding weights recency by position).
-func (u *chatUseCase) buildEmbedQuery(conversationID int64, message string) string {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) buildEmbedQuery(conversationID int64, message string, sessionID string, module string) string {
+	module += " - BUILD EMBED QUERY"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversationID,
+		"message":         message,
+	})).Info("")
+	query, degraded := u.buildEmbedQueryRow(conversationID, message)
+	responseLog := fiber.Map{"embed_query": query}
+	if degraded {
+		responseLog["warning"] = "riwayat giliran tidak terbaca, embed query tanpa konteks"
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Warn("")
+		return query
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Info("")
+	return query
+}
+
+// buildEmbedQueryRow assembles the enriched embedding text without logging
+// — buildEmbedQuery wraps it (DROID.md fix-list logger #2). The bool return
+// reports a degraded history load.
+func (u *chatUseCase) buildEmbedQueryRow(conversationID int64, message string) (string, bool) {
 	rows, err := u.Repo.LatestMessages(conversationID, embedHistoryTurns*2+1)
 	if err != nil {
-		u.Log.Warnf("failed to load turns for embed query: %v", err)
-		return message
+		return message, true
 	}
 
 	history := []string{}
@@ -1632,7 +1970,7 @@ func (u *chatUseCase) buildEmbedQuery(conversationID int64, message string) stri
 			prefix = prefix[idx+1:]
 		}
 	}
-	return prefix + question
+	return prefix + question, false
 }
 
 // maxInt returns the larger of two ints.
@@ -1712,7 +2050,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		} else {
 			// docs/score.md §3.3: the lexical search always runs and boosts
 			// term-exact candidates (hybrid retrieval).
-			chunks = u.hybridizeChunks(message, results)
+			chunks = u.hybridizeChunks(message, results, sessionID, module)
 		}
 		if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
 			u.Log.Warnf("faq vector search failed: %v", err)
@@ -1724,7 +2062,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// docs/score.md §3.4 (opsional, RAG_RERANK_ENABLED): LLM-1 re-scores the
 	// top candidates before selection — the biggest precision win when the
 	// top vector hit is generic but off-topic.
-	chunks = u.rerankCandidates(ctx, searchMessage, chunks)
+	chunks = u.rerankCandidates(ctx, searchMessage, chunks, sessionID, module)
 
 	// DROID.md fix-list (multi-source citations): every FAQ and document
 	// chunk above the threshold is cited together; see selectRetrieval.
@@ -1746,14 +2084,14 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// yang harfiah ada di dokumen AKTIF, chunk itu tetap dipakai.
 	rescued := false
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
-		if rescuedChunk := u.keywordChunkMatch(searchMessage, chunks); rescuedChunk != nil {
+		if rescuedChunk := u.keywordChunkMatch(searchMessage, chunks, sessionID, module); rescuedChunk != nil {
 			matchedChunks = []VectorResult{*rescuedChunk}
 			rescued = true
 		}
 	}
 
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
-		return u.buildFallbackAnswer(searchMessage, conversationCategory, bestConfidence(chunks, faqs))
+		return u.buildFallbackAnswer(searchMessage, conversationCategory, bestConfidence(chunks, faqs), sessionID, module)
 	}
 
 	confidence := bestConfidence(matchedChunks, matchedFaqs)
@@ -1826,7 +2164,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// before the text is displayed. The contact card follows the
 		// DISCUSSED category of the retrieved context (fallback: default).
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), confidence, answerConf, gen.TokensIn, gen.TokensOut), nil
+		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), confidence, answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 	}
 	if flag == "ask" {
 		// DROID.md fix-list terbaru (flag ask): kurang yakin karena
@@ -1835,7 +2173,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// dihitung terjawab, TANPA sitasi, TANPA quick chat/groups, dan
 		// TANPA kartu kontak.
 		askText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildAskedAnswer(askText, confidence, answerConf, gen.TokensIn, gen.TokensOut), nil
+		return u.buildAskedAnswer(askText, confidence, answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 	}
 
 	// DROID.md fix-list: citations are DOCUMENTS ONLY — the reply may cite
@@ -1879,14 +2217,14 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// user's message criticizes/complains.
 	contactCard := (*ContactCardData)(nil)
 	if contactIntent(message) || feedbackFlag == "kritik" {
-		contactCard = u.contactCardFor(discussedCategory)
+		contactCard = u.contactCardFor(discussedCategory, sessionID, module)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
 	}
 	// DROID.md fix-list terbaru (flag pujian/kritikan): "jika pujian maka
 	// menampilkan quick chat" — a praising message closes with the quick
 	// chat chips even on an answered (flag yes) turn.
 	if feedbackFlag == "pujian" {
-		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups()})
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups(sessionID, module)})
 	}
 
 	return cachedAnswer{
@@ -1972,7 +2310,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 				u.Log.Warnf("vector search failed: %v", err)
 			} else {
 				// docs/score.md §3.3: hybrid retrieval on the image path too.
-				chunks = u.hybridizeChunks(searchMessage, results)
+				chunks = u.hybridizeChunks(searchMessage, results, sessionID, module)
 			}
 			faqs := []FaqVectorResult{}
 			if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
@@ -1984,12 +2322,12 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 			// every candidate above the threshold is used together).
 			// docs/score.md §3.4: the optional LLM-1 reranker applies to the
 			// image path's accompanying text too.
-			chunks = u.rerankCandidates(ctx, searchMessage, chunks)
+			chunks = u.rerankCandidates(ctx, searchMessage, chunks, sessionID, module)
 			matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
 			// DROID.md fix-list (citation dokumen belum akurat): the
 			// keyword rescue applies to the image path too.
 			if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
-				if rescuedChunk := u.keywordChunkMatch(searchMessage, chunks); rescuedChunk != nil {
+				if rescuedChunk := u.keywordChunkMatch(searchMessage, chunks, sessionID, module); rescuedChunk != nil {
 					matchedChunks = []VectorResult{*rescuedChunk}
 					imageRescued = true
 				}
@@ -2058,13 +2396,13 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		// copied [n] markers, exactly like the text path. The contact card
 		// follows the DISCUSSED category (fallback: default).
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), bestConfidence(matchedChunks, matchedFaqs), answerConf, gen.TokensIn, gen.TokensOut), nil
+		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), bestConfidence(matchedChunks, matchedFaqs), answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 	}
 	if flag == "ask" {
 		// DROID.md fix-list terbaru (flag ask): pertanyaan klarifikasi di
 		// jalur gambar juga tanpa sitasi, quick chat/groups, dan kontak.
 		askText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildAskedAnswer(askText, bestConfidence(matchedChunks, matchedFaqs), answerConf, gen.TokensIn, gen.TokensOut), nil
+		return u.buildAskedAnswer(askText, bestConfidence(matchedChunks, matchedFaqs), answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 	}
 
 	// DROID.md fix-list: citations are DOCUMENTS ONLY (FAQs live in the
@@ -2100,13 +2438,13 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// pujian/kritikan") attaches the same card to a criticizing message.
 	contactCard := (*ContactCardData)(nil)
 	if contactIntent(message) || feedbackFlag == "kritik" {
-		contactCard = u.contactCardFor(discussedCategory)
+		contactCard = u.contactCardFor(discussedCategory, sessionID, module)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
 	}
 	// DROID.md fix-list terbaru (flag pujian/kritikan): pujian menampilkan
 	// quick chat — sama dengan jalur teks.
 	if feedbackFlag == "pujian" {
-		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups()})
+		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups(sessionID, module)})
 	}
 
 	// DROID.md fix-list terbaru (confidence average): sama dengan jalur
@@ -2325,10 +2663,21 @@ func trailingContactHint(text string) (string, bool) {
 // contactCardFor resolves the contact card of a live reply (DROID.md
 // fix-list: "untuk kategori terkait"): the discussed category's own contact
 // when it carries one, otherwise the default contact category.
-func (u *chatUseCase) contactCardFor(categoryID *int64) *ContactCardData {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) contactCardFor(categoryID *int64, sessionID string, module string) *ContactCardData {
+	module += " - CONTACT CARD"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"category_id": categoryID,
+	})).Info("")
 	if categoryID != nil {
 		if category, err := u.Repo.FindCategoryByID(*categoryID); err == nil &&
 			(strings.TrimSpace(category.ContactName) != "" || strings.TrimSpace(category.Phone) != "") {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"category": category.Name,
+				"source":   "kategori dibahas",
+			})).Info("")
 			return &ContactCardData{
 				CategoryName: category.Name,
 				ContactName:  category.ContactName,
@@ -2339,6 +2688,10 @@ func (u *chatUseCase) contactCardFor(categoryID *int64) *ContactCardData {
 		}
 	}
 	if contact, err := u.Repo.FindContactCategory(); err == nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"category": contact.Name,
+			"source":   "default",
+		})).Info("")
 		return &ContactCardData{
 			CategoryName: contact.Name,
 			ContactName:  contact.ContactName,
@@ -2347,19 +2700,40 @@ func (u *chatUseCase) contactCardFor(categoryID *int64) *ContactCardData {
 			Description:  contact.Description,
 		}
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"warning": "kategori kontak tidak terbaca, kartu kontak tidak dikirim",
+		"error":   "lookup kategori kontak gagal",
+	})).Warn("")
 	return nil
 }
 
 // contactCardForConversation resolves the replayed contact card of an
 // answered message from the conversation's discussed category (fallback:
 // the default contact category), mirroring the live reply.
-func (u *chatUseCase) contactCardForConversation(conversationID int64) *ContactCardData {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur mencatat
+// request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) contactCardForConversation(conversationID int64, sessionID string, module string) *ContactCardData {
+	module += " - CONTACT CARD FOR CONVERSATION"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversationID,
+	})).Info("")
 	if conversation, err := u.Repo.FindConversationByID(conversationID); err == nil && conversation.CategoryID != nil {
-		if card := u.contactCardFor(conversation.CategoryID); card != nil {
+		if card := u.contactCardFor(conversation.CategoryID, sessionID, module); card != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"category": card.CategoryName,
+				"source":   "kategori percakapan",
+			})).Info("")
 			return card
 		}
 	}
-	return u.contactCardFor(nil)
+	card := u.contactCardFor(nil, sessionID, module)
+	responseLog := fiber.Map{"found": card != nil}
+	if card != nil {
+		responseLog["category"] = card.CategoryName
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Info("")
+	return card
 }
 
 // renderQuickChatHint substitutes the quick-chat keywords SERVER-SIDE
@@ -2487,52 +2861,120 @@ func pendingAskKey(conversationID int64) string {
 // loadPendingAsk reads the conversation's pending clarification (nil when
 // absent, Redis down, or malformed — best-effort, the flow then continues
 // normally).
-func (u *chatUseCase) loadPendingAsk(conversationID int64) *pendingAsk {
-	if u.Redis == nil {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) loadPendingAsk(conversationID int64, sessionID string, module string) *pendingAsk {
+	module += " - LOAD PENDING ASK"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversationID,
+	})).Info("")
+	ask, err := u.loadPendingAskRow(conversationID)
+	responseLog := fiber.Map{"found": ask != nil}
+	if err != nil {
+		responseLog["warning"] = "pending ask tidak terbaca, klarifikasi dianggap tidak ada"
+		responseLog["error"] = err.Error()
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Warn("")
 		return nil
+	}
+	if ask != nil {
+		responseLog["ask"] = ask.Ask
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Info("")
+	return ask
+}
+
+// loadPendingAskRow reads Redis without logging — loadPendingAsk wraps it.
+func (u *chatUseCase) loadPendingAskRow(conversationID int64) (*pendingAsk, error) {
+	if u.Redis == nil {
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	raw, err := u.Redis.Get(ctx, pendingAskKey(conversationID)).Bytes()
 	if err != nil || len(raw) == 0 {
-		return nil
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return nil, err
+		}
+		return nil, nil
 	}
 	var ask pendingAsk
 	if json.Unmarshal(raw, &ask) != nil || ask.Question == "" || ask.Ask == "" {
-		return nil
+		return nil, nil
 	}
-	return &ask
+	return &ask, nil
 }
 
 // storePendingAsk records a fresh clarification (or refreshes an existing
 // one with a closer question) for the conversation.
-func (u *chatUseCase) storePendingAsk(conversationID int64, question string, ask string) {
-	if u.Redis == nil {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) storePendingAsk(conversationID int64, question string, ask string, sessionID string, module string) {
+	module += " - STORE PENDING ASK"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversationID,
+		"question":        question,
+		"ask":             ask,
+	})).Info("")
+	if err := u.storePendingAskRow(conversationID, question, ask); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "pending ask tidak tersimpan, follow-up ya/tidak tidak terjawab",
+			"error":   err.Error(),
+		})).Warn("")
 		return
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"stored": true,
+		"ttl":    pendingAskTTL.String(),
+	})).Info("")
+}
+
+// storePendingAskRow writes Redis without logging — storePendingAsk wraps it.
+func (u *chatUseCase) storePendingAskRow(conversationID int64, question string, ask string) error {
+	if u.Redis == nil {
+		return nil
 	}
 	encoded, err := json.Marshal(pendingAsk{Question: question, Ask: ask})
 	if err != nil {
-		return
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := u.Redis.SetEx(ctx, pendingAskKey(conversationID), encoded, pendingAskTTL).Err(); err != nil {
-		u.Log.Warnf("failed to store pending ask: %v", err)
-	}
+	return u.Redis.SetEx(ctx, pendingAskKey(conversationID), encoded, pendingAskTTL).Err()
 }
 
 // clearPendingAsk drops the pending clarification — called whenever a turn
 // resolves it (answered or re-asked elsewhere) or the user moves on to a
 // different action (shortcut/topic/basa-basi).
-func (u *chatUseCase) clearPendingAsk(conversationID int64) {
-	if u.Redis == nil {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) clearPendingAsk(conversationID int64, sessionID string, module string) {
+	module += " - CLEAR PENDING ASK"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversationID,
+	})).Info("")
+	if err := u.clearPendingAskRow(conversationID); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "pending ask tidak terhapus, klarifikasi bisa terjawab ulang",
+			"error":   err.Error(),
+		})).Warn("")
 		return
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"cleared": true,
+	})).Info("")
+}
+
+// clearPendingAskRow deletes Redis without logging — clearPendingAsk wraps it.
+func (u *chatUseCase) clearPendingAskRow(conversationID int64) error {
+	if u.Redis == nil {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := u.Redis.Del(ctx, pendingAskKey(conversationID)).Err(); err != nil {
-		u.Log.Warnf("failed to clear pending ask: %v", err)
-	}
+	return u.Redis.Del(ctx, pendingAskKey(conversationID)).Err()
 }
 
 // askReplayContext carries a resolved yes/no answer to a pending
@@ -2716,12 +3158,16 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	// "SEND MESSAGE CHAT - REPLY CONVERSATIONAL".
 	module += " - REPLY CONVERSATIONAL"
 	started := time.Now()
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversation.ID,
+		"message":         userMessage.Text,
+	})).Info("")
 	// DROID.md fix-list terbaru (ask replay): jalur basa-basi bukan jawaban
 	// atas klarifikasi (deteksi askReplyKind mendahului titik ini) —
 	// klarifikasi tertanda hangus.
-	u.clearPendingAsk(conversation.ID)
+	u.clearPendingAsk(conversation.ID, sessionID, module)
 	topics := ""
-	if groups := u.loadQuickChatGroups(); len(groups) > 0 {
+	if groups := u.loadQuickChatGroups(sessionID, module); len(groups) > 0 {
 		names := make([]string, 0, len(groups))
 		for _, group := range groups {
 			if group.Name != "Lainnya" || len(group.QuickChats) > 0 {
@@ -2786,7 +3232,7 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		// memutus request — balas dengan fallback error saja dan tetap
 		// simpan pertukarannya sebagai unanswered.
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, genErr))).Error("")
-		reply = u.buildErrorFallbackFor(genErr, conversation.CategoryID)
+		reply = u.buildErrorFallbackFor(genErr, conversation.CategoryID, sessionID, module)
 	} else {
 		// DROID.md fix-list: a follow-up reply also shows the quick chat
 		// groups (item 3: "tampilkan quick chat groups nya") — the same
@@ -2798,11 +3244,11 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		// netral tetap menampilkan chips.
 		switch feedbackFlag {
 		case "kritik":
-			contactCard := u.contactCardFor(conversation.CategoryID)
+			contactCard := u.contactCardFor(conversation.CategoryID, sessionID, module)
 			reply.Bubbles, reply.Answer = appendContactSupport(reply.Bubbles, reply.Answer, contactCard)
 			reply.ContactCard = contactCard
 		default:
-			reply.Bubbles = append(reply.Bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups()})
+			reply.Bubbles = append(reply.Bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups(sessionID, module)})
 		}
 	}
 
@@ -2824,10 +3270,16 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	}
 
 	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, !reply.Answered); err != nil {
-		u.Log.Warnf("failed to update unanswered flag: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menandai pesan",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, reply.Answered); err != nil {
-		u.Log.Warnf("failed to update conversation stats: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memperbarui statistik percakapan",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
@@ -2856,20 +3308,30 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 // claiming the data is missing.
 const geminiFailureApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Cilo sedang kesulitan menghubungi pusat pengetahuan sekarang. Silakan coba kirimkan pertanyaannya beberapa saat lagi."
 
-func (u *chatUseCase) buildFallbackAnswer(message string, conversationCategory *int64, embeddingConfidence float64) (cachedAnswer, error) {
+func (u *chatUseCase) buildFallbackAnswer(message string, conversationCategory *int64, embeddingConfidence float64, sessionID string, module string) (cachedAnswer, error) {
+	module += " - BUILD FALLBACK ANSWER"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"message":              message,
+		"conversation_category": conversationCategory,
+		"confidence":           embeddingConfidence,
+	})).Info("")
 	subject := strings.TrimSpace(message)
 	if subject == "" {
 		subject = "gambar yang Anda kirim"
 	}
-	return u.buildFallbackWithApology(fmt.Sprintf(fallbackApologyFormat, subject), conversationCategory, embeddingConfidence)
+	answer, err := u.buildFallbackWithApology(fmt.Sprintf(fallbackApologyFormat, subject), conversationCategory, embeddingConfidence, sessionID, module)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"answered": answer.Answered,
+	})).Info("")
+	return answer, err
 }
 
 // buildErrorFallback serves the structured fallback layout when LLM-1 itself
 // fails (DROID.md fix-list: error 502 Gemini â†’ chat fallback error saja).
 // Like every unanswered fallback it carries NO citations, and it is never
 // written to the answer cache â€” the failure is transient.
-func (u *chatUseCase) buildErrorFallback(conversationCategory *int64) cachedAnswer {
-	fallback, _ := u.buildFallbackWithApology(geminiFailureApology, conversationCategory, 0)
+func (u *chatUseCase) buildErrorFallback(conversationCategory *int64, sessionID string, module string) cachedAnswer {
+	fallback, _ := u.buildFallbackWithApology(geminiFailureApology, conversationCategory, 0, sessionID, module)
 	return fallback
 }
 
@@ -2884,12 +3346,12 @@ const geminiLocationUnsupportedApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Layanan A
 // call: the dedicated location-unsupported copy when the Gemini rejection is
 // regional (retrying cannot fix it), otherwise the generic transient
 // failure copy.
-func (u *chatUseCase) buildErrorFallbackFor(err error, conversationCategory *int64) cachedAnswer {
+func (u *chatUseCase) buildErrorFallbackFor(err error, conversationCategory *int64, sessionID string, module string) cachedAnswer {
 	if helper.IsGeminiLocationUnsupported(err) {
-		fallback, _ := u.buildFallbackWithApology(geminiLocationUnsupportedApology, conversationCategory, 0)
+		fallback, _ := u.buildFallbackWithApology(geminiLocationUnsupportedApology, conversationCategory, 0, sessionID, module)
 		return fallback
 	}
-	return u.buildErrorFallback(conversationCategory)
+	return u.buildErrorFallback(conversationCategory, sessionID, module)
 }
 
 // buildFallbackWithApology assembles the four-part fallback layout (DROID.md
@@ -2901,12 +3363,22 @@ func (u *chatUseCase) buildErrorFallbackFor(err error, conversationCategory *int
 // one, otherwise the default contact category (DROID.md fix-list: "kontak
 // yang dihubungi menyesuaikan kategorinya, jika kategori tidak ada atau
 // Umum maka menghubungi nomor default").
-func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCategory *int64, embeddingConfidence float64) (cachedAnswer, error) {
+func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCategory *int64, embeddingConfidence float64, sessionID string, module string) (cachedAnswer, error) {
+	// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+	// mencatat request/response-nya sendiri (modul anak + induk).
+	module += " - BUILD FALLBACK WITH APOLOGY"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_category": conversationCategory,
+		"confidence":            embeddingConfidence,
+	})).Info("")
 	quickChats := []entity.QuickChat{}
 	if list, err := u.Repo.ListRankedQuickChats(); err == nil {
 		quickChats = limitQuickChats(list)
 	} else {
-		u.Log.Warnf("failed to list quick chats for fallback: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat quick chat, hint memakai fallback",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	// DROID.md fix-list: the {quick_chats}/{quick_chat_groups} placeholders
@@ -2916,7 +3388,7 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 	// hint takes the quick-chat CATEGORY/GROUP data, not the flat quick
 	// chats (fix-list: "data yang diambil quick chat category/group bukan
 	// quick chat") — clients render the chips from the reply itself.
-	groups := u.loadQuickChatGroups()
+	groups := u.loadQuickChatGroups(sessionID, module)
 	chatHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 	bubbles := []Bubble{
 		{Type: BubbleText, Text: apology},
@@ -2930,7 +3402,7 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 	// DROID.md fix-list (fallback contact): the card follows the category
 	// the conversation is about — the discussed category's own contact when
 	// it has one, otherwise the default contact category (contactCardFor).
-	contactCard := u.contactCardFor(conversationCategory)
+	contactCard := u.contactCardFor(conversationCategory, sessionID, module)
 	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: contactCard})
 
 	answer := cachedAnswer{
@@ -2948,6 +3420,11 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 		ContactCard:         contactCard,
 	}
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"answered":     false,
+		"groups":       len(groups),
+		"contact_card": contactCard != nil,
+	})).Info("")
 	return answer, nil
 }
 
@@ -2961,8 +3438,15 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 // to the user. The turn counts as ANSWERED (not the unanswered fallback —
 // feedback stays available) and, per the fix-list, carries NO citations,
 // NO quick chats / quick chat groups, and NO contact card.
-func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence float64, answerConfidence float64, tokensIn int, tokensOut int) cachedAnswer {
-	return cachedAnswer{
+func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence float64, answerConfidence float64, tokensIn int, tokensOut int, sessionID string, module string) cachedAnswer {
+	// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+	// mencatat request/response-nya sendiri (modul anak + induk).
+	module += " - BUILD ASKED ANSWER"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"question":  question,
+		"tokens_in": tokensIn,
+	})).Info("")
+	answer := cachedAnswer{
 		Answer: question,
 		Answered:   true,
 		Source:     entity.SourceRAG,
@@ -2980,6 +3464,12 @@ func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence floa
 		TokensIn:  tokensIn,
 		TokensOut: tokensOut,
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"ask":            true,
+		"confidence":     answer.Confidence,
+		"confidence_answer": answerConfidence,
+	})).Info("")
+	return answer
 }
 
 // buildRefusedAnswer serves the LLM-flagged refusal (DROID.md fix-list:
@@ -2993,19 +3483,29 @@ func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence floa
 // DISCUSSED category's contact when it carries one, otherwise the default
 // contact category); citations are dropped, and feedback will not be
 // offered.
-func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *int64, embeddingConfidence float64, answerConfidence float64, tokensIn int, tokensOut int) cachedAnswer {
+func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *int64, embeddingConfidence float64, answerConfidence float64, tokensIn int, tokensOut int, sessionID string, module string) cachedAnswer {
+	// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+	// mencatat request/response-nya sendiri (modul anak + induk).
+	module += " - BUILD REFUSED ANSWER"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"discussed_category": discussedCategory,
+		"confidence":         embeddingConfidence,
+	})).Info("")
 	quickChats := []entity.QuickChat{}
 	if list, err := u.Repo.ListRankedQuickChats(); err == nil {
 		quickChats = limitQuickChats(list)
 	} else {
-		u.Log.Warnf("failed to list quick chats for refused answer: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat quick chat, hint memakai fallback",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 
 	// Rendered hint in the bubble too (DROID.md fix-list: no placeholder
 	// ever leaves the API — mobile cannot translate it); the hint takes the
 	// quick-chat CATEGORY/GROUP data, not the flat quick chats (fix-list:
 	// "data yang diambil quick chat category/group bukan quick chat").
-	groups := u.loadQuickChatGroups()
+	groups := u.loadQuickChatGroups(sessionID, module)
 	chatHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 	bubbles := textBubbles(refusalText)
 	bubbles = append(bubbles, Bubble{Type: BubbleText, Text: chatHint, QuickChatGroups: groups})
@@ -3015,9 +3515,14 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 	answerText := refusalText + "\n\n" + chatHint
 	// DROID.md fix-list: the refusal's contact card follows the DISCUSSED
 	// category (fallback: the default contact category) via contactCardFor.
-	contactCard := u.contactCardFor(discussedCategory)
+	contactCard := u.contactCardFor(discussedCategory, sessionID, module)
 	bubbles, answerText = appendContactSupport(bubbles, answerText, contactCard)
 
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"answered":     false,
+		"groups":       len(groups),
+		"contact_card": contactCard != nil,
+	})).Info("")
 	return cachedAnswer{
 		Answer:      answerText,
 		Answered:    false,
@@ -3055,7 +3560,15 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 	sourceIndex := 0
 	for _, chunk := range chunks {
 		sourceIndex++
-		fmt.Fprintf(&builder, "[%d] %s (halaman %d, chunk %d)\n%s\n\n", sourceIndex, chunk.DocumentTitle, chunk.PageNumber, chunk.ChunkIndex, chunk.Content)
+		// DROID.md fix-list ("nama file/dokumen harus lengkap"): tiap sumber
+		// membawa nama file tersimpan lengkapnya sehingga LLM-1 bisa
+		// menyebutnya naratif ("Menurut <nama file>, ...") saat sitasi
+		// diminta.
+		sourceName := chunk.DocumentTitle
+		if chunk.DocumentFileName != "" && chunk.DocumentFileName != chunk.DocumentTitle {
+			sourceName = fmt.Sprintf("%s (berkas: %s)", chunk.DocumentTitle, chunk.DocumentFileName)
+		}
+		fmt.Fprintf(&builder, "[%d] %s (halaman %d, chunk %d)\n%s\n\n", sourceIndex, sourceName, chunk.PageNumber, chunk.ChunkIndex, chunk.Content)
 	}
 	for _, faq := range reviewFaqs {
 		fmt.Fprintf(&builder, "[FAQ] %s\n%s\n\n", faq.Question, faq.Answer)
@@ -3236,13 +3749,18 @@ func buildCitations(chunks []VectorResult, anchorCategory *int64) ([]CitationDat
 			SourceID:        strconv.FormatInt(group.first.ID, 10),
 			DocumentTitle:   group.first.DocumentTitle,
 			DocumentVersion: group.first.DocumentVersion,
-			PageNumber:      group.first.PageNumber,
-			Bab:             bab,
-			Pasal:           pasal,
-			Title:           group.first.DocumentTitle,
-			Snippet:         snippet,
-			URL:             group.first.DocumentURL,
-			Score:           group.score,
+			// DROID.md fix-list (nama file + tipe dokumen): the citation
+			// carries the complete stored file name and its short type
+			// ("pdf", "pptx", "txt") so the client can badge the source.
+			DocumentFileName: group.first.DocumentFileName,
+			DocumentType:     helper.DocumentTypeLabel(group.first.DocumentMime, group.first.DocumentFileName),
+			PageNumber:       group.first.PageNumber,
+			Bab:              bab,
+			Pasal:            pasal,
+			Title:            group.first.DocumentTitle,
+			Snippet:          snippet,
+			URL:              group.first.DocumentURL,
+			Score:            group.score,
 		})
 	}
 	return citations, sourceMap
@@ -3477,7 +3995,14 @@ func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVecto
 // so it must be a contiguous 1..N counter. It used to be the slice index,
 // which left gaps (2, 3, …) whenever an item was skipped (a legacy contact
 // citation), making the numbered chips mismatch the markers in the text.
-func (u *chatUseCase) toCitations(messageID int64, answer cachedAnswer) []entity.MessageCitation {
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) toCitations(messageID int64, answer cachedAnswer, sessionID string, module string) []entity.MessageCitation {
+	module += " - TO CITATIONS"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"message_id": messageID,
+		"candidates": len(answer.Citations),
+	})).Info("")
 	citations := make([]entity.MessageCitation, 0, len(answer.Citations))
 	position := 0
 	for _, item := range answer.Citations {
@@ -3510,6 +4035,9 @@ func (u *chatUseCase) toCitations(messageID int64, answer cachedAnswer) []entity
 		row.Position = int16(position)
 		citations = append(citations, row)
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"citations": len(citations),
+	})).Info("")
 	return citations
 }
 
@@ -3529,16 +4057,33 @@ func withCitations(data []CitationData) []CitationData {
 // through; unresolvable minio links degrade to "" so the client hides the
 // button instead of rendering a dead URL. Presigning happens at READ time:
 // the raw file_url stays in the answer cache and message_citations.
-func (u *chatUseCase) presignCitations(ctx context.Context, citations []CitationData) []CitationData {
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur mencatat
+// request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) presignCitations(ctx context.Context, citations []CitationData, sessionID string, module string) []CitationData {
+	module += " - PRESIGN CITATIONS"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"citations": len(citations),
+	})).Info("")
 	if u.Storage == nil || len(citations) == 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"citations": len(citations),
+			"presigned": false,
+			"reason":    "penyimpanan tidak aktif atau tanpa sitasi",
+		})).Info("")
 		return citations
 	}
+	presigned := 0
 	for i := range citations {
 		if citations[i].URL == "" {
 			continue
 		}
 		citations[i].URL = u.Storage.ResolveCitationURL(ctx, citations[i].URL)
+		presigned++
 	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"citations": len(citations),
+		"presigned": presigned,
+	})).Info("")
 	return citations
 }
 
@@ -3555,8 +4100,20 @@ const topicSystemInstruction = "Kamu membuat label pendek untuk riwayat percakap
 // (DROID.md fix-list: pembahasan awal, bukan kategori). Best-effort: a
 // failure only warns and leaves the column empty, so history falls back to
 // the first substantive user question.
-func (u *chatUseCase) generateConversationTopic(conversation *entity.Conversation, question string, answer string, settings helper.AppSettings) {
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) generateConversationTopic(conversation *entity.Conversation, question string, answer string, settings helper.AppSettings, sessionID string, module string) {
+	module += " - GENERATE CONVERSATION TOPIC"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversation.ID,
+		"question":        question,
+	})).Info("")
 	if strings.TrimSpace(question) == "" || u.Config.GetString("gemini_api_key") == "" {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"topic": "",
+			"reason": "pertanyaan kosong atau Gemini tidak dikonfigurasi",
+		})).Info("")
 		return
 	}
 
@@ -3566,19 +4123,32 @@ func (u *chatUseCase) generateConversationTopic(conversation *entity.Conversatio
 		"\nJawaban singkat: " + helper.Truncate(answer, 400)
 	gen, err := u.Gemini.GenerateAnswer(ctx, topicSystemInstruction, prompt, 0.3, 48)
 	if err != nil {
-		u.Log.Warnf("failed to generate conversation topic: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "label topik tidak berhasil dibuat, kolom topic dibiarkan kosong",
+			"error":   err.Error(),
+		})).Warn("")
 		return
 	}
 
 	label := sanitizeTopicLabel(gen.Text)
 	if label == "" {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"topic": "",
+			"reason": "jawaban labeller tidak layak simpan",
+		})).Warn("")
 		return
 	}
 	if err := u.Repo.UpdateConversationTopic(conversation.ID, label); err != nil {
-		u.Log.Warnf("failed to store conversation topic: %v", err)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "label topik tidak tersimpan",
+			"error":   err.Error(),
+		})).Warn("")
 		return
 	}
 	conversation.Topic = label
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"topic": label,
+	})).Info("")
 }
 
 // sanitizeTopicLabel keeps the stored label one short clean line.
@@ -3599,7 +4169,7 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "LIST CONVERSATIONS"
 
-	requester, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c, sessionID, module)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
@@ -3767,7 +4337,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "GET CONVERSATION"
 
-	requester, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c, sessionID, module)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
@@ -3842,20 +4412,16 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 			chunkIDs = append(chunkIDs, *citation.ChunkID)
 		}
 	}
-	documentURLs, err := u.Repo.DocumentURLsByChunkIDs(chunkIDs)
+	documentRefs, err := u.Repo.DocumentRefsByChunkIDs(chunkIDs)
 	if err != nil {
-		u.Log.Warnf("failed to resolve document urls for history citations: %v", err)
-		documentURLs = map[int64]string{}
+		u.Log.Warnf("failed to resolve document refs for history citations: %v", err)
+		documentRefs = map[int64]DocumentRef{}
 	}
 
 	citationsByMessage := map[int64][]CitationData{}
 	for _, citation := range citations {
 		data := citationToData(citation)
-		if citation.ChunkID != nil {
-			if url, known := documentURLs[*citation.ChunkID]; known && url != "" {
-				data.URL = url
-			}
-		}
+		enrichCitationFromDocument(&data, citation.ChunkID, documentRefs)
 		citationsByMessage[citation.MessageID] = append(citationsByMessage[citation.MessageID], data)
 	}
 
@@ -3892,7 +4458,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		// DROID.md fix-list minio (bucket private): the history citation
 		// "Buka dokumen" link presigns fresh per read too — the stored
 		// file_url is an unsigned Storage::url() the bucket would deny.
-		messageCitations = u.presignCitations(c.Context(), messageCitations)
+		messageCitations = u.presignCitations(c.Context(), messageCitations, sessionID, module)
 		items = append(items, MessageItem{
 			ID:         message.ID,
 			Sender:     message.Sender,
@@ -3903,7 +4469,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 			Unanswered: message.Unanswered,
 			CacheHit:   message.CacheHit,
 			CreatedAt:  message.CreatedAt,
-			Bubbles:    u.buildHistoryBubbles(message, messageCitations, conversationID),
+			Bubbles:    u.buildHistoryBubbles(message, messageCitations, conversationID, sessionID, module),
 			Citations:  messageCitations,
 			Feedback:   messageFeedback,
 		})
@@ -3983,7 +4549,7 @@ func (u *chatUseCase) DeleteConversation(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "DELETE CONVERSATION"
 
-	requester, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c, sessionID, module)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
@@ -4024,7 +4590,7 @@ func (u *chatUseCase) Feedback(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "CHAT FEEDBACK"
 
-	requester, err := u.resolveRequester(c)
+	requester, err := u.resolveRequester(c, sessionID, module)
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
@@ -4116,7 +4682,7 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "RETRIEVAL PREVIEW"
 
-	if _, err := u.resolveRequester(c); err != nil {
+	if _, err := u.resolveRequester(c, sessionID, module); err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusUnauthorized, err))).Error("")
 		return err
 	}
@@ -4156,7 +4722,7 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 		// docs/score.md §3.3: hybrid retrieval — the preview reports the
 		// same boosted scores the live pipeline compares against the
 		// threshold.
-		chunks = u.hybridizeChunks(message, results)
+		chunks = u.hybridizeChunks(message, results, sessionID, module)
 	}
 
 	faqs := []FaqVectorResult{}
@@ -4185,7 +4751,7 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 	// exact-term hit would inject.
 	var rescue *RetrievalPreviewDocument
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
-		if rescued := u.keywordChunkMatch(message, chunks); rescued != nil {
+		if rescued := u.keywordChunkMatch(message, chunks, sessionID, module); rescued != nil {
 			preview := previewDocument(*rescued, threshold, true)
 			rescue = &preview
 		}
@@ -4245,15 +4811,17 @@ func previewDocument(chunk VectorResult, threshold float64, selected bool) Retri
 	}
 	percent := math.Round(chunk.Score*10000) / 100
 	return RetrievalPreviewDocument{
-		ChunkID:         chunk.ID,
-		DocumentID:      chunk.DocumentID,
-		Title:           chunk.DocumentTitle,
-		Version:         chunk.DocumentVersion,
-		PageNumber:      chunk.PageNumber,
-		Bab:             chunk.Bab,
-		Pasal:           chunk.Pasal,
-		Snippet:         snippet,
-		Score:           chunk.Score,
+		ChunkID:      chunk.ID,
+		DocumentID:   chunk.DocumentID,
+		Title:        chunk.DocumentTitle,
+		Version:      chunk.DocumentVersion,
+		DocumentType: helper.DocumentTypeLabel(chunk.DocumentMime, chunk.DocumentFileName),
+		FileName:     chunk.DocumentFileName,
+		PageNumber:   chunk.PageNumber,
+		Bab:          chunk.Bab,
+		Pasal:        chunk.Pasal,
+		Snippet:      snippet,
+		Score:        chunk.Score,
 		ScorePercent:    percent,
 		PassesThreshold: chunk.Score*100 >= threshold,
 		Selected:        selected,
@@ -4270,6 +4838,31 @@ func previewFaq(faq FaqVectorResult, threshold float64, selected bool) Retrieval
 		ScorePercent:    math.Round(faq.Score*10000) / 100,
 		PassesThreshold: faq.Score*100 >= threshold,
 		Selected:        selected,
+	}
+}
+
+// enrichCitationFromDocument fills a REPLAYED citation with its document's
+// live metadata: the fresh download URL plus the complete file name and
+// pdf/pptx/txt type (DROID.md fix-list terbaru: "nama file/dokumen harus
+// lengkap" + "tipe dokumennya tolong tampilkan di response baik pdf, pptx
+// atau txt"). Stored rows freeze only title/version/snippet — identity
+// fields resolve fresh per read, exactly like the URL.
+func enrichCitationFromDocument(data *CitationData, chunkID *int64, refs map[int64]DocumentRef) {
+	if chunkID == nil {
+		return
+	}
+	ref, known := refs[*chunkID]
+	if !known {
+		return
+	}
+	if ref.FileURL != "" {
+		data.URL = ref.FileURL
+	}
+	if data.DocumentFileName == "" {
+		data.DocumentFileName = ref.FileName
+	}
+	if data.DocumentType == "" {
+		data.DocumentType = helper.DocumentTypeLabel(ref.MimeType, ref.FileName)
 	}
 }
 
@@ -4304,7 +4897,7 @@ func citationToData(citation entity.MessageCitation) CitationData {
 // the quick-chat hint (labels as inline links), the quick-chat block, then
 // the contact bubble carrying the contact card (item 10 — history detail
 // shows the same contact card as live chat).
-func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []CitationData, conversationID int64) []Bubble {
+func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []CitationData, conversationID int64, sessionID string, module string) []Bubble {
 	if message.Sender == entity.SenderUser {
 		return []Bubble{{Type: BubbleText, Text: message.Text}}
 	}
@@ -4314,7 +4907,10 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		if list, err := u.Repo.ListRankedQuickChats(); err == nil {
 			quickChats = limitQuickChats(list)
 		} else {
-			u.Log.Warnf("failed to list quick chats for history fallback: %v", err)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal memuat quick chat riwayat, chip tidak diputar ulang",
+				"error":   err.Error(),
+			})).Warn("")
 		}
 
 		// The stored unanswered answer closes with one or two fixed parts:
@@ -4335,7 +4931,7 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		// like the live reply — no placeholder ever leaves the API — with
 		// the quick-chat CATEGORY/GROUP data (fix-list: "data yang diambil
 		// quick chat category/group bukan quick chat").
-		groups := u.loadQuickChatGroups()
+		groups := u.loadQuickChatGroups(sessionID, module)
 		replayedHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 
 		bubbles := make([]Bubble, 0, 5)
@@ -4413,7 +5009,10 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 				// the replayed chip row can never exceed it either.
 				quickChats = limitQuickChats(quickChats)
 			} else {
-				u.Log.Warnf("failed to list quick chats for topic replay: %v", err)
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+					"warning": "gagal memuat quick chat topik riwayat, hint diputar ulang sebagai teks",
+					"error":   err.Error(),
+				})).Warn("")
 			}
 			if len(quickChats) > 0 {
 				return []Bubble{
@@ -4431,7 +5030,7 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 	// category), mirroring the live reply.
 	if body, hasContact := trailingContactHint(message.Text); hasContact {
 		bubbles := textBubbles(body)
-		if card := u.contactCardForConversation(conversationID); card != nil {
+		if card := u.contactCardForConversation(conversationID, sessionID, module); card != nil {
 			bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: card})
 		}
 		return bubbles

@@ -138,6 +138,9 @@ export interface Citation {
   source_id: string;
   document_title: string;
   document_version: string;
+  /** Complete stored file name + short kind (pdf/pptx/txt) of the cited document. */
+  document_file_name?: string;
+  document_type?: string;
   page_number: number;
   bab: string;
   pasal: string;

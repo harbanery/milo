@@ -3,6 +3,8 @@ package chat
 import (
 	"strconv"
 	"testing"
+
+	"github.com/sirupsen/logrus"
 )
 
 // DROID.md fix-list ("position ... juga tolong diperbaiki"): the citation
@@ -11,7 +13,7 @@ import (
 // item (a contact citation) left gaps and the chips no longer matched the
 // [n] markers inside the answer text.
 func TestToCitationsPositionIsContiguous(t *testing.T) {
-	useCase := &chatUseCase{}
+	useCase := &chatUseCase{Log: logrus.New()}
 
 	answer := cachedAnswer{
 		Citations: []CitationData{
@@ -21,7 +23,7 @@ func TestToCitationsPositionIsContiguous(t *testing.T) {
 		},
 	}
 
-	rows := useCase.toCitations(1, answer)
+	rows := useCase.toCitations(1, answer, "test-session", "TEST")
 
 	if len(rows) != 2 {
 		t.Fatalf("toCitations() persisted %d rows, want 2 (contact skipped)", len(rows))
@@ -37,7 +39,7 @@ func TestToCitationsPositionIsContiguous(t *testing.T) {
 // DROID.md fix-list: the citation carries page/bab/pasal plus the fixed
 // snippet (word-boundary cut) — the metadata is frozen per row.
 func TestToCitationsFreezesLocationAndSnippet(t *testing.T) {
-	useCase := &chatUseCase{}
+	useCase := &chatUseCase{Log: logrus.New()}
 
 	answer := cachedAnswer{
 		Citations: []CitationData{{
@@ -53,7 +55,7 @@ func TestToCitationsFreezesLocationAndSnippet(t *testing.T) {
 		}},
 	}
 
-	rows := useCase.toCitations(2, answer)
+	rows := useCase.toCitations(2, answer, "test-session", "TEST")
 	if len(rows) != 1 {
 		t.Fatalf("toCitations() = %d rows, want 1", len(rows))
 	}
@@ -73,7 +75,7 @@ func TestToCitationsFreezesLocationAndSnippet(t *testing.T) {
 // A FAQ citation freezes its question in document_title and keys on faq_id
 // instead of chunk_id.
 func TestToCitationsFaqRow(t *testing.T) {
-	useCase := &chatUseCase{}
+	useCase := &chatUseCase{Log: logrus.New()}
 	faqID := int64(301)
 
 	rows := useCase.toCitations(3, cachedAnswer{
@@ -83,7 +85,7 @@ func TestToCitationsFaqRow(t *testing.T) {
 			Title:      "Bagaimana prosedur klaim kesehatan?",
 			Snippet:    "Serahkan kuitansi ke HR.",
 		}},
-	})
+	}, "test-session", "TEST")
 
 	if len(rows) != 1 {
 		t.Fatalf("toCitations() = %d rows, want 1", len(rows))

@@ -133,11 +133,23 @@ type ChatRepository interface {
 	// the quick-chat CATEGORY becomes the history title and the message text
 	// (or quick-chat name for shortcuts) becomes the new `message` key.
 	FirstUserMessages(conversationIDs []int64) (map[int64]FirstUserMessage, error)
-	// DocumentURLsByChunkIDs maps each chunk id to the current download URL
-	// (documents.file_url) of its document, so history citations keep a
-	// working "Buka dokumen" link (DROID.md item 3: the URL is not frozen in
-	// message_citations).
-	DocumentURLsByChunkIDs(chunkIDs []int64) (map[int64]string, error)
+	// DocumentRefsByChunkIDs maps each chunk id to its document's LIVE
+	// metadata (download URL, file name, mime) so replayed citations keep a
+	// working "Buka dokumen" link (DROID.md item 3: the URL is not frozen
+	// in message_citations) AND carry the complete file name + type
+	// (DROID.md fix-list terbaru: "nama file/dokumen harus lengkap" +
+	// "tipe dokumennya tolong tampilkan di response baik pdf, pptx atau
+	// txt") even for rows persisted before those fields existed.
+	DocumentRefsByChunkIDs(chunkIDs []int64) (map[int64]DocumentRef, error)
+}
+
+// DocumentRef is the live document metadata a replayed citation resolves
+// from its chunk: the current download URL plus the file name and mime
+// behind the "nama file/dokumen harus lengkap" + document-type rules.
+type DocumentRef struct {
+	FileURL  string
+	FileName string
+	MimeType string
 }
 
 type chatRepository struct {
@@ -451,6 +463,7 @@ func (r *chatRepository) VectorSearch(embedding pgvector.Vector, limit int) ([]V
 		SELECT c.id, c.document_id, c.chunk_index, c.page_number, c.bab, c.pasal, c.content,
 		       d.title AS document_title, d.version AS document_version,
 		       d.file_url AS document_url, d.category_id,
+		       d.file_name AS document_file_name, d.mime_type AS document_mime,
 		       1 - (c.embedding <=> ?) AS score
 		FROM cilo.document_chunks c
 		JOIN cilo.documents d ON d.id = c.document_id
@@ -485,7 +498,9 @@ func (r *chatRepository) SearchDocumentChunks(terms []string, limit int) ([]Vect
 		SELECT DISTINCT ON (c.id)
 		       c.id, c.document_id, c.chunk_index, c.page_number, c.bab, c.pasal, c.content,
 		       d.title AS document_title, d.version AS document_version,
-		       d.file_url AS document_url, d.category_id, 0.0 AS score
+		       d.file_url AS document_url, d.category_id,
+		       d.file_name AS document_file_name, d.mime_type AS document_mime,
+		       0.0 AS score
 		FROM cilo.document_chunks c
 		JOIN cilo.documents d ON d.id = c.document_id
 		WHERE d.status = 'AKTIF' AND d.deleted_at IS NULL
@@ -944,21 +959,24 @@ func (r *chatRepository) FirstUserMessages(conversationIDs []int64) (map[int64]F
 	return result, nil
 }
 
-// DocumentURLsByChunkIDs maps each chunk id to its document's current
-// download URL (documents.file_url) so replayed history citations still link
-// to the live document (DROID.md item 3 download path).
-func (r *chatRepository) DocumentURLsByChunkIDs(chunkIDs []int64) (map[int64]string, error) {
-	result := map[int64]string{}
+// DocumentRefsByChunkIDs maps each chunk id to its document's current
+// metadata (download URL, file name, mime) so replayed history citations
+// still link to the live document (DROID.md item 3 download path) and show
+// the complete file name + type (DROID.md fix-list terbaru).
+func (r *chatRepository) DocumentRefsByChunkIDs(chunkIDs []int64) (map[int64]DocumentRef, error) {
+	result := map[int64]DocumentRef{}
 	if len(chunkIDs) == 0 {
 		return result, nil
 	}
 
 	rows := []struct {
-		ChunkID int64  `gorm:"column:chunk_id"`
-		FileURL string `gorm:"column:file_url"`
+		ChunkID  int64  `gorm:"column:chunk_id"`
+		FileURL  string `gorm:"column:file_url"`
+		FileName string `gorm:"column:file_name"`
+		MimeType string `gorm:"column:mime_type"`
 	}{}
 	err := r.DB.Raw(`
-		SELECT c.id AS chunk_id, d.file_url
+		SELECT c.id AS chunk_id, d.file_url, d.file_name, d.mime_type
 		FROM cilo.document_chunks c
 		JOIN cilo.documents d ON d.id = c.document_id
 		-- soft-deleted chunks (re-indexed) are tolerated here on purpose:
@@ -968,7 +986,11 @@ func (r *chatRepository) DocumentURLsByChunkIDs(chunkIDs []int64) (map[int64]str
 		return nil, err
 	}
 	for _, row := range rows {
-		result[row.ChunkID] = row.FileURL
+		result[row.ChunkID] = DocumentRef{
+			FileURL:  row.FileURL,
+			FileName: row.FileName,
+			MimeType: row.MimeType,
+		}
 	}
 	return result, nil
 }

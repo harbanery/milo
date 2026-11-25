@@ -56,17 +56,47 @@ export async function findMessages(conversationId: string): Promise<Message[]> {
   return rows.rows;
 }
 
+/** Raw message_citations row joined with its live document metadata. */
+type CitationRow = Omit<Citation, "document_file_name" | "document_type"> & {
+  message_id: string;
+  chunk_id: string | null;
+  faq_id: string | null;
+  document_file_name: string | null;
+  document_mime: string | null;
+};
+
 /** Citations of every message in the conversation, position-ordered. */
-export async function findCitations(conversationId: string): Promise<(Citation & { message_id: string; chunk_id: string | null; faq_id: string | null })[]> {
-  const rows = await query<Citation & { message_id: string; chunk_id: string | null; faq_id: string | null }>(
-    `SELECT mc.*
+export async function findCitations(conversationId: string): Promise<CitationRow[]> {
+  const rows = await query<CitationRow>(
+    `SELECT mc.*, d.file_name AS document_file_name, d.mime_type AS document_mime
      FROM cilo.message_citations mc
+     LEFT JOIN cilo.document_chunks c ON c.id = mc.chunk_id
+     LEFT JOIN cilo.documents d ON d.id = c.document_id AND d.deleted_at IS NULL
      WHERE mc.deleted_at IS NULL
        AND mc.message_id IN (SELECT id FROM cilo.messages WHERE conversation_id = $1::bigint AND deleted_at IS NULL)
      ORDER BY mc.position ASC`,
     [conversationId]
   );
   return rows.rows;
+}
+
+/** Mime -> short document kind (mirrors helper.DocumentTypeLabel in cilo-api). */
+const DOCUMENT_TYPE_BY_MIME: Record<string, string> = {
+  "application/pdf": "pdf",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.ms-excel": "xls",
+  "application/msword": "doc",
+  "text/plain": "txt",
+};
+
+/** Resolve the citation document kind from the mime, falling back to the file extension. */
+function documentType(mime: string | null, fileName: string | null): string {
+  const byMime = DOCUMENT_TYPE_BY_MIME[(mime ?? "").trim().toLowerCase()];
+  if (byMime) return byMime;
+  const ext = (fileName ?? "").trim().toLowerCase().split(".").pop() ?? "";
+  return ["pdf", "pptx", "docx", "xlsx", "xls", "doc", "txt"].includes(ext) ? ext : "";
 }
 
 /** Build the {conversation, messages[]} detail with citations attached. */
@@ -86,6 +116,10 @@ export async function getDetail(id: string): Promise<ConversationDetail | null> 
       source_id: sourceId,
       document_title: citation.document_title,
       document_version: citation.document_version,
+      // DROID.md fix-list: sitasi membawa nama file lengkap + tipe dokumen
+      // (pdf/pptx/txt) — diresolve live dari dokumen chunk-nya.
+      document_file_name: citation.document_file_name ?? undefined,
+      document_type: sourceType === "document" ? documentType(citation.document_mime, citation.document_file_name) || undefined : undefined,
       page_number: citation.page_number,
       bab: citation.bab,
       pasal: citation.pasal,

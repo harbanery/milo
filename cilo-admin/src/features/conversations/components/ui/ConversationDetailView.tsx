@@ -81,9 +81,15 @@ function CitationList({ citations }: { citations: Citation[] }) {
             ) : null}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-400">
+            {citation.document_type ? `${citation.document_type.toUpperCase()} · ` : ""}
             {sourceTypeLabels[citation.source_type] ?? citation.source_type}
             {citationLocation(citation) ? ` · ${citationLocation(citation)}` : ""}
           </p>
+          {citation.document_file_name ? (
+            <p className="mt-0.5 break-all text-[11px] text-slate-400">
+              {citation.document_file_name}
+            </p>
+          ) : null}
           {citation.snippet ? (
             <p className="mt-0.5 line-clamp-3 text-slate-500">
               {citation.snippet}

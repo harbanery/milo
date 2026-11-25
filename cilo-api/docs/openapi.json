@@ -358,7 +358,7 @@
       },
       "Citation": {
         "type": "object",
-        "description": "Sitasi jawaban: dokumen (judul, versi, halaman, bab, pasal, URL) atau FAQ (pertanyaan).",
+        "description": "Sitasi jawaban: dokumen (judul, versi, nama file lengkap, tipe, halaman, bab, pasal, URL) atau FAQ (pertanyaan).",
         "properties": {
           "source_type": {
             "type": "string",
@@ -376,6 +376,23 @@
           },
           "document_version": {
             "type": "string"
+          },
+          "document_file_name": {
+            "type": "string",
+            "description": "Nama file dokumen tersimpan secara lengkap (hanya sitasi dokumen; diresolve live dari chunk untuk replay riwayat)."
+          },
+          "document_type": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "pptx",
+              "docx",
+              "xlsx",
+              "xls",
+              "doc",
+              "txt"
+            ],
+            "description": "Tipe dokumen singkat (hanya sitasi dokumen; kosong bila tak dikenal)."
           },
           "page_number": {
             "type": "integer"
@@ -1304,6 +1321,14 @@
                               },
                               "version": {
                                 "type": "string"
+                              },
+                              "document_type": {
+                                "type": "string",
+                                "description": "Tipe dokumen singkat (pdf/pptx/txt/...)"
+                              },
+                              "document_file_name": {
+                                "type": "string",
+                                "description": "Nama file dokumen tersimpan secara lengkap"
                               },
                               "page_number": {
                                 "type": "integer"

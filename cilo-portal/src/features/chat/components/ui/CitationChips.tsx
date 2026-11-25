@@ -99,9 +99,19 @@ export function CitationChips({
               Kecocokan {formatScore(openCitation.score)}
             </Badge>
           </div>
-          {openCitation.document_version && (
-            <p className="text-xs text-slate-400">
-              Versi {openCitation.document_version}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+            {openCitation.document_type && (
+              <Badge tone="slate" className="shrink-0 uppercase">
+                {openCitation.document_type}
+              </Badge>
+            )}
+            {openCitation.document_version && (
+              <span>Versi {openCitation.document_version}</span>
+            )}
+          </div>
+          {openCitation.document_file_name && (
+            <p className="break-all text-xs text-slate-400">
+              {openCitation.document_file_name}
             </p>
           )}
           {openCitation.snippet && (

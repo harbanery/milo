@@ -311,6 +311,25 @@ func TestBuildPromptNumbersDocumentsOnly(t *testing.T) {
 	}
 }
 
+// DROID.md fix-list ("nama file/dokumen harus lengkap"): the numbered source
+// line carries the document's COMPLETE stored file name so LLM-1 can narrate
+// it ("Menurut <nama file>, ..."); without a file name the label stays plain.
+func TestBuildPromptCarriesDocumentFileName(t *testing.T) {
+	documentID := nextTestID()
+	named := chunkResult(documentID, 12, "Bab IV", "Pasal 8", "isi dokumen", 0.82)
+	named.DocumentFileName = "Panduan Cuti 2026 - v2 - 2026-01-15.pdf"
+	plain := chunkResult(documentID, 13, "Bab IV", "Pasal 8", "isi kedua", 0.80)
+
+	prompt := buildPrompt("pertanyaan?", []VectorResult{named, plain}, nil, "")
+
+	if !strings.Contains(prompt, "[1] Panduan Cuti (berkas: Panduan Cuti 2026 - v2 - 2026-01-15.pdf) (halaman 12") {
+		t.Fatalf("the source line must carry the complete file name, got %q", prompt)
+	}
+	if !strings.Contains(prompt, "[2] Panduan Cuti (halaman 13") {
+		t.Fatalf("a chunk without a file name must keep the plain label, got %q", prompt)
+	}
+}
+
 // DROID.md fix-list: the answer must follow the discussed category "dari
 // data kategori master data dan kategori quick chat" — buildPrompt anchors
 // it as a "Kategori pembahasan" line between the question and the context;
