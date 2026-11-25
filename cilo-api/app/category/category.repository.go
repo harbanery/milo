@@ -142,6 +142,12 @@ func (r *categoryRepository) Delete(id int64) error {
 
 func (r *categoryRepository) ListActiveContacts() ([]entity.Category, error) {
 	categories := []entity.Category{}
-	err := r.DB.Where("status = ?", entity.CategoryActive).Order("name ASC").Find(&categories).Error
+	// DROID.md fix-list terbaru: a master category whose name carries a
+	// tombstone marker ("[_deleted_at_]"/_deleted_on_) never shows a
+	// contact card even if deleted_at is somehow clear.
+	markerWhere, markerArgs := helper.SoftDeleteMarkerWhere("name")
+	err := r.DB.Where("status = ?", entity.CategoryActive).
+		Where(markerWhere, markerArgs...).
+		Order("name ASC").Find(&categories).Error
 	return categories, err
 }

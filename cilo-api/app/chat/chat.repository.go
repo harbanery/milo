@@ -536,11 +536,16 @@ func (r *chatRepository) SearchFAQs(keyword string, limit int) ([]FaqVectorResul
 
 // FindContactCategory returns the default contact category (DROID.md: the
 // contact card shown on fallback), preferring is_default then HR-named rows.
+// A master category whose name carries a tombstone marker ([_deleted_at_] /
+// _deleted_on_, fix-list terbaru: "master data kategori ada yang
+// [_deleted_at_]" tidak tampil) never becomes the contact card.
 func (r *chatRepository) FindContactCategory() (*entity.Category, error) {
 	category := new(entity.Category)
+	markerWhere, markerArgs := helper.SoftDeleteMarkerWhere("name")
 
 	err := r.DB.
 		Where("status = ? AND is_default = ?", entity.CategoryActive, true).
+		Where(markerWhere, markerArgs...).
 		Order("name ASC").
 		First(category).Error
 	if err == nil {
@@ -552,6 +557,7 @@ func (r *chatRepository) FindContactCategory() (*entity.Category, error) {
 
 	err = r.DB.
 		Where("status = ? AND phone <> ''", entity.CategoryActive).
+		Where(markerWhere, markerArgs...).
 		Order("name ASC").
 		First(category).Error
 	if err != nil {
@@ -562,8 +568,11 @@ func (r *chatRepository) FindContactCategory() (*entity.Category, error) {
 
 func (r *chatRepository) FindActiveQuickChatByShortcut(shortcut string) (*entity.QuickChat, error) {
 	quickChat := new(entity.QuickChat)
+	// Tombstone-marked shortcuts never resolve (DROID.md fix-list terbaru).
+	shortcutWhere, shortcutArgs := helper.SoftDeleteMarkerWhere("shortcut")
 	err := r.DB.
 		Where("status = ? AND LOWER(shortcut) = ?", entity.QuickChatActive, strings.ToLower(strings.TrimSpace(shortcut))).
+		Where(shortcutWhere, shortcutArgs...).
 		First(quickChat).Error
 	if err != nil {
 		return nil, err
@@ -575,17 +584,20 @@ func (r *chatRepository) FindActiveQuickChatByShortcut(shortcut string) (*entity
 // message: clients send the quick chat's TITLE when a chip is picked
 // (DROID.md item 3), while typed text may be the message question or the
 // "/shortcut" — all three shapes are matched, case-insensitively.
+// Tombstone-marked shortcuts never resolve (fix-list terbaru).
 func (r *chatRepository) FindActiveQuickChatByMatch(text string) (*entity.QuickChat, error) {
 	normalized := strings.ToLower(strings.TrimSpace(text))
 	if normalized == "" {
 		return nil, gorm.ErrRecordNotFound
 	}
 	quickChat := new(entity.QuickChat)
+	shortcutWhere, shortcutArgs := helper.SoftDeleteMarkerWhere("shortcut")
 	err := r.DB.
 		Where(
 			"status = ? AND (LOWER(title) = ? OR LOWER(message) = ? OR LOWER(shortcut) = ?)",
 			entity.QuickChatActive, normalized, normalized, normalized,
 		).
+		Where(shortcutWhere, shortcutArgs...).
 		First(quickChat).Error
 	if err != nil {
 		return nil, err
@@ -613,7 +625,9 @@ func quickChatCategoryHiddenExpr(tagAlias string) string {
 // then age for a stable order. No LIMIT here: the usecase slices the display
 // limit while grouping still needs the full ranked list per category. Quick
 // chats whose quick-chat category is hidden by a NONAKTIF master category
-// never surface (fix-list terbaru); uncategorized chats always stay.
+// never surface (fix-list terbaru); uncategorized chats always stay. A
+// shortcut carrying a tombstone marker ([_deleted_at_]/_deleted_on_) is not
+// displayed either (fix-list terbaru).
 func (r *chatRepository) ListRankedQuickChats() ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
 	// Category preloaded: the two-level quick chat (item 9) groups the chips
@@ -624,6 +638,7 @@ func (r *chatRepository) ListRankedQuickChats() ([]entity.QuickChat, error) {
 		LEFT JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id AND qcc.deleted_at IS NULL
 		WHERE qc.status = ?
 		  AND qc.deleted_at IS NULL
+		  AND NOT `+helper.SoftDeleteMarkerExpr("qc", "shortcut")+`
 		  AND (qc.category_id IS NULL OR NOT `+quickChatCategoryHiddenExpr("qcc")+`)
 		ORDER BY qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
 		entity.QuickChatActive).Scan(&quickChats).Error
@@ -656,7 +671,11 @@ func (r *chatRepository) attachQuickChatCategories(chats []entity.QuickChat) {
 		return
 	}
 	categories := []entity.QuickChatCategory{}
+	// Tombstone-marked names never attach (DROID.md fix-list terbaru:
+	// "[_deleted_at_]" di nama tidak ditampilkan).
+	markerWhere, markerArgs := helper.SoftDeleteMarkerWhere("name")
 	if err := r.DB.Where("id IN ?", ids).
+		Where(markerWhere, markerArgs...).
 		Order("cilo.quick_chat_categories.sort_order ASC, cilo.quick_chat_categories.name ASC").
 		Find(&categories).Error; err != nil {
 		// The repository carries no logger; degrade silently — the chips
@@ -678,13 +697,15 @@ func (r *chatRepository) attachQuickChatCategories(chats []entity.QuickChat) {
 // ordered by their canonical sort order — (sort_order, name) — per the
 // DROID.md fix-list terbaru ("diurutkan berdasarkan sort order di quick chat
 // categories"). Categories hidden by a NONAKTIF master category (fix-list
-// terbaru) never surface.
+// terbaru) never surface, and neither does a name carrying a tombstone
+// marker ([_deleted_at_]/_deleted_on_, fix-list terbaru).
 func (r *chatRepository) ListRankedQuickChatCategories() ([]entity.QuickChatCategory, error) {
 	categories := []entity.QuickChatCategory{}
 	err := r.DB.Raw(`
 		SELECT qcc.*
 		FROM cilo.quick_chat_categories qcc
 		WHERE qcc.deleted_at IS NULL
+		  AND NOT ` + helper.SoftDeleteMarkerExpr("qcc", "name") + `
 		  AND NOT ` + quickChatCategoryHiddenExpr("qcc") + `
 		ORDER BY qcc.sort_order ASC, qcc.name ASC`).Scan(&categories).Error
 	return categories, err
@@ -694,7 +715,8 @@ func (r *chatRepository) ListRankedQuickChatCategories() ([]entity.QuickChatCate
 // Master Chat Cepat category in the same usage_count ordering as
 // ListRankedQuickChats (DROID.md fix-list terbaru: "diurutkan berdasarkan
 // usage count terbanyak"). A category hidden by a NONAKTIF master category
-// serves no chips either (fix-list terbaru).
+// serves no chips either (fix-list terbaru), and shortcuts carrying a
+// tombstone marker ([_deleted_at_]/_deleted_on_) stay hidden.
 func (r *chatRepository) ListRankedQuickChatsByCategoryID(categoryID int64) ([]entity.QuickChat, error) {
 	quickChats := []entity.QuickChat{}
 	err := r.DB.Raw(`
@@ -703,6 +725,7 @@ func (r *chatRepository) ListRankedQuickChatsByCategoryID(categoryID int64) ([]e
 		JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id AND qcc.deleted_at IS NULL
 		WHERE qc.status = ?
 		  AND qc.deleted_at IS NULL
+		  AND NOT `+helper.SoftDeleteMarkerExpr("qc", "shortcut")+`
 		  AND qc.category_id = ?
 		  AND NOT `+quickChatCategoryHiddenExpr("qcc")+`
 		ORDER BY qc.usage_count DESC, qc.created_at ASC, qc.id ASC`,
@@ -716,10 +739,15 @@ func (r *chatRepository) ListRankedQuickChatsByCategoryID(categoryID int64) ([]e
 
 // FindQuickChatCategoryByName loads one Master Chat Cepat category by exact
 // name (case-insensitive) — the category pick travels through POST /v1/chat
-// as the message text (DROID.md conversations item 1).
+// as the message text (DROID.md conversations item 1). A name carrying a
+// tombstone marker ([_deleted_at_]/_deleted_on_, fix-list terbaru) never
+// resolves.
 func (r *chatRepository) FindQuickChatCategoryByName(name string) (*entity.QuickChatCategory, error) {
 	category := new(entity.QuickChatCategory)
-	err := r.DB.Where("LOWER(name) = LOWER(?)", strings.TrimSpace(name)).First(category).Error
+	nameWhere, nameArgs := helper.SoftDeleteMarkerWhere("name")
+	err := r.DB.Where("LOWER(name) = LOWER(?)", strings.TrimSpace(name)).
+		Where(nameWhere, nameArgs...).
+		First(category).Error
 	if err != nil {
 		return nil, err
 	}
@@ -742,6 +770,13 @@ func (r *chatRepository) ListActiveQuickChatsByTagMatch(categoryName string) ([]
 
 	matched := make([]int64, 0, len(tags))
 	for _, tag := range tags {
+		// Tombstone-marked tag names never relate to a master category
+		// (DROID.md fix-list terbaru: "[_deleted_at_] di nama tidak
+		// ditampilkan") — the suffix would otherwise substring-match its
+		// clean master name.
+		if helper.HasSoftDeleteMarker(tag.Name) {
+			continue
+		}
 		if tagNameMatchesCategory(tag.Name, categoryName) {
 			matched = append(matched, tag.ID)
 		}
@@ -751,9 +786,11 @@ func (r *chatRepository) ListActiveQuickChatsByTagMatch(categoryName string) ([]
 	}
 
 	quickChats := []entity.QuickChat{}
+	shortcutWhere, shortcutArgs := helper.SoftDeleteMarkerWhere("shortcut")
 	err := r.DB.
 		Preload("Category").
 		Where("status = ? AND category_id IN ?", entity.QuickChatActive, matched).
+		Where(shortcutWhere, shortcutArgs...).
 		Order("created_at ASC").
 		Find(&quickChats).Error
 	return quickChats, err

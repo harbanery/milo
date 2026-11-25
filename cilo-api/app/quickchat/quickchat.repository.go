@@ -57,13 +57,18 @@ func (r *quickChatRepository) ListActive() ([]entity.QuickChat, error) {
 	// when the name-related master category is AKTIF and carries an active
 	// knowledge base — the same guard the chat surfaces use
 	// (helper.QuickChatCategoryHiddenExpr). Uncategorized chats stay.
+	// Tombstone markers ([_deleted_at_]/_deleted_on_) hide a shortcut and
+	// its category name too (fix-list terbaru).
 	err := r.DB.Raw(`
 		SELECT qc.*
 		FROM cilo.quick_chats qc
 		LEFT JOIN cilo.quick_chat_categories qcc ON qcc.id = qc.category_id AND qcc.deleted_at IS NULL
 		WHERE qc.status = ?
 		  AND qc.deleted_at IS NULL
-		  AND (qc.category_id IS NULL OR NOT `+helper.QuickChatCategoryHiddenExpr("qcc")+`)
+		  AND NOT `+helper.SoftDeleteMarkerExpr("qc", "shortcut")+`
+		  AND (qc.category_id IS NULL
+		       OR (NOT `+helper.SoftDeleteMarkerExpr("qcc", "name")+`
+		           AND NOT `+helper.QuickChatCategoryHiddenExpr("qcc")+`))
 		ORDER BY qc.created_at ASC, qc.id ASC`,
 		entity.QuickChatActive).Scan(&quickChats).Error
 	return quickChats, err
