@@ -570,6 +570,9 @@ func (u *chatUseCase) buildTopicBubbles(requester *requesterIdentity, category *
 // conversation stats advance, exactly like a shortcut reply.
 func (u *chatUseCase) replyTopic(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, requester *requesterIdentity, category *entity.QuickChatCategory) error {
 	started := time.Now()
+	// DROID.md fix-list terbaru (ask replay): pilihan topik berarti pengguna
+	// melanjutkan hal lain — klarifikasi tertanda hangus.
+	u.clearPendingAsk(conversation.ID)
 	bubbles, answer := u.buildTopicBubbles(requester, category)
 
 	assistantMessage := &entity.Message{
@@ -858,6 +861,28 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	// turn — a fresh conversation opening with "selamat pagi" must not fall
 	// to the fallback contact card, so the citations requirement below does
 	// not apply to it.
+	// DROID.md fix-list terbaru (follow-up flag ask): bila giliran bot
+	// sebelumnya adalah pertanyaan klarifikasi ([[FLAG: ask]]) yang tertunda
+	// di Redis dan pesan ini adalah jawaban pendek ya/tidak, giliran ini
+	// MENYELESAIKAN klarifikasi itu — yes = konfirmasi lalu lanjut jawab
+	// pertanyaan sebelumnya, no = klarifikasi lain yang lebih mendekati
+	// atau refused answer + kartu kontak. Cek ini mendahului basa-basi
+	// ("benar"/"oke" ada di token basa-basi) supaya jawaban klarifikasi
+	// tidak tertelan jalur conversational.
+	var askReplay *askReplayContext
+	if image == nil {
+		if pending := u.loadPendingAsk(conversation.ID); pending != nil {
+			if kind := askReplyKind(message); kind != "" {
+				askReplay = &askReplayContext{
+					Question: pending.Question,
+					Ask:      pending.Ask,
+					Reply:    strings.TrimSpace(message),
+					Affirm:   kind == "yes",
+				}
+			}
+		}
+	}
+
 	if image == nil && isGreeting(message) {
 		return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
 	}
@@ -883,8 +908,13 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 	// docs/score.md §3.5: the embedding query rides the last conversation
 	// turns so dangling follow-ups keep their antecedent; LLM-1 and the
-	// keyword paths keep the raw message.
+	// keyword paths keep the raw message. DROID.md fix-list terbaru (ask
+	// replay): jawaban yes/no atas klarifikasi di-embed sebagai pertanyaan
+	// asli + teks klarifikasi (sinyal retrieval, bukan "iya" telanjang).
 	embedQuery := u.buildEmbedQuery(conversation.ID, message)
+	if askReplay != nil {
+		embedQuery = askReplay.embedText()
+	}
 
 	var answer cachedAnswer
 	var hit bool
@@ -895,11 +925,21 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	if image != nil {
 		// Image answers are request-specific: the Redis answer cache is
 		// bypassed (DROID.md chat upload image).
-		answer, err = u.generateImageAnswer(c.Context(), sessionID, module, settings, message, image, embedQuery)
+		answer, err = u.generateImageAnswer(c.Context(), sessionID, module, settings, message, image, embedQuery, askReplay)
 		if err != nil {
 			// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak lagi
 			// memutus request â€” chat menjawab dengan fallback error saja
 			// dan pertukaran pesan tetap tersimpan normal.
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
+			answer = u.buildErrorFallbackFor(err, conversation.CategoryID)
+		}
+	} else if askReplay != nil {
+		// DROID.md fix-list terbaru (ask replay): jawaban klarifikasi selalu
+		// di-generate segar — konteks prompt-nya spesifik per pertanyaan
+		// klarifikasi; cache/proven untuk pertanyaan asli sudah terwakili
+		// giliran sebelumnya.
+		answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.CategoryID, askReplay)
+		if err != nil {
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 			answer = u.buildErrorFallbackFor(err, conversation.CategoryID)
 		}
@@ -917,7 +957,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 				replayed = true
 				u.writeAnswerCache(context.Background(), cacheKey, *proven)
 			} else {
-				answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.CategoryID)
+				answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.CategoryID, nil)
 				if err != nil {
 					// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
 					// lagi memutus request — chat menjawab dengan fallback
@@ -968,6 +1008,20 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, answer.Answered); err != nil {
 		u.Log.Warnf("failed to update conversation stats: %v", err)
+	}
+
+	// DROID.md fix-list terbaru (follow-up flag ask): buku-bersih klarifikasi
+	// tertunda — jawaban ask baru (atau ask lanjutan yang lebih mendekati)
+	// menimpa state di Redis memakai pertanyaan ASLI (bukan "iya"/"tidak"),
+	// jawaban biasa menghapusnya.
+	if answer.IsAsk {
+		askQuestion := userMessage.Text
+		if askReplay != nil {
+			askQuestion = askReplay.Question
+		}
+		u.storePendingAsk(conversation.ID, askQuestion, answer.Answer)
+	} else {
+		u.clearPendingAsk(conversation.ID)
 	}
 
 	// DROID.md fix-list (history conversations): catat kategori yang sedang
@@ -1024,6 +1078,9 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 // (DROID.md flowchart step A.2) and increments usage_count.
 func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, quickChat *entity.QuickChat) error {
 	started := time.Now()
+	// DROID.md fix-list terbaru (ask replay): aksi pintasan berarti pengguna
+	// melanjutkan hal lain — klarifikasi tertanda hangus.
+	u.clearPendingAsk(conversation.ID)
 	if err := u.Repo.IncrementQuickChatUsage(quickChat.ID); err != nil {
 		u.Log.Warnf("failed to increment quick chat usage: %v", err)
 	}
@@ -1620,7 +1677,11 @@ func (u *chatUseCase) logLLMAnswer(sessionID, module, kind, rawAnswer, answer st
 // is the category the conversation already discussed (history title anchor):
 // the below-threshold fallback offers THAT category's contact card before
 // the default one (DROID.md fix-list: kontak fallback menyesuaikan kategori).
-func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, embedQuery string, conversationCategory *int64) (cachedAnswer, error) {
+// askReplay (DROID.md fix-list terbaru) is non-nil when this turn answers a
+// pending clarification yes/no: retrieval/keyword paths then key on the
+// ORIGINAL question and the LLM-1 prompt carries the clarification exchange
+// (yes = confirm & answer, no = a closer ask or refusal).
+func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, embedQuery string, conversationCategory *int64, askReplay *askReplayContext) (cachedAnswer, error) {
 	// DROID.md fix-list (logger logrus #2): log di dalam fungsi anak
 	// menyertakan induknya — dari SendMessage ("SEND MESSAGE CHAT")
 	// modulnya menjadi "SEND MESSAGE CHAT - GENERATE ANSWER" di sini,
@@ -1628,12 +1689,20 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	module += " - GENERATE ANSWER"
 	threshold := float64(settings.Threshold)
 
+	// DROID.md fix-list terbaru (ask replay): jalur pencarian & prompt
+	// memakai pertanyaan ASLI — "iya"/"tidak" sendiri bukan sinyal
+	// retrieval, dan LLM-1 perlu melihat apa yang diklarifikasi.
+	searchMessage := message
+	if askReplay != nil {
+		searchMessage = askReplay.Question
+	}
+
 	chunks := []VectorResult{}
 	faqs := []FaqVectorResult{}
 
 	if embedding, err := u.Gemini.EmbedQuery(ctx, embedQuery); err != nil {
 		u.Log.Warnf("embedding failed, falling back to FAQ keyword matching: %v", err)
-		if keywordFaqs, kerr := u.Repo.SearchFAQs(message, faqSearchLimit); kerr == nil {
+		if keywordFaqs, kerr := u.Repo.SearchFAQs(searchMessage, faqSearchLimit); kerr == nil {
 			faqs = keywordFaqs
 		}
 	} else if len(embedding) > 0 {
@@ -1655,7 +1724,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// docs/score.md §3.4 (opsional, RAG_RERANK_ENABLED): LLM-1 re-scores the
 	// top candidates before selection — the biggest precision win when the
 	// top vector hit is generic but off-topic.
-	chunks = u.rerankCandidates(ctx, message, chunks)
+	chunks = u.rerankCandidates(ctx, searchMessage, chunks)
 
 	// DROID.md fix-list (multi-source citations): every FAQ and document
 	// chunk above the threshold is cited together; see selectRetrieval.
@@ -1677,18 +1746,25 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// yang harfiah ada di dokumen AKTIF, chunk itu tetap dipakai.
 	rescued := false
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
-		if rescuedChunk := u.keywordChunkMatch(message, chunks); rescuedChunk != nil {
+		if rescuedChunk := u.keywordChunkMatch(searchMessage, chunks); rescuedChunk != nil {
 			matchedChunks = []VectorResult{*rescuedChunk}
 			rescued = true
 		}
 	}
 
 	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
-		return u.buildFallbackAnswer(message, conversationCategory, bestConfidence(chunks, faqs))
+		return u.buildFallbackAnswer(searchMessage, conversationCategory, bestConfidence(chunks, faqs))
 	}
 
 	confidence := bestConfidence(matchedChunks, matchedFaqs)
-	prompt := buildPrompt(message, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs))
+	promptMessage := searchMessage
+	if askReplay != nil {
+		// DROID.md fix-list terbaru (ask replay): prompt memuat pertanyaan
+		// asli + blok riwayat klarifikasi berisi instruksi polaritasnya
+		// (yes = konfirmasi & jawab, no = ask lebih mendekati / refused).
+		promptMessage = searchMessage + "\n\n" + askReplay.promptBlock()
+	}
+	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs))
 
 	genCtx, cancel := context.WithTimeout(ctx, generationTimeout(settings))
 	defer cancel()
@@ -1869,7 +1945,7 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 // LLM-1 together; without text (or without matches) the model answers from
 // the image alone. Fallback bubbles do not apply here â€” the image itself
 // gives the model something to answer.
-func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, image *chatImage, embedQuery string) (cachedAnswer, error) {
+func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, image *chatImage, embedQuery string, askReplay *askReplayContext) (cachedAnswer, error) {
 	// DROID.md fix-list (logger logrus #2): sama dengan generateAnswer —
 	// "SEND MESSAGE CHAT - GENERATE IMAGE ANSWER".
 	module += " - GENERATE IMAGE ANSWER"
@@ -1878,7 +1954,15 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	matchedFaqs := []FaqVectorResult{}
 	imageRescued := false
 
-	if strings.TrimSpace(message) != "" {
+	// DROID.md fix-list terbaru (ask replay): sama dengan jalur teks —
+	// pencarian & prompt memakai pertanyaan asli saat giliran ini menjawab
+	// klarifikasi (gambar menyertai jawaban ya/tidak).
+	searchMessage := message
+	if askReplay != nil {
+		searchMessage = askReplay.Question
+	}
+
+	if strings.TrimSpace(searchMessage) != "" {
 		if embedding, err := u.Gemini.EmbedQuery(ctx, embedQuery); err != nil {
 			u.Log.Warnf("embedding failed for image message, answering from the image alone: %v", err)
 		} else if len(embedding) > 0 {
@@ -1888,7 +1972,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 				u.Log.Warnf("vector search failed: %v", err)
 			} else {
 				// docs/score.md §3.3: hybrid retrieval on the image path too.
-				chunks = u.hybridizeChunks(message, results)
+				chunks = u.hybridizeChunks(searchMessage, results)
 			}
 			faqs := []FaqVectorResult{}
 			if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
@@ -1900,12 +1984,12 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 			// every candidate above the threshold is used together).
 			// docs/score.md §3.4: the optional LLM-1 reranker applies to the
 			// image path's accompanying text too.
-			chunks = u.rerankCandidates(ctx, message, chunks)
+			chunks = u.rerankCandidates(ctx, searchMessage, chunks)
 			matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
 			// DROID.md fix-list (citation dokumen belum akurat): the
 			// keyword rescue applies to the image path too.
 			if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
-				if rescuedChunk := u.keywordChunkMatch(message, chunks); rescuedChunk != nil {
+				if rescuedChunk := u.keywordChunkMatch(searchMessage, chunks); rescuedChunk != nil {
 					matchedChunks = []VectorResult{*rescuedChunk}
 					imageRescued = true
 				}
@@ -1913,8 +1997,12 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		}
 	}
 
-	prompt := buildPrompt(message, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs))
-	if strings.TrimSpace(message) == "" {
+	promptMessage := searchMessage
+	if askReplay != nil {
+		promptMessage = searchMessage + "\n\n" + askReplay.promptBlock()
+	}
+	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs))
+	if strings.TrimSpace(searchMessage) == "" {
 		prompt = "Pengguna mengirimkan gambar ini tanpa pesan teks. Mohon dibantu."
 	}
 
@@ -2313,6 +2401,174 @@ func renderKeywordList(template string, keyword string, labels []string) string 
 	return strings.ReplaceAll(template, keyword, strings.Join(labels, ", "))
 }
 
+// DROID.md fix-list terbaru (follow-up flag ask): "saat user menjawab yes
+// (iya, betul, benar dan lainnya) maka harus konfirmasi pertanyaan bot
+// sebelumnya dan melanjutkan pertanyaan tersebut tanpa perlu menjawab lagi,
+// namun jika user menjawab no (tidak, bukan, dan lainnya) maka bertanya
+// lagi yang mendekati atau response refused answer dengan contact card".
+// askReplyKind classifies a SHORT reply as an affirmative/negative answer
+// to the bot's pending clarifying question: normalized to lowercase words
+// (punctuation/digits dropped), soft fillers ignored, at most 4 words, and
+// exactly one polarity present ("iya betul" → yes, "bukan itu" → no,
+// "iya tapi bukan" → mixed = ""). Without a pending ask this classification
+// is never consulted, so plain "benar"/"tidak" messages keep their normal
+// flows.
+var askYesTokens = map[string]struct{}{
+	"ya": {}, "iya": {}, "yap": {}, "yes": {}, "yess": {}, "yeah": {},
+	"betul": {}, "benar": {}, "bener": {}, "tepat": {}, "persis": {},
+	"setuju": {}, "memang": {},
+}
+
+var askNoTokens = map[string]struct{}{
+	"tidak": {}, "nggak": {}, "ngga": {}, "gak": {}, "ga": {}, "enggak": {},
+	"engga": {}, "bukan": {}, "salah": {}, "nope": {}, "no": {}, "beda": {},
+	"lain": {},
+}
+
+var askFillerTokens = map[string]struct{}{
+	"oh": {}, "ooh": {}, "ah": {}, "sih": {}, "deh": {}, "dong": {},
+	"kak": {}, "pak": {}, "bu": {}, "haha": {}, "hehe": {}, "wkwk": {},
+}
+
+// askReplyKind returns "yes", "no", or "" (not an ask answer).
+func askReplyKind(message string) string {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(message) {
+		if (r >= 'a' && r <= 'z') || r == ' ' {
+			builder.WriteRune(r)
+		}
+	}
+	words := strings.Fields(builder.String())
+	hasYes, hasNo := false, false
+	count := 0
+	for _, word := range words {
+		if _, filler := askFillerTokens[word]; filler {
+			continue
+		}
+		count++
+		if _, ok := askYesTokens[word]; ok {
+			hasYes = true
+		}
+		if _, ok := askNoTokens[word]; ok {
+			hasNo = true
+		}
+	}
+	if count == 0 || count > 4 {
+		return ""
+	}
+	switch {
+	case hasYes && !hasNo:
+		return "yes"
+	case hasNo && !hasYes:
+		return "no"
+	default:
+		return ""
+	}
+}
+
+// pendingAsk is the Redis-tracked clarification state of a conversation
+// (DROID.md fix-list terbaru): the question that triggered the bot's
+// [[FLAG: ask]] clarifying question plus the ask text itself, so the next
+// yes/no reply can resolve it. TTL keeps the state short-lived — a stale
+// clarification expires instead of capturing a later "tidak".
+type pendingAsk struct {
+	Question string `json:"question"`
+	Ask      string `json:"ask"`
+}
+
+// pendingAskTTL bounds how long a clarification waits for its answer.
+const pendingAskTTL = 15 * time.Minute
+
+// pendingAskKey is the Redis key of a conversation's pending ask.
+func pendingAskKey(conversationID int64) string {
+	return "chatbot:ask:" + strconv.FormatInt(conversationID, 10)
+}
+
+// loadPendingAsk reads the conversation's pending clarification (nil when
+// absent, Redis down, or malformed — best-effort, the flow then continues
+// normally).
+func (u *chatUseCase) loadPendingAsk(conversationID int64) *pendingAsk {
+	if u.Redis == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	raw, err := u.Redis.Get(ctx, pendingAskKey(conversationID)).Bytes()
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	var ask pendingAsk
+	if json.Unmarshal(raw, &ask) != nil || ask.Question == "" || ask.Ask == "" {
+		return nil
+	}
+	return &ask
+}
+
+// storePendingAsk records a fresh clarification (or refreshes an existing
+// one with a closer question) for the conversation.
+func (u *chatUseCase) storePendingAsk(conversationID int64, question string, ask string) {
+	if u.Redis == nil {
+		return
+	}
+	encoded, err := json.Marshal(pendingAsk{Question: question, Ask: ask})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := u.Redis.SetEx(ctx, pendingAskKey(conversationID), encoded, pendingAskTTL).Err(); err != nil {
+		u.Log.Warnf("failed to store pending ask: %v", err)
+	}
+}
+
+// clearPendingAsk drops the pending clarification — called whenever a turn
+// resolves it (answered or re-asked elsewhere) or the user moves on to a
+// different action (shortcut/topic/basa-basi).
+func (u *chatUseCase) clearPendingAsk(conversationID int64) {
+	if u.Redis == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := u.Redis.Del(ctx, pendingAskKey(conversationID)).Err(); err != nil {
+		u.Log.Warnf("failed to clear pending ask: %v", err)
+	}
+}
+
+// askReplayContext carries a resolved yes/no answer to a pending
+// clarification into the RAG pipeline: retrieval and keyword paths key on
+// the ORIGINAL question (not the bare "iya"), the embedding query merges
+// the original question with the ask, and the LLM-1 prompt appends the
+// clarification exchange with the follow-up instruction per polarity.
+type askReplayContext struct {
+	Question string // pertanyaan user sebelum klarifikasi
+	Ask      string // pertanyaan klarifikasi bot ([[FLAG: ask]] turn)
+	Reply    string // jawaban user atas klarifikasi (apa adanya)
+	Affirm   bool   // true = yes (konfirmasi), false = no (tolak)
+}
+
+// embedText is the enriched embedding query of an ask reply: the original
+// question plus the clarification asked — both retrieval signals, none of
+// the bare "iya"/"tidak".
+func (a askReplayContext) embedText() string {
+	return strings.TrimSpace(a.Question + " " + a.Ask)
+}
+
+// promptBlock is appended to the LLM-1 prompt (after the original question)
+// with the clarification exchange and the polarity instruction.
+func (a askReplayContext) promptBlock() string {
+	if a.Affirm {
+		return "Riwayat klarifikasi — pertanyaan sebelumnya pengguna: " + a.Question +
+			"\nBot meminta klarifikasi: " + a.Ask +
+			"\nPengguna menjawab: " + a.Reply +
+			"\nKlarifikasi itu TERJAWAB. Konfirmasi singkat lalu LANGSUNG jawab pertanyaan sebelumnya berdasarkan konteks — jangan tanya ulang."
+	}
+	return "Riwayat klarifikasi — pertanyaan sebelumnya pengguna: " + a.Question +
+		"\nBot meminta klarifikasi: " + a.Ask +
+		"\nPengguna menjawab: " + a.Reply +
+		"\nDugaan klarifikasi itu SALAH. Ajukan SATU pertanyaan klarifikasi lain yang berbeda dan lebih mendekati maksud pengguna ([[FLAG: ask]]); bila tidak ada kemungkinan lain yang masuk akal, nyatakan kamu tidak dapat menemukan informasinya ([[FLAG: no]])."
+}
+
 // buildFallbackAnswer composes the unanswered reply (DROID.md flowchart step
 // A.5) as four ordered parts: apology, quick-chat hint, the quick-chat block,
 // and the Human Capital contact bubble. Answer carries the same parts joined
@@ -2460,6 +2716,10 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	// "SEND MESSAGE CHAT - REPLY CONVERSATIONAL".
 	module += " - REPLY CONVERSATIONAL"
 	started := time.Now()
+	// DROID.md fix-list terbaru (ask replay): jalur basa-basi bukan jawaban
+	// atas klarifikasi (deteksi askReplyKind mendahului titik ini) —
+	// klarifikasi tertanda hangus.
+	u.clearPendingAsk(conversation.ID)
 	topics := ""
 	if groups := u.loadQuickChatGroups(); len(groups) > 0 {
 		names := make([]string, 0, len(groups))
@@ -2711,10 +2971,14 @@ func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence floa
 		// confidence ikut dikirim ke response.
 		ConfidenceEmbedding: embeddingConfidence,
 		ConfidenceAnswer:    answerConfidence,
-		Bubbles:             textBubbles(question),
-		Citations:           []CitationData{},
-		TokensIn:            tokensIn,
-		TokensOut:           tokensOut,
+		// DROID.md fix-list terbaru (follow-up flag ask): tandai giliran
+		// klarifikasi supaya SendMessage mencatatnya sebagai pending ask —
+		// jawaban yes/no berikutnya menyelesaikannya.
+		IsAsk:    true,
+		Bubbles:  textBubbles(question),
+		Citations: []CitationData{},
+		TokensIn:  tokensIn,
+		TokensOut: tokensOut,
 	}
 }
 

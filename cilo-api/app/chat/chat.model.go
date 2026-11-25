@@ -123,6 +123,11 @@ type cachedAnswer struct {
 	// statusnya aktif") — persisted to messages.faq_id so admin analytics
 	// can tell FAQ-answered turns from RAG ones.
 	FaqID *int64 `json:"faq_id,omitempty"`
+	// IsAsk marks an [[FLAG: ask]] turn (DROID.md fix-list terbaru: follow-up
+	// yes/no atas klarifikasi) — the reply was a CLARIFYING QUESTION, so
+	// SendMessage records it as the conversation's pending ask in Redis and
+	// the next yes/no answer resolves it.
+	IsAsk bool `json:"is_ask,omitempty"`
 	// Tokens consumed by the LLM call that originally produced this answer
 	// (DROID.md chat flow step 5). They are persisted with the cache so the
 	// BOT message of a fresh generation records its own cost; a cache-hit
