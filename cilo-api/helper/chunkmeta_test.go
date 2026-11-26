@@ -254,3 +254,41 @@ func TestLatestHeadingInTextAyatHuruf(t *testing.T) {
 		t.Errorf("inline reference text = %q; want Pasal 8 (inline 'ayat (2) huruf b' ignored)", pasal)
 	}
 }
+
+// DROID.md fix-list terbaru ("baik multiple atau single sesuai best
+// practicesnya"): the citation label lists EVERY distinct ayat/huruf the
+// quoted snippet covers — "Pasal 8 ayat (1) dan (2)", "(1), (2), dan (3)",
+// "ayat (1) huruf a dan b" — instead of only the last marker in effect.
+func TestLatestHeadingInTextMultipleAyatHuruf(t *testing.T) {
+	// Two ayat: the label lists both (the huruf detail drops — the list
+	// already scopes the quote).
+	text := "Pasal 8\n\n(1) Setiap pegawai berhak atas cuti tahunan.\n\n(2) Cuti tahunan dihitung dalam hari kerja."
+	if _, pasal := LatestHeadingInText(text, 0); pasal != "Pasal 8 ayat (1) dan (2)" {
+		t.Errorf("two-ayat snippet = %q; want Pasal 8 ayat (1) dan (2)", pasal)
+	}
+
+	// Three ayat: the full Indonesian list form.
+	text = "Pasal 8\n\n(1) Isi pertama.\n\n(2) Isi kedua.\n\n(3) Isi ketiga."
+	if _, pasal := LatestHeadingInText(text, 0); pasal != "Pasal 8 ayat (1), (2), dan (3)" {
+		t.Errorf("three-ayat snippet = %q; want Pasal 8 ayat (1), (2), dan (3)", pasal)
+	}
+
+	// One ayat with several huruf: the huruf list survives.
+	text = "Pasal 8\n\n(1) Setiap pegawai berhak.\n\na. Cuti tahunan.\n\nb. Cuti melahirkan."
+	if _, pasal := LatestHeadingInText(text, 0); pasal != "Pasal 8 ayat (1) huruf a dan b" {
+		t.Errorf("single-ayat multi-huruf snippet = %q; want Pasal 8 ayat (1) huruf a dan b", pasal)
+	}
+
+	// Letters hanging directly under the Pasal, several of them.
+	text = "Pasal 10\n\na. Syarat pengajuan.\n\nb. Batas waktu."
+	if _, pasal := LatestHeadingInText(text, 0); pasal != "Pasal 10 huruf a dan b" {
+		t.Errorf("pasal-level multi-huruf snippet = %q; want Pasal 10 huruf a dan b", pasal)
+	}
+
+	// A new Pasal resets the collection, and duplicate markers (chunk-
+	// overlap remnants) never duplicate the list.
+	text = "Pasal 8\n\n(1) Isi.\n\n(2) Isi.\n\nPasal 9\n\n(3) Isi.\n\n(3) Isi."
+	if _, pasal := LatestHeadingInText(text, 0); pasal != "Pasal 9 ayat (3)" {
+		t.Errorf("pasal switch + duplicate marker = %q; want Pasal 9 ayat (3)", pasal)
+	}
+}

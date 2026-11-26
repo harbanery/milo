@@ -112,7 +112,8 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"(satu angka desimal 0 sampai 1; titik atau koma sama saja) — seberapa yakin jawabanmu benar dan lengkap dari konteks/gambar yang diberikan. " +
 	"Saat kamu menyebut sumber dalam jawaban, tulis secara naratif seperti \"Menurut <nama dokumen>, ...\" " +
 	"memakai NAMA dokumen yang LENGKAP namun TANPA ekstensi/tipe filenya (mis. berkas \"SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf\" disebut \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, ...\"). " +
-	"Bila pasal/ayat sumbernya tercantum pada konteks — label sumber maupun isi chunknya — sebutkan juga setelah nama dokumennya, lengkap dengan ayat dan hurufnya bila ada (mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) huruf a, ...\"); bila tidak ada, cukup nama dokumennya saja."
+	"Bila pasal/ayat sumbernya tercantum pada konteks — label sumber maupun isi chunknya — sebutkan juga setelah nama dokumennya, lengkap dengan ayat dan hurufnya bila ada, satu atau beberapa sesuai yang dipakai jawabanmu " +
+	"(mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) huruf a, ...\" atau \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) dan (2), ...\"); bila tidak ada, cukup nama dokumennya saja."
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
 // [[FLAG: ask]] marker.

@@ -130,15 +130,113 @@ func scanChunkMeta(para string, state *ChunkMeta, loc *chunkLocation) string {
 	return para
 }
 
+// citationRange collects the ayat/huruf sub-levels COVERED by a walked text
+// range (the quoted snippet of a citation) so the label can carry them ALL
+// — single or multiple, DROID.md fix-list terbaru ("baik multiple atau
+// single sesuai best practicesnya"): one ayat keeps its huruf detail
+// ("Pasal 8 ayat (1) huruf a dan b"), several ayat list them all
+// ("Pasal 8 ayat (1) dan (2)" / "ayat (1), (2), dan (3)" — the huruf detail
+// drops, the list already scopes the quote), and letters hanging directly
+// under the Pasal stay "Pasal 8 huruf a dan b". It differs from
+// chunkLocation (which freezes the single heading in effect where a chunk
+// OPENS): here every distinct marker inside the range counts.
+type citationRange struct {
+	bab, pasal string
+	ayat       []string // ordered unique ayat markers under the running Pasal
+	huruf      []string // letters under the current ayat (or the Pasal, when no ayat)
+}
+
+// update folds one paragraph's leading heading (if any) into the range: a
+// new BAB keeps the running Pasal (numbering is continuous across BABs)
+// but resets the sub-levels, a new Pasal resets them too, and a new ayat
+// resets huruf. Duplicate ayat/huruf markers (chunk-overlap remnants) are
+// deduplicated. Ayat/huruf markers only count inside a Pasal.
+func (r *citationRange) update(para string) {
+	if m := babHeadingRegex.FindStringSubmatch(para); m != nil {
+		r.bab = "BAB " + strings.ToUpper(m[1])
+		r.ayat, r.huruf = nil, nil
+		return
+	}
+	if m := pasalHeadingRegex.FindStringSubmatch(para); m != nil {
+		r.pasal = "Pasal " + m[1]
+		r.ayat, r.huruf = nil, nil
+		return
+	}
+	if r.pasal == "" {
+		return
+	}
+	if m := ayatHeadingRegex.FindStringSubmatch(para); m != nil {
+		marker := "(" + m[1] + ")"
+		if !containsString(r.ayat, marker) {
+			r.ayat = append(r.ayat, marker)
+		}
+		r.huruf = nil
+		return
+	}
+	if m := hurufHeadingRegex.FindStringSubmatch(para); m != nil {
+		if !containsString(r.huruf, m[1]) {
+			r.huruf = append(r.huruf, m[1])
+		}
+	}
+}
+
+// pasalLabel renders the collected location: "Pasal 8", "Pasal 8 ayat (1)
+// huruf a", "Pasal 8 ayat (1) huruf a dan b", "Pasal 8 ayat (1) dan (2)",
+// "Pasal 8 ayat (1), (2), dan (3)", or "Pasal 8 huruf a dan b".
+func (r *citationRange) pasalLabel() string {
+	if r.pasal == "" {
+		return ""
+	}
+	switch {
+	case len(r.ayat) == 0 && len(r.huruf) == 0:
+		return r.pasal
+	case len(r.ayat) == 0:
+		return r.pasal + " huruf " + joinCitationItems(r.huruf)
+	case len(r.ayat) == 1 && len(r.huruf) == 0:
+		return r.pasal + " ayat " + r.ayat[0]
+	case len(r.ayat) == 1:
+		return r.pasal + " ayat " + r.ayat[0] + " huruf " + joinCitationItems(r.huruf)
+	default:
+		return r.pasal + " ayat " + joinCitationItems(r.ayat)
+	}
+}
+
+// joinCitationItems renders an Indonesian list: "a", "a dan b",
+// "(1), (2), dan (3)".
+func joinCitationItems(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " dan " + items[1]
+	default:
+		return strings.Join(items[:len(items)-1], ", ") + ", dan " + items[len(items)-1]
+	}
+}
+
+// containsString reports whether the slice holds the exact string.
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
 // LatestHeadingInText walks text paragraph by paragraph and returns the
-// BAB/Pasal location state (ayat/huruf sub-levels folded into the Pasal
-// label) in effect at `limit` runes in (limit <= 0 reads the whole text) —
-// the same paragraph-leading headings ChunkTextWithMeta tracks at ingest.
-// DROID.md fix-list ("tolong sitasinya, baik bab, pasal, ayat beserta
-// huruf, atau halaman, tolong akurat dengan jawabannya yang diterima
-// juga"): a single chunk can span several Pasal/BAB headings while its
-// stored Bab/Pasal reflect where the chunk OPENS, so the citation re-stamps
-// itself with the heading actually in effect inside the quoted snippet.
+// BAB plus the Pasal location COVERED by the walked range (limit > 0 cuts
+// the text at `limit` runes; limit <= 0 reads the whole text) — the same
+// paragraph-leading headings ChunkTextWithMeta tracks at ingest. DROID.md
+// fix-list ("tolong sitasinya, baik bab, pasal, ayat beserta huruf (baik
+// multiple atau single sesuai best practicesnya), atau halaman, tolong
+// akurat dengan jawabannya yang diterima juga (!IMPORTANT)"): a single
+// chunk can span several Pasal/BAB headings while its stored Bab/Pasal
+// reflect where the chunk OPENS, so the citation re-stamps itself with the
+// heading actually covered inside the quoted snippet — every distinct
+// ayat/huruf marker of the running Pasal is listed, single or multiple.
 // Inline references ("sebagaimana dimaksud dalam Pasal 3") never match —
 // only paragraph-leading headings count, mirroring scanChunkMeta; ayat/huruf
 // markers without a Pasal in scope are ignored (the caller then keeps the
@@ -149,11 +247,11 @@ func LatestHeadingInText(text string, limit int) (bab, pasal string) {
 			text = string(runes[:limit])
 		}
 	}
-	loc := chunkLocation{}
+	covered := citationRange{}
 	for _, para := range strings.Split(text, "\n") {
-		loc.update(strings.TrimSpace(para))
+		covered.update(strings.TrimSpace(para))
 	}
-	return loc.bab, loc.pasalLabel()
+	return covered.bab, covered.pasalLabel()
 }
 
 // ChunkTextWithMeta splits plain text into overlapping chunks (same
