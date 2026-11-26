@@ -381,7 +381,9 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	// document chunking, dapatkan page number, bab, dan pasal karena untuk
 	// saat ini hanya content saja yang terisi" — the meta-aware chunker
 	// consumes the PDF "[page N]" markers into PageNumber (stripped from
-	// content) and carries the last BAB/Pasal heading forward per chunk.
+	// content) and carries the last BAB/Pasal heading forward per chunk,
+	// with the ayat/huruf sub-levels folded into the Pasal label
+	// (fix-list terbaru: "ayat beserta huruf", "Pasal 7 ayat (1) huruf a").
 	chunks := helper.ChunkTextWithMeta(text)
 	if len(chunks) == 0 {
 		return errors.New("chunking produced no chunks")

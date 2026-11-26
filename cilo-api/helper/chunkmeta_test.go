@@ -121,6 +121,79 @@ func TestChunkTextWithMetaMarkerOnlyTextYieldsNoChunks(t *testing.T) {
 	}
 }
 
+// DROID.md fix-list terbaru ("serta tambahkan ayat (beserta huruf
+// misalkan '... ayat (1) huruf a ...') jika memungkinkan (!IMPORTANT)" dan
+// "tolong sitasinya, baik bab, pasal, ayat beserta huruf, atau halaman"):
+// the chunker folds the ayat "(N)" and huruf "a." sub-levels into the Pasal
+// label — "Pasal 8 ayat (1)", "Pasal 8 ayat (1) huruf a" — resetting them
+// when the enclosing Pasal changes, and ignoring them outside a Pasal.
+func TestChunkTextWithMetaAyatHurufLevels(t *testing.T) {
+	// Each section is a heading paragraph plus a ~700-rune body, so the
+	// accumulator flushes per section and each chunk OPENS at its heading
+	// (metadata = where the chunk opens, per the original chunker rule).
+	body := func(marker string) string { return marker + " " + strings.Repeat("isi ", 175) }
+	text := "Pasal 8\n\n" + body("ketentuan-pasal-8") +
+		"\n\n" + body("(1) ketentuan-ayat-satu") +
+		"\n\na. " + body("ketentuan-huruf-a") +
+		"\n\n" + body("(2) ketentuan-ayat-dua") +
+		"\n\nb. " + body("ketentuan-huruf-b") +
+		"\n\nPasal 9\n\n" + body("ketentuan-pasal-9") +
+		"\n\na. " + body("ketentuan-huruf-pasal-9")
+
+	chunks := ChunkTextWithMeta(text)
+	if len(chunks) < 7 {
+		t.Fatalf("chunks = %d, want >= 7 (one per section)", len(chunks))
+	}
+
+	find := func(marker string) ChunkMeta {
+		t.Helper()
+		for _, chunk := range chunks {
+			if strings.Contains(chunk.Content, marker) {
+				return chunk
+			}
+		}
+		t.Fatalf("no chunk contains %q", marker)
+		return ChunkMeta{}
+	}
+
+	if got := find("ketentuan-pasal-8"); got.Pasal != "Pasal 8" {
+		t.Errorf("pasal-8 chunk Pasal = %q; want Pasal 8", got.Pasal)
+	}
+	if got := find("ketentuan-ayat-satu"); got.Pasal != "Pasal 8 ayat (1)" {
+		t.Errorf("ayat-1 chunk Pasal = %q; want Pasal 8 ayat (1)", got.Pasal)
+	}
+	if got := find("ketentuan-huruf-a"); got.Pasal != "Pasal 8 ayat (1) huruf a" {
+		t.Errorf("huruf-a chunk Pasal = %q; want Pasal 8 ayat (1) huruf a", got.Pasal)
+	}
+	if got := find("ketentuan-ayat-dua"); got.Pasal != "Pasal 8 ayat (2)" {
+		t.Errorf("ayat-2 chunk Pasal = %q; want Pasal 8 ayat (2) (huruf reset by the new ayat)", got.Pasal)
+	}
+	if got := find("ketentuan-huruf-b"); got.Pasal != "Pasal 8 ayat (2) huruf b" {
+		t.Errorf("huruf-b chunk Pasal = %q; want Pasal 8 ayat (2) huruf b", got.Pasal)
+	}
+	if got := find("ketentuan-pasal-9"); got.Pasal != "Pasal 9" {
+		t.Errorf("pasal-9 chunk Pasal = %q; want Pasal 9 (ayat/huruf reset by the new Pasal)", got.Pasal)
+	}
+	if got := find("ketentuan-huruf-pasal-9"); got.Pasal != "Pasal 9 huruf a" {
+		t.Errorf("huruf-pasal-9 chunk Pasal = %q; want Pasal 9 huruf a (letters hanging directly under the Pasal)", got.Pasal)
+	}
+}
+
+// Ayat/huruf markers outside a Pasal (SOP-style "(1) klik tombol…" lists)
+// must never pollute the chunk location (DROID.md fix-list terbaru: ayat
+// hanya jika memungkinkan — gating keeps it to legal structure).
+func TestChunkTextWithMetaAyatHurufOnlyInsidePasal(t *testing.T) {
+	text := "SOP Pengajuan.\n\n(1) Klik tombol ajukan.\n\na. Lengkapi formulir."
+
+	chunks := ChunkTextWithMeta(text)
+	if len(chunks) != 1 {
+		t.Fatalf("chunks = %d, want 1 (short text)", len(chunks))
+	}
+	if chunks[0].Pasal != "" {
+		t.Errorf("Pasal = %q; want empty — ayat/huruf without a Pasal must be ignored", chunks[0].Pasal)
+	}
+}
+
 // LatestHeadingInText re-stamps a citation with the heading in effect
 // INSIDE the quoted snippet (DROID.md fix-list: "sitasi akurat dengan
 // jawaban yang diterima") — a chunk stores where it opens, but one chunk
@@ -151,5 +224,33 @@ func TestLatestHeadingInText(t *testing.T) {
 	bab, pasal = LatestHeadingInText("Teks biasa tanpa heading.", 0)
 	if bab != "" || pasal != "" {
 		t.Errorf("heading-less text = (%q, %q); want empty", bab, pasal)
+	}
+}
+
+// DROID.md fix-list terbaru ("ayat beserta huruf"): the citation re-stamp
+// walks ayat/huruf markers exactly like the chunker — "Pasal 8 ayat (1)
+// huruf a" inside the quoted snippet, reset by a new Pasal, and ignored
+// when no Pasal is in scope.
+func TestLatestHeadingInTextAyatHuruf(t *testing.T) {
+	text := "Pasal 8\n\n(1) Setiap pegawai berhak atas cuti tahunan.\n\na. Cuti dihitung dalam hari kerja.\n\nPasal 9\n\n(3) Batas pengajuan 14 hari kerja."
+
+	if _, pasal := LatestHeadingInText(text, 0); pasal != "Pasal 9 ayat (3)" {
+		t.Errorf("whole text pasal = %q; want Pasal 9 ayat (3) (ayat reset by the new Pasal)", pasal)
+	}
+
+	// Cut before the huruf paragraph: the ayat is in effect, huruf not yet.
+	if _, pasal := LatestHeadingInText(text, len("Pasal 8\n\n(1) Setiap pegawai berhak atas cuti tahunan.\n\na.")); pasal != "Pasal 8 ayat (1) huruf a" {
+		t.Errorf("limited past the huruf = %q; want Pasal 8 ayat (1) huruf a", pasal)
+	}
+
+	// Ayat/huruf markers with no Pasal heading in scope: both stay empty so
+	// the caller keeps the chunk's stored metadata.
+	if _, pasal := LatestHeadingInText("(1) SOP tanpa pasal.\n\na. Langkah pertama.", 0); pasal != "" {
+		t.Errorf("pasal-less text = %q; want empty (markers outside a Pasal ignored)", pasal)
+	}
+
+	// Inline ayat references never flip the state (paragraph-leading only).
+	if _, pasal := LatestHeadingInText("Pasal 8\n\nSesuai ayat (2) huruf b, sisa cuti dibayar.", 0); pasal != "Pasal 8" {
+		t.Errorf("inline reference text = %q; want Pasal 8 (inline 'ayat (2) huruf b' ignored)", pasal)
 	}
 }

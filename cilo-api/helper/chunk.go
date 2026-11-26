@@ -27,7 +27,10 @@ const (
 //	             (docx/xlsx/txt carry no page concept).
 //	Bab        — last "BAB <roman|number>" heading seen before the chunk
 //	             opens, canonical "BAB II" / "BAB 3" ("" before the first).
-//	Pasal      — last "Pasal <number>" heading seen, canonical "Pasal 12".
+//	Pasal      — last "Pasal <number>" heading seen, canonical "Pasal 12",
+//	             plus the ayat/huruf sub-levels in effect where the chunk
+//	             opens (DROID.md fix-list terbaru: "ayat beserta huruf") —
+//	             e.g. "Pasal 8 ayat (1) huruf a" ("" before the first).
 type ChunkMeta struct {
 	Content    string
 	PageNumber int
@@ -44,69 +47,130 @@ var (
 	// like "sebagaimana dimaksud dalam Pasal 3".
 	babHeadingRegex   = regexp.MustCompile(`(?i)^BAB\s+([IVXLCDM]+|[0-9]+)\b`)
 	pasalHeadingRegex = regexp.MustCompile(`(?i)^PASAL\s+([0-9]+)\b`)
+	// ayatHeadingRegex matches paragraph-leading ayat markers — "(1)",
+	// "(2)"…, optionally followed by the ayat text on the same line. Only
+	// counted inside a Pasal so SOP-style "(1) klik tombol…" lists never
+	// pollute the citation location (huruf markers are Pasal-gated too).
+	ayatHeadingRegex = regexp.MustCompile(`^\(([0-9]{1,2})\)`)
+	// hurufHeadingRegex matches paragraph-leading letter markers — "a.",
+	// "b)"… (single lowercase letter, Indonesian legal sub-items).
+	hurufHeadingRegex = regexp.MustCompile(`^([a-z])[.)]`)
 )
+
+// chunkLocation is the running heading state shared by the meta-aware
+// chunker and the citation re-stamp: the last BAB/Pasal headings seen plus
+// the ayat/huruf sub-levels currently in effect under that Pasal (DROID.md
+// fix-list terbaru: "serta tambahkan ayat (beserta huruf misalkan '... ayat
+// (1) huruf a ...') jika memungkinkan").
+type chunkLocation struct {
+	bab, pasal, ayat, huruf string
+}
+
+// update folds one paragraph's leading heading (if any) into the state: a
+// new BAB keeps the running Pasal (numbering is continuous across BABs in
+// Indonesian legal docs — the carry-forward the original chunker had) but
+// resets the ayat/huruf sub-levels, a new Pasal resets them too, and a new
+// ayat resets huruf. Ayat/huruf markers only count inside a Pasal.
+func (loc *chunkLocation) update(para string) {
+	if m := babHeadingRegex.FindStringSubmatch(para); m != nil {
+		loc.bab = "BAB " + strings.ToUpper(m[1])
+		loc.ayat, loc.huruf = "", ""
+		return
+	}
+	if m := pasalHeadingRegex.FindStringSubmatch(para); m != nil {
+		loc.pasal = "Pasal " + m[1]
+		loc.ayat, loc.huruf = "", ""
+		return
+	}
+	if loc.pasal == "" {
+		return
+	}
+	if m := ayatHeadingRegex.FindStringSubmatch(para); m != nil {
+		loc.ayat = "(" + m[1] + ")"
+		loc.huruf = ""
+		return
+	}
+	if m := hurufHeadingRegex.FindStringSubmatch(para); m != nil {
+		loc.huruf = m[1]
+	}
+}
+
+// pasalLabel renders the Pasal field with the ayat/huruf sub-levels folded
+// in: "Pasal 8", "Pasal 8 ayat (1)", "Pasal 8 ayat (1) huruf a", or
+// "Pasal 8 huruf a" when the letters hang directly under the Pasal.
+func (loc *chunkLocation) pasalLabel() string {
+	switch {
+	case loc.pasal == "":
+		return ""
+	case loc.ayat != "" && loc.huruf != "":
+		return loc.pasal + " ayat " + loc.ayat + " huruf " + loc.huruf
+	case loc.ayat != "":
+		return loc.pasal + " ayat " + loc.ayat
+	case loc.huruf != "":
+		return loc.pasal + " huruf " + loc.huruf
+	default:
+		return loc.pasal
+	}
+}
 
 // scanChunkMeta updates the running location state from a paragraph and
 // returns the paragraph to accumulate: "[page N]" markers become metadata
-// (removed from the text), BAB/Pasal headings update the state while staying
-// part of the content.
-func scanChunkMeta(para string, state *ChunkMeta) string {
+// (removed from the text), BAB/Pasal/ayat/huruf headings update the state
+// while staying part of the content.
+func scanChunkMeta(para string, state *ChunkMeta, loc *chunkLocation) string {
 	if m := pageMarkerRegex.FindStringSubmatch(para); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil {
 			state.PageNumber = n
 		}
 		return ""
 	}
-	if m := babHeadingRegex.FindStringSubmatch(para); m != nil {
-		state.Bab = "BAB " + strings.ToUpper(m[1])
-	}
-	if m := pasalHeadingRegex.FindStringSubmatch(para); m != nil {
-		state.Pasal = "Pasal " + m[1]
-	}
+	loc.update(para)
+	state.Bab = loc.bab
+	state.Pasal = loc.pasalLabel()
 	return para
 }
 
 // LatestHeadingInText walks text paragraph by paragraph and returns the
-// BAB/Pasal location state in effect at `limit` runes in (limit <= 0 reads
-// the whole text) — the same paragraph-leading headings ChunkTextWithMeta
-// tracks at ingest. DROID.md fix-list ("tolong sitasinya, baik bab, pasal,
-// atau halaman, tolong akurat dengan jawabannya yang diterima juga"): a
-// single chunk can span several Pasal/BAB headings while its stored
-// Bab/Pasal reflect where the chunk OPENS, so the citation re-stamps
+// BAB/Pasal location state (ayat/huruf sub-levels folded into the Pasal
+// label) in effect at `limit` runes in (limit <= 0 reads the whole text) —
+// the same paragraph-leading headings ChunkTextWithMeta tracks at ingest.
+// DROID.md fix-list ("tolong sitasinya, baik bab, pasal, ayat beserta
+// huruf, atau halaman, tolong akurat dengan jawabannya yang diterima
+// juga"): a single chunk can span several Pasal/BAB headings while its
+// stored Bab/Pasal reflect where the chunk OPENS, so the citation re-stamps
 // itself with the heading actually in effect inside the quoted snippet.
 // Inline references ("sebagaimana dimaksud dalam Pasal 3") never match —
-// only paragraph-leading headings count, mirroring scanChunkMeta.
+// only paragraph-leading headings count, mirroring scanChunkMeta; ayat/huruf
+// markers without a Pasal in scope are ignored (the caller then keeps the
+// chunk's stored metadata).
 func LatestHeadingInText(text string, limit int) (bab, pasal string) {
 	if limit > 0 {
 		if runes := []rune(text); len(runes) > limit {
 			text = string(runes[:limit])
 		}
 	}
+	loc := chunkLocation{}
 	for _, para := range strings.Split(text, "\n") {
-		trimmed := strings.TrimSpace(para)
-		if m := babHeadingRegex.FindStringSubmatch(trimmed); m != nil {
-			bab = "BAB " + strings.ToUpper(m[1])
-		}
-		if m := pasalHeadingRegex.FindStringSubmatch(trimmed); m != nil {
-			pasal = "Pasal " + m[1]
-		}
+		loc.update(strings.TrimSpace(para))
 	}
-	return bab, pasal
+	return loc.bab, loc.pasalLabel()
 }
 
 // ChunkTextWithMeta splits plain text into overlapping chunks (same
 // boundaries as ChunkText) while tracking the location each chunk starts at:
-// page markers are consumed into PageNumber, and BAB/Pasal headings carry
+// page markers are consumed into PageNumber, and BAB/Pasal headings (with
+// their ayat/huruf sub-levels, fix-list terbaru "ayat beserta huruf") carry
 // forward until the next heading changes them. A chunk spanning a boundary
 // keeps the metadata of where it OPENS — that is where its first cited
 // sentence lives.
 func ChunkTextWithMeta(text string) []ChunkMeta {
 	var chunks []ChunkMeta
-	var current []string // paragraphs accumulated into the current chunk
-	currentLen := 0      // approximate rune length of current (incl. separators)
-	state := ChunkMeta{} // running location (page/bab/pasal)
-	stamp := ChunkMeta{} // location frozen when the current chunk opened
-	opened := false      // whether the current chunk has its stamp frozen
+	var current []string   // paragraphs accumulated into the current chunk
+	currentLen := 0        // approximate rune length of current (incl. separators)
+	state := ChunkMeta{}   // running location (page/bab/pasal)
+	loc := chunkLocation{} // running heading state feeding state.Pasal
+	stamp := ChunkMeta{}   // location frozen when the current chunk opened
+	opened := false        // whether the current chunk has its stamp frozen
 
 	flush := func() {
 		if currentLen == 0 {
@@ -127,7 +191,7 @@ func ChunkTextWithMeta(text string) []ChunkMeta {
 		if para == "" {
 			continue
 		}
-		para = scanChunkMeta(para, &state)
+		para = scanChunkMeta(para, &state, &loc)
 		if para == "" {
 			continue // page marker: metadata only
 		}

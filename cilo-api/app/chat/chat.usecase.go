@@ -112,7 +112,7 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"(satu angka desimal 0 sampai 1; titik atau koma sama saja) — seberapa yakin jawabanmu benar dan lengkap dari konteks/gambar yang diberikan. " +
 	"Saat kamu menyebut sumber dalam jawaban, tulis secara naratif seperti \"Menurut <nama dokumen>, ...\" " +
 	"memakai NAMA dokumen yang LENGKAP namun TANPA ekstensi/tipe filenya (mis. berkas \"SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf\" disebut \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, ...\"). " +
-	"Bila pasal/ayat sumbernya tercantum pada konteks — label sumber maupun isi chunknya — sebutkan juga setelah nama dokumennya (mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1), ...\"); bila tidak ada, cukup nama dokumennya saja."
+	"Bila pasal/ayat sumbernya tercantum pada konteks — label sumber maupun isi chunknya — sebutkan juga setelah nama dokumennya, lengkap dengan ayat dan hurufnya bila ada (mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) huruf a, ...\"); bila tidak ada, cukup nama dokumennya saja."
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
 // [[FLAG: ask]] marker.
@@ -1463,7 +1463,7 @@ func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, mo
 	// bersih dari sanitizer jalur generate.
 	rowText := stripNarrativeFileExtensions(row.Text)
 	return &cachedAnswer{
-		Answer: rowText,
+		Answer:     rowText,
 		Answered:   true,
 		Source:     entity.SourceCache,
 		Confidence: row.Confidence,
@@ -2287,9 +2287,9 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	}
 
 	return cachedAnswer{
-		Answer: gen.Text,
-		Answered:   true,
-		Source:     source,
+		Answer:   gen.Text,
+		Answered: true,
+		Source:   source,
 		// DROID.md fix-list terbaru (confidence average): confidence final
 		// = rata-rata confidence embedding (skor retrieval terbaik) dan
 		// confidence answer (self-assessment [[CONF: x]] LLM-1).
@@ -2532,9 +2532,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		imageConfidence = answerConf
 	}
 	return cachedAnswer{
-		Answer: gen.Text,
-		Answered:   true,
-		Source:     source,
+		Answer:   gen.Text,
+		Answered: true,
+		Source:   source,
 		// DROID.md fix-list terbaru (confidence average): confidence final
 		// = rata-rata confidence embedding dan confidence answer.
 		Confidence:          averageConfidence(imageConfidence, answerConf),
@@ -3297,9 +3297,9 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		})
 	}
 	reply := cachedAnswer{
-		Answer: gen.Text,
+		Answer:   gen.Text,
 		Answered: true,
-		Source:  entity.SourceRAG,
+		Source:   entity.SourceRAG,
 		// DROID.md fix-list terbaru (confidence average): jalur basa-basi
 		// tidak menjalankan retrieval, jadi komponen embedding mengikuti
 		// komponen answer (rata-ratanya = answer).
@@ -3394,9 +3394,9 @@ const geminiFailureApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Cilo sedang kesulitan
 func (u *chatUseCase) buildFallbackAnswer(message string, conversationCategory *int64, embeddingConfidence float64, sessionID string, module string) (cachedAnswer, error) {
 	module += " - BUILD FALLBACK ANSWER"
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
-		"message":              message,
+		"message":               message,
 		"conversation_category": conversationCategory,
-		"confidence":           embeddingConfidence,
+		"confidence":            embeddingConfidence,
 	})).Info("")
 	subject := strings.TrimSpace(message)
 	if subject == "" {
@@ -3489,9 +3489,9 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: contactCard})
 
 	answer := cachedAnswer{
-		Answer:    apology + "\n\n" + chatHint + "\n\n" + fallbackContactHint,
-		Answered:  false,
-		Source:    entity.SourceFallback,
+		Answer:   apology + "\n\n" + chatHint + "\n\n" + fallbackContactHint,
+		Answered: false,
+		Source:   entity.SourceFallback,
 		// DROID.md fix-list terbaru (confidence average): fallback tidak
 		// menghasilkan jawaban dari LLM-1, jadi confidence answer = 0 dan
 		// confidence final = rata-rata skor embedding dengan 0.
@@ -3530,7 +3530,7 @@ func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence floa
 		"tokens_in": tokensIn,
 	})).Info("")
 	answer := cachedAnswer{
-		Answer: question,
+		Answer:     question,
 		Answered:   true,
 		Source:     entity.SourceRAG,
 		Confidence: averageConfidence(embeddingConfidence, answerConfidence),
@@ -3541,15 +3541,15 @@ func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence floa
 		// DROID.md fix-list terbaru (follow-up flag ask): tandai giliran
 		// klarifikasi supaya SendMessage mencatatnya sebagai pending ask —
 		// jawaban yes/no berikutnya menyelesaikannya.
-		IsAsk:    true,
-		Bubbles:  textBubbles(question),
+		IsAsk:     true,
+		Bubbles:   textBubbles(question),
 		Citations: []CitationData{},
 		TokensIn:  tokensIn,
 		TokensOut: tokensOut,
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
-		"ask":            true,
-		"confidence":     answer.Confidence,
+		"ask":               true,
+		"confidence":        answer.Confidence,
 		"confidence_answer": answerConfidence,
 	})).Info("")
 	return answer
@@ -3607,10 +3607,10 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 		"contact_card": contactCard != nil,
 	})).Info("")
 	return cachedAnswer{
-		Answer:      answerText,
-		Answered:    false,
-		Source:      entity.SourceFallback,
-		Confidence:  averageConfidence(embeddingConfidence, answerConfidence),
+		Answer:     answerText,
+		Answered:   false,
+		Source:     entity.SourceFallback,
+		Confidence: averageConfidence(embeddingConfidence, answerConfidence),
 		// DROID.md fix-list terbaru (confidence average): split komponen
 		// confidence ikut dikirim ke response.
 		ConfidenceEmbedding: embeddingConfidence,
@@ -3652,9 +3652,12 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 			sourceName = fmt.Sprintf("%s (berkas: %s)", chunk.DocumentTitle, chunk.DocumentFileName)
 		}
 		// DROID.md fix-list terbaru (flag sitasi: "serta tambahkan ayat
-		// jika memungkinkan"): label sumber membawa bab/pasal chunk-nya
-		// (bila terisi oleh chunker) supaya LLM-1 bisa menyebut pasal/ayat
-		// pada narasi sumber ("Menurut <dokumen>, Pasal 7 ayat (1), ...").
+		// (beserta huruf misalkan '... ayat (1) huruf a ...') jika
+		// memungkinkan (!IMPORTANT)"): label sumber membawa bab/pasal
+		// chunk-nya — pasal sudah digabung dengan ayat/huruf oleh chunker
+		// ("Pasal 7 ayat (1) huruf a") — supaya LLM-1 bisa menyebutnya
+		// pada narasi sumber ("Menurut <dokumen>, Pasal 7 ayat (1) huruf
+		// a, ...").
 		location := fmt.Sprintf("halaman %d", chunk.PageNumber)
 		if chunk.Bab != "" {
 			location += ", " + chunk.Bab
@@ -4191,7 +4194,7 @@ func (u *chatUseCase) generateConversationTopic(conversation *entity.Conversatio
 	})).Info("")
 	if strings.TrimSpace(question) == "" || u.Config.GetString("gemini_api_key") == "" {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
-			"topic": "",
+			"topic":  "",
 			"reason": "pertanyaan kosong atau Gemini tidak dikonfigurasi",
 		})).Info("")
 		return
@@ -4213,7 +4216,7 @@ func (u *chatUseCase) generateConversationTopic(conversation *entity.Conversatio
 	label := sanitizeTopicLabel(gen.Text)
 	if label == "" {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
-			"topic": "",
+			"topic":  "",
 			"reason": "jawaban labeller tidak layak simpan",
 		})).Warn("")
 		return
@@ -4894,17 +4897,17 @@ func previewDocument(chunk VectorResult, threshold float64, selected bool) Retri
 	}
 	percent := math.Round(chunk.Score*10000) / 100
 	return RetrievalPreviewDocument{
-		ChunkID:      chunk.ID,
-		DocumentID:   chunk.DocumentID,
-		Title:        chunk.DocumentTitle,
-		Version:      chunk.DocumentVersion,
-		DocumentType: helper.DocumentTypeLabel(chunk.DocumentMime, chunk.DocumentFileName),
-		FileName:     chunk.DocumentFileName,
-		PageNumber:   chunk.PageNumber,
-		Bab:          chunk.Bab,
-		Pasal:        chunk.Pasal,
-		Snippet:      snippet,
-		Score:        chunk.Score,
+		ChunkID:         chunk.ID,
+		DocumentID:      chunk.DocumentID,
+		Title:           chunk.DocumentTitle,
+		Version:         chunk.DocumentVersion,
+		DocumentType:    helper.DocumentTypeLabel(chunk.DocumentMime, chunk.DocumentFileName),
+		FileName:        chunk.DocumentFileName,
+		PageNumber:      chunk.PageNumber,
+		Bab:             chunk.Bab,
+		Pasal:           chunk.Pasal,
+		Snippet:         snippet,
+		Score:           chunk.Score,
 		ScorePercent:    percent,
 		PassesThreshold: chunk.Score*100 >= threshold,
 		Selected:        selected,
