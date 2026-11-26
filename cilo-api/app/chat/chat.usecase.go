@@ -95,6 +95,12 @@ const (
 // pujian/kritikan") ride along the same last line: kritik attaches the
 // contact card to the reply, pujian attaches the quick chat chips —
 // extractFeedbackFlag scrubs them before the text reaches the user.
+// DROID.md fix-list terbaru (permintaan file): permintaan berkas yang
+// hendak dikirim/dilampirkan ITU sendiri ("kirim file-nya") termasuk
+// permintaan sitasi — model dilarang menolaknya dengan "tidak bisa
+// mengakses file" atau berhenti pada nama filenya saja; jawabannya adalah
+// narasi sumber + [[FLAG: sitasi]] (fileRequestIntent menjadi jaring
+// pengaman kode bila flag itu lupa ditulis).
 const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persis seperti ini: " +
 	"[[FLAG: yes]] bila kamu BERHASIL menjawab pertanyaan dari konteks/gambar yang diberikan, " +
 	"atau [[FLAG: no]] bila informasi yang diminta benar-benar TIDAK terdapat dalam konteks dan di luar guardrail sehingga kamu tidak dapat menjawabnya. " +
@@ -105,6 +111,9 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"Tulis [[FLAG: sitasi]] juga pada baris terakhir HANYA bila pengguna meminta sitasi/dokumen/sumber terkait jawaban " +
 	"(misalnya \"tunjukkan dokumennya\", \"apa sumbernya?\", \"menurut mana?\") — " +
 	"bila pengguna tidak memintanya, jangan tulis flag itu. " +
+	"Permintaan berkas/dokumen yang hendak dikirim atau dilampirkan ITU SENDIRI (misalnya \"kirim file-nya\", \"lampirkan PDF-nya\", \"boleh kirim dokumen aslinya?\") TERMASUK permintaan sitasi: " +
+	"JANGAN menolaknya dengan alasan kamu tidak bisa mengakses atau mengirim file, dan JANGAN berhenti pada nama filenya saja — " +
+	"jawab dengan narasi sumber \"Menurut <nama dokumen>, ...\" lengkap dengan pasal/ayat beserta hurufnya bila ada, lalu tulis [[FLAG: sitasi]]; dokumennya tersampaikan ke pengguna lewat sitasi tersebut. " +
 	"Tulis juga [[FLAG: kritik]] bila nada pesan pengguna jelas MENGKRITIK atau mengeluh (misalnya kecewa terhadap layanan, jawaban, atau proses), " +
 	"atau [[FLAG: pujian]] bila pengguna MEMUJI atau mengucapkan terima kasih — " +
 	"di luar dua nada itu jangan tulis keduanya. " +
@@ -2265,6 +2274,16 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// hanya bila pengguna meminta sitasi/dokumen/sumbernya.
 	var wantsSitasi bool
 	gen.Text, wantsSitasi = extractSitasiFlag(gen.Text)
+	// DROID.md fix-list terbaru (permintaan file): saat pengguna meminta
+	// berkasnya ("kirim file-nya", "lampirkan PDF-nya"), sitasi WAJIB
+	// tampil walau LLM-1 lupa menulis [[FLAG: sitasi]] — "kena case saat
+	// meminta file, yang kirim adalah 'tidak bisa akses file' atau hanya
+	// nama file saja, harusnya bot mengirimkan sitasi". Sitasi itulah yang
+	// menyampaikan dokumennya (chip membawa tautan berkasnya).
+	fileRequested := fileRequestIntent(message)
+	if fileRequested {
+		wantsSitasi = true
+	}
 	// DROID.md fix-list terbaru (flag pujian/kritikan): nada pesan
 	// pengguna — kritik menempelkan kartu kontak, pujian menampilkan
 	// quick chat. Marker dibuang di sini supaya tidak pernah bocor ke
@@ -2284,10 +2303,21 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	u.logLLMAnswer(sessionID, module, "rag", rawAnswer, gen.Text, fiber.Map{
 		"flag":              flag,
 		"flag_sitasi":       wantsSitasi,
+		"file_request":      fileRequested,
 		"flag_feedback":     feedbackFlag,
 		"confidence_answer": answerConf,
 	})
 	if flag == "no" {
+		// DROID.md fix-list terbaru (permintaan file): penolakan LLM-1 atas
+		// permintaan berkas ("saya tidak bisa mengakses file...") tetap
+		// HARUS mengirim sitasi dokumennya selama retrieval menemukan
+		// dokumen di atas threshold — bukan teks penolakan + kartu kontak.
+		// Tanpa dokumen yang layak disitasi, penolakan berlaku normal.
+		if fileRequested {
+			if answer, ok := u.buildFileRequestAnswer(matchedChunks, matchedFaqs, rescued, confidence, threshold, gen.TokensIn, gen.TokensOut, sessionID, module); ok {
+				return answer, nil
+			}
+		}
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
 		// any [n] source markers LLM-1 copied from the prompt are stripped
 		// before the text is displayed. The contact card follows the
@@ -2534,6 +2564,13 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// pengguna meminta sitasi/dokumen/sumbernya.
 	var wantsSitasi bool
 	gen.Text, wantsSitasi = extractSitasiFlag(gen.Text)
+	// DROID.md fix-list terbaru (permintaan file): sama seperti jalur teks —
+	// teks pengiring yang meminta berkasnya ("kirim file-nya") memaksa
+	// sitasi tampil walau LLM-1 lupa menulis [[FLAG: sitasi]].
+	fileRequested := fileRequestIntent(message)
+	if fileRequested {
+		wantsSitasi = true
+	}
 	// DROID.md fix-list terbaru (flag pujian/kritikan): ekstraksi nada
 	// pesan di jalur gambar sama dengan jalur teks — kritik → kartu
 	// kontak, pujian → quick chat; marker tidak pernah bocor ke teks.
@@ -2550,10 +2587,19 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	u.logLLMAnswer(sessionID, module, "image", rawAnswer, gen.Text, fiber.Map{
 		"flag":              flag,
 		"flag_sitasi":       wantsSitasi,
+		"file_request":      fileRequested,
 		"flag_feedback":     feedbackFlag,
 		"confidence_answer": answerConf,
 	})
 	if flag == "no" {
+		// DROID.md fix-list terbaru (permintaan file): sama seperti jalur
+		// teks — penolakan atas permintaan berkas berubah menjadi jawaban
+		// sitasi selama dokumennya ditemukan retrieval di atas threshold.
+		if fileRequested {
+			if answer, ok := u.buildFileRequestAnswer(matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold, gen.TokensIn, gen.TokensOut, sessionID, module); ok {
+				return answer, nil
+			}
+		}
 		// DROID.md fix-list: refused answers carry no citations — strip the
 		// copied [n] markers, exactly like the text path. The contact card
 		// follows the DISCUSSED category (fallback: default).
@@ -2813,6 +2859,33 @@ var contactIntentRegex = regexp.MustCompile(`(?i)menghubungi|dihubungi|hubungi|k
 // such replies carry the contact card of the discussed category.
 func contactIntent(message string) bool {
 	return contactIntentRegex.MatchString(strings.ToLower(message))
+}
+
+// fileRequestDeliveryRegex matches the delivery/attachment wording of a
+// user message that asks for the FILE itself (DROID.md fix-list terbaru:
+// "untuk sitasi, kena case saat meminta file, yang kirim adalah 'tidak
+// bisa akses file' atau hanya nama file saja, harusnya bot mengirimkan
+// sitasi"): kirim/lampirkan/share/tunjukkan the document, minta/mau it, or
+// the softcopy phrasing. It must co-occur with a file noun
+// (fileRequestFileRegex) — "kirim laporan ke HR" (no file noun) stays a
+// normal question, and "email" alone is contact intent, not a file.
+var fileRequestDeliveryRegex = regexp.MustCompile(`(?i)kirim|lampir|share|bagikan|attach|softcopy|soft[\s-]?copy|tunjukkan|tampilkan|tampilin|minta|mau`)
+
+// fileRequestFileRegex matches the artifact noun of that request: the
+// document/file/attachment itself, by generic name or by its type
+// (pdf/pptx/docx/txt are the allowed knowledge-base uploads).
+var fileRequestFileRegex = regexp.MustCompile(`(?i)file|dokumen|berkas|lampiran|pdf|pptx|docx|\btxt\b|softcopy|soft[\s-]?copy`)
+
+// fileRequestIntent reports whether the user message asks for the document
+// FILE itself to be sent/attached. Such a reply must deliver the citation
+// — the citation chip carries the document link — never a "tidak bisa
+// akses file" refusal nor a bare file name. Backstop of the flagInstruction
+// rule: it forces the citation block even when LLM-1 forgot [[FLAG:
+// sitasi]], and converts a refused file-request turn into a citation
+// answer (buildFileRequestAnswer).
+func fileRequestIntent(message string) bool {
+	lower := strings.ToLower(message)
+	return fileRequestDeliveryRegex.MatchString(lower) && fileRequestFileRegex.MatchString(lower)
 }
 
 // appendContactSupport appends the contact bubble to a live reply and the
@@ -3672,6 +3745,104 @@ func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence floa
 // DISCUSSED category's contact when it carries one, otherwise the default
 // contact category); citations are dropped, and feedback will not be
 // offered.
+// fileCitationNarrative builds the reply text of a converted file-request
+// turn (DROID.md fix-list terbaru: "saat meminta file ... harusnya bot
+// mengirimkan sitasi"): the narrative source citation "Menurut <nama
+// dokumen>, <lokasi>" per document — the file itself is delivered through
+// the citation chips' links. The title keeps the full document name minus
+// the file type (stripNarrativeFileExtensions, same rule as the LLM-1
+// narrative), and the location carries bab/pasal (ayat+huruf already
+// folded in by the chunker) with the page number as fallback.
+func fileCitationNarrative(citations []CitationData) string {
+	parts := make([]string, 0, len(citations))
+	for _, citation := range citations {
+		title := stripNarrativeFileExtensions(strings.TrimSpace(citation.DocumentTitle))
+		if title == "" {
+			continue
+		}
+		var location []string
+		if citation.Bab != "" {
+			location = append(location, citation.Bab)
+		}
+		if citation.Pasal != "" {
+			location = append(location, citation.Pasal)
+		}
+		if len(location) == 0 && citation.PageNumber > 0 {
+			location = append(location, fmt.Sprintf("halaman %d", citation.PageNumber))
+		}
+		if len(location) > 0 {
+			parts = append(parts, fmt.Sprintf("Menurut **%s**, %s.", title, strings.Join(location, ", ")))
+		} else {
+			parts = append(parts, fmt.Sprintf("Menurut **%s**.", title))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// buildFileRequestAnswer converts a REFUSED turn whose message asked for
+// the document FILE itself (DROID.md fix-list terbaru: "untuk sitasi, kena
+// case saat meminta file, yang kirim adalah 'tidak bisa akses file' atau
+// hanya nama file saja, harusnya bot mengirimkan sitasi") into an answered
+// citation turn — the narrative citation IS the delivery of the file. It
+// reports ok=false when no citable document exists: a keyword-rescued or
+// below-threshold match keeps the honest refusal, an AKTIF-FAQ-backed turn
+// answers without document citations (finalizeAnswerCitations rule), and
+// zero matches never reach here. The converted turn follows the flag-yes
+// layout: no quick chats/groups, no contact card; the citation text is
+// deterministic from the matched chunks, so the answer-side confidence
+// mirrors the embedding score.
+//
+// DROID.md fix-list terbaru (logger logrus #2/#3): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) buildFileRequestAnswer(chunks []VectorResult, faqs []FaqVectorResult, rescued bool, confidence, threshold float64, tokensIn, tokensOut int, sessionID, module string) (cachedAnswer, bool) {
+	module += " - FILE REQUEST ANSWER"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"chunks":     len(chunks),
+		"confidence": confidence,
+		"threshold":  threshold,
+		"rescued":    rescued,
+	})).Info("")
+
+	if rescued || confidence*100 < threshold || bestActiveFaq(faqs) != nil || len(chunks) == 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"converted": false,
+		})).Info("")
+		return cachedAnswer{}, false
+	}
+	discussedCategory := firstCategoryID(chunks, faqs)
+	citations, _ := buildCitations(chunks, discussedCategory)
+	if len(citations) == 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"converted": false,
+		})).Info("")
+		return cachedAnswer{}, false
+	}
+
+	text := fileCitationNarrative(citations)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"converted": true,
+		"citations": len(citations),
+		"answer":    text,
+	})).Info("")
+	return cachedAnswer{
+		Answer:   text,
+		Answered: true,
+		Source:   entity.SourceRAG,
+		// The citation narrative is deterministic from the retrieval
+		// matches (the LLM refused, so its self-assessment does not
+		// describe the shipped answer) — the answer component mirrors the
+		// embedding component and the average stays the retrieval score.
+		Confidence:          confidence,
+		ConfidenceEmbedding: confidence,
+		ConfidenceAnswer:    confidence,
+		Bubbles:             textBubbles(text),
+		Citations:           citations,
+		CategoryID:          discussedCategory,
+		TokensIn:            tokensIn,
+		TokensOut:           tokensOut,
+	}, true
+}
+
 func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *int64, embeddingConfidence float64, answerConfidence float64, tokensIn int, tokensOut int, sessionID string, module string) cachedAnswer {
 	// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
 	// mencatat request/response-nya sendiri (modul anak + induk).
