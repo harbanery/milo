@@ -358,7 +358,7 @@
       },
       "Citation": {
         "type": "object",
-        "description": "Sitasi jawaban: dokumen (judul, versi, nama file lengkap, tipe, halaman, bab, pasal, URL) atau FAQ (pertanyaan).",
+        "description": "Sitasi jawaban: dokumen (judul, versi, nama file lengkap, tipe, halaman, bab, pasal, URL) atau FAQ (pertanyaan). Pasal menggabungkan ayat/huruf yang dicakup kutipan — satu atau beberapa (mis. 'Pasal 4 ayat (1) dan (2)', 'Pasal 7 ayat (1) huruf a dan b').",
         "properties": {
           "source_type": {
             "type": "string",
@@ -401,7 +401,8 @@
             "type": "string"
           },
           "pasal": {
-            "type": "string"
+            "type": "string",
+            "description": "Label pasal menggabungkan ayat/huruf yang dicakup kutipan — satu atau beberapa (mis. 'Pasal 4 ayat (1) dan (2)', 'Pasal 7 ayat (1) huruf a dan b')."
           },
           "title": {
             "type": "string",
@@ -1126,6 +1127,53 @@
                       "$ref": "#/components/schemas/ChatResponse"
                     }
                   }
+                },
+                "examples": {
+                  "success": {
+                    "summary": "Jawaban RAG + sitasi bab/pasal/ayat/huruf",
+                    "value": {
+                      "status": "success",
+                      "message": "Jawaban berhasil dibuat",
+                      "data": {
+                        "conversation_id": "42",
+                        "message_id": "128",
+                        "sender": "BOT",
+                        "answer": "Sisa cuti tahunan Anda adalah 5 hari kerja, sesuai Pasal 4 ayat (1) dan (2) SOP Cuti Karyawan 2026 [1].",
+                        "text": "Sisa cuti tahunan Anda adalah 5 hari kerja, sesuai Pasal 4 ayat (1) dan (2) SOP Cuti Karyawan 2026 [1].",
+                        "answered": true,
+                        "unanswered": false,
+                        "source": "RAG",
+                        "confidence": 0.92,
+                        "confidence_embedding": 0.88,
+                        "confidence_answer": 0.95,
+                        "bubbles": [
+                          {
+                            "type": "text",
+                            "text": "Sisa cuti tahunan Anda adalah 5 hari kerja, sesuai Pasal 4 ayat (1) dan (2) SOP Cuti Karyawan 2026 [1]."
+                          }
+                        ],
+                        "citations": [
+                          {
+                            "source_type": "document",
+                            "source_id": "15",
+                            "document_title": "SOP Cuti Karyawan 2026",
+                            "document_version": "v2",
+                            "document_file_name": "SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf",
+                            "document_type": "pdf",
+                            "page_number": 3,
+                            "bab": "BAB II",
+                            "pasal": "Pasal 4 ayat (1) dan (2)",
+                            "title": "SOP Cuti Karyawan 2026",
+                            "snippet": "(1) Sisa cuti tahunan karyawan dapat dilihat pada portal HCIS ...\n(2) Cuti tahunan yang tidak terpakai hangus pada akhir tahun berjalan.",
+                            "url": "https://minio.kci.local/c-office/documents/sop-cuti-2026.pdf?X-Amz-Signature=abcdef0123456789",
+                            "score": 0.92
+                          }
+                        ],
+                        "contact_card": null,
+                        "created_at": "2026-11-15T09:30:00Z"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -1644,6 +1692,53 @@
                   "properties": {
                     "data": {
                       "$ref": "#/components/schemas/ChatResponse"
+                    }
+                  }
+                },
+                "examples": {
+                  "success": {
+                    "summary": "Jawaban RAG + sitasi bab/pasal/ayat/huruf",
+                    "value": {
+                      "status": "success",
+                      "message": "Jawaban berhasil dibuat",
+                      "data": {
+                        "conversation_id": "42",
+                        "message_id": "128",
+                        "sender": "BOT",
+                        "answer": "Prosedur pengajuan cuti melahirkan sesuai Pasal 7 ayat (1) huruf a dan b SOP Cuti Karyawan 2026 [1].",
+                        "text": "Prosedur pengajuan cuti melahirkan sesuai Pasal 7 ayat (1) huruf a dan b SOP Cuti Karyawan 2026 [1].",
+                        "answered": true,
+                        "unanswered": false,
+                        "source": "RAG",
+                        "confidence": 0.91,
+                        "confidence_embedding": 0.87,
+                        "confidence_answer": 0.94,
+                        "bubbles": [
+                          {
+                            "type": "text",
+                            "text": "Prosedur pengajuan cuti melahirkan sesuai Pasal 7 ayat (1) huruf a dan b SOP Cuti Karyawan 2026 [1]."
+                          }
+                        ],
+                        "citations": [
+                          {
+                            "source_type": "document",
+                            "source_id": "15",
+                            "document_title": "SOP Cuti Karyawan 2026",
+                            "document_version": "v2",
+                            "document_file_name": "SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf",
+                            "document_type": "pdf",
+                            "page_number": 6,
+                            "bab": "BAB III",
+                            "pasal": "Pasal 7 ayat (1) huruf a dan b",
+                            "title": "SOP Cuti Karyawan 2026",
+                            "snippet": "(1) Pegawai mengajukan cuti melahirkan dengan mengisi formulir HCIS ...\na. Melampirkan surat keterangan dokter ...\nb. Diajukan paling lambat 30 hari sebelum tanggal cuti ...",
+                            "url": "https://minio.kci.local/c-office/documents/sop-cuti-2026.pdf?X-Amz-Signature=abcdef0123456789",
+                            "score": 0.91
+                          }
+                        ],
+                        "contact_card": null,
+                        "created_at": "2026-11-15T09:30:00Z"
+                      }
                     }
                   }
                 }
