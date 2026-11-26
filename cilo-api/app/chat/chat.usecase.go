@@ -416,7 +416,12 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 
 	quickChats, err := u.Repo.ListRankedQuickChats()
 	if err != nil {
-		u.Log.Errorf("failed to list quick chats for welcome: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): welcome
+		// tetap terkirim tanpa chip quick chat — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat quick chat untuk welcome",
+			"error":   err.Error(),
+		})).Warn("")
 		quickChats = []entity.QuickChat{}
 	}
 
@@ -427,7 +432,7 @@ func (u *chatUseCase) Welcome(c *fiber.Ctx) error {
 		Greeting:        greeting,
 		Intro:           intro,
 		QuickChats:      limitQuickChats(quickChats),
-		QuickChatGroups: u.chatQuickChatGroups(quickChats),
+		QuickChatGroups: u.chatQuickChatGroups(quickChats, sessionID, module),
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"greeting":    greeting,
@@ -454,11 +459,20 @@ func limitQuickChats(chats []entity.QuickChat) []entity.QuickChat {
 // capped for the CHAT surfaces (DROID.md fix-list terbaru): the top-5
 // categories by their canonical (sort_order, name), each carrying its top-5
 // quick chats by usage_count. rankedChats is the full ListRankedQuickChats
-// result the caller already fetched (nil fetches it here).
-func (u *chatUseCase) chatQuickChatGroups(rankedChats []entity.QuickChat) []QuickChatGroup {
+// result the caller already fetched (nil fetches it here). sessionID/module
+// (DROID.md fix-list logger #3) ride the caller's module chain so the
+// degraded-category warning stays in the structured chat log format.
+func (u *chatUseCase) chatQuickChatGroups(rankedChats []entity.QuickChat, sessionID string, module string) []QuickChatGroup {
+	module += " - CHAT QUICK CHAT GROUPS"
 	categories, err := u.Repo.ListRankedQuickChatCategories()
 	if err != nil {
-		u.Log.Warnf("failed to list quick chat categories for grouping: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): grup
+		// dikembalikan kosong, pemanggil tetap melanjutkan — warning
+		// terstruktur, bukan Warnf polos.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat kategori quick chat untuk pengelompokan",
+			"error":   err.Error(),
+		})).Warn("")
 		categories = []entity.QuickChatCategory{}
 	}
 	if len(categories) > chatQuickChatDisplayLimit {
@@ -527,7 +541,7 @@ func (u *chatUseCase) loadQuickChatGroups(sessionID string, module string) []Qui
 			"error":   err.Error(),
 		})).Warn("")
 	}
-	groups := u.chatQuickChatGroups(rankedChats)
+	groups := u.chatQuickChatGroups(rankedChats, sessionID, module)
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"groups":      len(groups),
 		"quick_chats": len(rankedChats),
@@ -1468,7 +1482,12 @@ func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, mo
 	}
 	citations, err := u.Repo.ListCitationsByMessageIDs([]int64{row.MessageID})
 	if err != nil {
-		u.Log.Warnf("failed to load proven citations: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): tanpa
+		// sitasi jawaban proven tidak di-replay — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat sitasi proven, jawaban tidak direplay",
+			"error":   err.Error(),
+		})).Warn("")
 		return nil
 	}
 	chunkIDs := make([]int64, 0, len(citations))
@@ -1479,7 +1498,12 @@ func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, mo
 	}
 	documentRefs, err := u.Repo.DocumentRefsByChunkIDs(chunkIDs)
 	if err != nil {
-		u.Log.Warnf("failed to resolve proven citation documents: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): sitasi
+		// diputar tanpa pengayaan dokumen — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal me-resolve dokumen sitasi proven",
+			"error":   err.Error(),
+		})).Warn("")
 		documentRefs = map[int64]DocumentRef{}
 	}
 	replayed := make([]CitationData, 0, len(citations))
@@ -2121,21 +2145,36 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	faqs := []FaqVectorResult{}
 
 	if embedding, err := u.Gemini.EmbedQuery(ctx, embedQuery); err != nil {
-		u.Log.Warnf("embedding failed, falling back to FAQ keyword matching: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): embedding
+		// gagal — pencarian jatuh ke keyword FAQ, request tetap jalan.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "embedding gagal, jatuh ke pencarian keyword FAQ",
+			"error":   err.Error(),
+		})).Warn("")
 		if keywordFaqs, kerr := u.Repo.SearchFAQs(searchMessage, faqSearchLimit); kerr == nil {
 			faqs = keywordFaqs
 		}
 	} else if len(embedding) > 0 {
 		vector := pgvector.NewVector(embedding)
 		if results, err := u.Repo.VectorSearch(vector, vectorSearchLimit); err != nil {
-			u.Log.Warnf("vector search failed: %v", err)
+			// Degraded-but-continuing (DROID.md fix-list logger #4): chunk
+			// dokumen kosong, FAQ tetap dicari.
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "pencarian vektor dokumen gagal",
+				"error":   err.Error(),
+			})).Warn("")
 		} else {
 			// docs/score.md §3.3: the lexical search always runs and boosts
 			// term-exact candidates (hybrid retrieval).
 			chunks = u.hybridizeChunks(message, results, sessionID, module)
 		}
 		if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
-			u.Log.Warnf("faq vector search failed: %v", err)
+			// Degraded-but-continuing (DROID.md fix-list logger #4): FAQ
+			// dilewati, chunk dokumen tetap dipakai.
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "pencarian vektor FAQ gagal",
+				"error":   err.Error(),
+			})).Warn("")
 		} else {
 			faqs = results
 		}
@@ -2186,7 +2225,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// (yes = konfirmasi & jawab, no = ask lebih mendekati / refused).
 		promptMessage = searchMessage + "\n\n" + askReplay.promptBlock()
 	}
-	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs))
+	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module))
 
 	genCtx, cancel := context.WithTimeout(ctx, generationTimeout(settings))
 	defer cancel()
@@ -2405,19 +2444,34 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 
 	if strings.TrimSpace(searchMessage) != "" {
 		if embedding, err := u.Gemini.EmbedQuery(ctx, embedQuery); err != nil {
-			u.Log.Warnf("embedding failed for image message, answering from the image alone: %v", err)
+			// Degraded-but-continuing (DROID.md fix-list logger #4): teks
+			// gambar tidak bisa di-embed — LLM-1 menjawab dari gambar saja.
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "embedding pesan gambar gagal, menjawab dari gambar saja",
+				"error":   err.Error(),
+			})).Warn("")
 		} else if len(embedding) > 0 {
 			vector := pgvector.NewVector(embedding)
 			chunks := []VectorResult{}
 			if results, err := u.Repo.VectorSearch(vector, vectorSearchLimit); err != nil {
-				u.Log.Warnf("vector search failed: %v", err)
+				// Degraded-but-continuing (DROID.md fix-list logger #4):
+				// chunk dokumen kosong, FAQ tetap dicari.
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+					"warning": "pencarian vektor dokumen jalur gambar gagal",
+					"error":   err.Error(),
+				})).Warn("")
 			} else {
 				// docs/score.md §3.3: hybrid retrieval on the image path too.
 				chunks = u.hybridizeChunks(searchMessage, results, sessionID, module)
 			}
 			faqs := []FaqVectorResult{}
 			if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
-				u.Log.Warnf("faq vector search failed: %v", err)
+				// Degraded-but-continuing (DROID.md fix-list logger #4):
+				// FAQ dilewati, chunk dokumen tetap dipakai.
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+					"warning": "pencarian vektor FAQ jalur gambar gagal",
+					"error":   err.Error(),
+				})).Warn("")
 			} else {
 				faqs = results
 			}
@@ -2442,7 +2496,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	if askReplay != nil {
 		promptMessage = searchMessage + "\n\n" + askReplay.promptBlock()
 	}
-	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs))
+	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module))
 	if strings.TrimSpace(searchMessage) == "" {
 		prompt = "Pengguna mengirimkan gambar ini tanpa pesan teks. Mohon dibantu."
 	}
@@ -2592,20 +2646,35 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 // "dari data kategori master data dan kategori quick chat"): the knowledge
 // category of the best matched chunk/FAQ (master-data categories table)
 // plus, when one relates by name, the Master Chat Cepat tag (quick chat
-// category). Empty when the match carries no category.
-func (u *chatUseCase) discussedCategoryLine(chunks []VectorResult, faqs []FaqVectorResult) string {
+// category). Empty when the match carries no category. sessionID/module
+// (DROID.md fix-list logger #3) ride the caller's module chain so the
+// degraded-lookup warnings stay in the structured chat log format.
+func (u *chatUseCase) discussedCategoryLine(chunks []VectorResult, faqs []FaqVectorResult, sessionID string, module string) string {
+	module += " - DISCUSSED CATEGORY LINE"
 	categoryID := firstCategoryID(chunks, faqs)
 	if categoryID == nil {
 		return ""
 	}
 	category, err := u.Repo.FindCategoryByID(*categoryID)
 	if err != nil {
-		u.Log.Warnf("failed to load discussed category %d: %v", *categoryID, err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): prompt
+		// tetap dibuat tanpa baris kategori — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning":  "gagal memuat kategori pembahasan, baris kategori dilewati",
+			"category": *categoryID,
+			"error":    err.Error(),
+		})).Warn("")
 		return ""
 	}
 	line := "Kategori pembahasan: " + category.Name
 	if quickChats, qerr := u.Repo.ListActiveQuickChatsByTagMatch(category.Name); qerr != nil {
-		u.Log.Warnf("failed to load quick chat tag for category %q: %v", category.Name, qerr)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): baris
+		// kategori tanpa tag quick chat — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning":  "gagal memuat tag quick chat untuk kategori",
+			"category": category.Name,
+			"error":    qerr.Error(),
+		})).Warn("")
 	} else if len(quickChats) > 0 && quickChats[0].Category != nil && quickChats[0].Category.Name != "" {
 		line += " (kategori quick chat: " + quickChats[0].Category.Name + ")"
 	}
@@ -3412,9 +3481,14 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		Unanswered:     !reply.Answered,
 		Source:         reply.Source,
 		Confidence:     reply.Confidence,
-		Bubbles:        reply.Bubbles,
-		Citations:      []CitationData{},
-		CreatedAt:      assistantMessage.CreatedAt,
+		// DROID.md fix-list terbaru (confidence average): jalur basa-basi
+		// tidak menjalankan retrieval sehingga komponen embedding mengikuti
+		// komponen answer — ketiga nilai tetap dikirim seperti jalur lain.
+		ConfidenceEmbedding: reply.ConfidenceEmbedding,
+		ConfidenceAnswer:    reply.ConfidenceAnswer,
+		Bubbles:             reply.Bubbles,
+		Citations:           []CitationData{},
+		CreatedAt:           assistantMessage.CreatedAt,
 	})
 }
 
@@ -4324,7 +4398,12 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	}
 	openings, err := u.Repo.FirstUserMessages(conversationIDs)
 	if err != nil {
-		u.Log.Warnf("failed to load conversation openings: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): riwayat
+		// tetap dikirim tanpa pembuka — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat pesan pembuka percakapan",
+			"error":   err.Error(),
+		})).Warn("")
 		openings = map[int64]FirstUserMessage{}
 	}
 
@@ -4340,7 +4419,12 @@ func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	if list, err := u.Repo.ListRankedQuickChatCategories(); err == nil {
 		tags = list
 	} else {
-		u.Log.Warnf("failed to list quick chat categories for history titles: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): title
+		// riwayat tanpa kategori quick chat — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat kategori quick chat untuk judul riwayat",
+			"error":   err.Error(),
+		})).Warn("")
 	}
 	categoryNames := map[int64]string{}
 	categoryNameByID := func(id int64) string {
@@ -4513,7 +4597,9 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 
 	citations, err := u.Repo.ListCitationsByMessageIDs(messageIDs)
 	if err != nil {
-		u.Log.Errorf("failed to list citations: %v", err)
+		// Request gagal sepenuhnya (DROID.md fix-list logger #4): tanpa
+		// sitasi transkrip tidak bisa dirender — response failed.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal memuat sitasi")
 	}
 
@@ -4529,7 +4615,12 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	}
 	documentRefs, err := u.Repo.DocumentRefsByChunkIDs(chunkIDs)
 	if err != nil {
-		u.Log.Warnf("failed to resolve document refs for history citations: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): sitasi
+		// diputar tanpa pengayaan dokumen — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal me-resolve dokumen sitasi riwayat",
+			"error":   err.Error(),
+		})).Warn("")
 		documentRefs = map[int64]DocumentRef{}
 	}
 
@@ -4545,7 +4636,12 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	// feedback so the prompt never re-appears for them.
 	feedbacks, err := u.Repo.ListFeedbacksByMessageIDs(messageIDs)
 	if err != nil {
-		u.Log.Warnf("failed to load message feedbacks: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): transkrip
+		// tetap dikirim tanpa feedback tersimpan — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat feedback pesan",
+			"error":   err.Error(),
+		})).Warn("")
 		feedbacks = map[int64]entity.Feedback{}
 	}
 	for _, message := range messages {
@@ -4601,7 +4697,12 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	if len(messages) > 0 {
 		oldest := messages[0]
 		if older, err := u.Repo.CountMessagesBefore(conversationID, oldest.CreatedAt, oldest.ID); err != nil {
-			u.Log.Warnf("failed to count older messages: %v", err)
+			// Degraded-but-continuing (DROID.md fix-list logger #4): baris
+			// welcome sintetis dilewati — warning terstruktur.
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal menghitung pesan lebih tua",
+				"error":   err.Error(),
+			})).Warn("")
 		} else if older == 0 {
 			items = append([]MessageItem{u.welcomeItem(conversation)}, items...)
 		}
@@ -4835,7 +4936,12 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 
 	chunks := []VectorResult{}
 	if results, err := u.Repo.VectorSearch(vector, vectorSearchLimit); err != nil {
-		u.Log.Warnf("vector search failed: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): preview
+		// tetap dilayani tanpa kandidat dokumen — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "pencarian vektor dokumen gagal",
+			"error":   err.Error(),
+		})).Warn("")
 	} else {
 		// docs/score.md §3.3: hybrid retrieval — the preview reports the
 		// same boosted scores the live pipeline compares against the
@@ -4845,7 +4951,12 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 
 	faqs := []FaqVectorResult{}
 	if results, err := u.Repo.FaqVectorSearch(vector, faqSearchLimit, entity.FaqActive, entity.FaqNeedsReview); err != nil {
-		u.Log.Warnf("faq vector search failed: %v", err)
+		// Degraded-but-continuing (DROID.md fix-list logger #4): preview
+		// tetap dilayani tanpa kandidat FAQ — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "pencarian vektor FAQ gagal",
+			"error":   err.Error(),
+		})).Warn("")
 	} else {
 		faqs = results
 	}
