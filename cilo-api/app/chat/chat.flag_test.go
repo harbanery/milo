@@ -284,6 +284,19 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		if !strings.Contains(instruction, "bersumber FAQ") || !strings.Contains(instruction, "TANPA nomor sumber") {
 			t.Errorf("%s: instruksi harus melarang nomor sumber untuk jawaban bersumber FAQ", name)
 		}
+		// DROID.md fix-list terbaru ("prioritas dari jawaban rag yaitu faq
+		// statusnya aktif, baru jawaban dari sitasi dokumen (faq itu source
+		// RAG juga, !IMPORTANT)"): FAQ AKTIF kini konteks PRIORITAS jalur
+		// RAG (bukan lagi jawaban langsung verbatim), dan isinya tidak
+		// boleh dipakai untuk pertanyaan yang tidak dibahas FAQ itu —
+		// kebocoran "gaji tanggal 28" ke pertanyaan tak relevan (fix-list
+		// !IMPORTANT "behaviour faq seperti dokumen yaitu base knowledge").
+		if !strings.Contains(instruction, "sumber PRIORITAS RAG") || !strings.Contains(instruction, "abaikan FAQ") {
+			t.Errorf("%s: instruksi harus mengutamakan FAQ AKTIF sebagai konteks RAG dan melarang pemakaiannya di luar pembahasannya", name)
+		}
+		if strings.Contains(instruction, "konteks pendukung") {
+			t.Errorf("%s: instruksi tidak boleh lagi menyebut FAQ sebagai konteks pendukung (kini sumber prioritas RAG)", name)
+		}
 		if !strings.Contains(instruction, "kategori master data") || !strings.Contains(instruction, "kategori quick chat") {
 			t.Errorf("%s: instruksi harus menyesuaikan kategori dari data master maupun kategori quick chat", name)
 		}
@@ -338,6 +351,19 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		}
 		if !strings.Contains(instruction, "Menurut") {
 			t.Errorf("%s: instruksi harus mengajarkan atribusi sumber naratif (Menurut ...)", name)
+		}
+		// DROID.md fix-list terbaru (flag sitasi): "nama file dokumen harus
+		// lengkap tanpa ada tipenya" + "(untuk saat ini masih 'Menurut Nama
+		// Dokumen Lengkap.pdf')" — narasi sumber menyebut nama dokumen
+		// lengkap TANPA ekstensi/tipe filenya.
+		if !strings.Contains(instruction, "TANPA ekstensi/tipe filenya") || !strings.Contains(instruction, "disebut \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15,") {
+			t.Errorf("%s: instruksi harus mengajarkan narasi sumber tanpa ekstensi/tipe file", name)
+		}
+		// DROID.md fix-list terbaru (flag sitasi): "serta tambahkan ayat
+		// jika memungkinkan" — narasi sumber menyebut pasal/ayatnya bila
+		// tersedia pada konteks.
+		if !strings.Contains(instruction, "pasal/ayat") || !strings.Contains(instruction, "Pasal 7 ayat (1)") {
+			t.Errorf("%s: instruksi harus mengajarkan sebutan pasal/ayat pada narasi sumber", name)
 		}
 		// DROID.md fix-list: "di-bold untuk kata-kata penting (pakai format
 		// [**bold**] tanpa kurung kotak)" — both answer instructions must
@@ -484,5 +510,64 @@ func TestAverageConfidence(t *testing.T) {
 	}
 	if got := averageConfidence(1, 1); got != 1 {
 		t.Errorf("averageConfidence(1, 1) = %v, ingin 1", got)
+	}
+}
+
+// stripNarrativeFileExtensions menghapus tipe/ekstensi berkas dari sebutan
+// naratif dokumen pada teks jawaban (DROID.md fix-list terbaru flag sitasi:
+// "(untuk saat ini masih 'Menurut Nama Dokumen Lengkap.pdf')" — nama file
+// harus lengkap TANPA tipenya), sementara URL ter-presign (segment jalur
+// berisi "/") dan teks biasa tidak tersentuh.
+func TestStripNarrativeFileExtensions(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "narasi sumber pdf",
+			in:   "Menurut Nama Dokumen Lengkap.pdf, cuti tahunan 12 hari kerja.",
+			want: "Menurut Nama Dokumen Lengkap, cuti tahunan 12 hari kerja.",
+		},
+		{
+			name: "nama panjang bertanggal",
+			in:   "Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf, izin diajukan lewat aplikasi.",
+			want: "Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, izin diajukan lewat aplikasi.",
+		},
+		{
+			name: "pptx uppercase",
+			in:   "Panduan_Slide.PPTX membahas prosedurnya.",
+			want: "Panduan_Slide membahas prosedurnya.",
+		},
+		{
+			name: "txt di akhir kalimat",
+			in:   "Ketentuannya ada pada Panduan Absensi.txt.",
+			want: "Ketentuannya ada pada Panduan Absensi.",
+		},
+		{
+			name: "dua sebutan sekaligus",
+			in:   "Menurut Perdir Izin.pdf dan SOP Sakit.pdf, keduanya 2 hari.",
+			want: "Menurut Perdir Izin dan SOP Sakit, keduanya 2 hari.",
+		},
+		{
+			name: "url ter-presign tetap utuh",
+			in:   "Unduh di https://storage.host/bucket/Panduan_Cuti_2026.pdf?token=abc ya.",
+			want: "Unduh di https://storage.host/bucket/Panduan_Cuti_2026.pdf?token=abc ya.",
+		},
+		{
+			name: "teks biasa tanpa ekstensi",
+			in:   "Izin sakit 1 sampai 2 hari kerja wajib memberitahukan atasan.",
+			want: "Izin sakit 1 sampai 2 hari kerja wajib memberitahukan atasan.",
+		},
+		{
+			name: "angka desimal bukan ekstensi",
+			in:   "Batasnya 18 (delapan belas) jam, skor 0,85.",
+			want: "Batasnya 18 (delapan belas) jam, skor 0,85.",
+		},
+	}
+	for _, tc := range cases {
+		if got := stripNarrativeFileExtensions(tc.in); got != tc.want {
+			t.Errorf("%s: stripNarrativeFileExtensions(%q) = %q, ingin %q", tc.name, tc.in, got, tc.want)
+		}
 	}
 }

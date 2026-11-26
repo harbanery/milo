@@ -330,6 +330,25 @@ func TestBuildPromptCarriesDocumentFileName(t *testing.T) {
 	}
 }
 
+// DROID.md fix-list terbaru (flag sitasi: "serta tambahkan ayat jika
+// memungkinkan"): the numbered source label carries the chunk's bab/pasal
+// (as filled by the chunker) so LLM-1 can cite them in the narrative; a
+// chunk without them keeps the plain "halaman N, chunk M" location.
+func TestBuildPromptCarriesBabPasalInSourceLabel(t *testing.T) {
+	documentID := nextTestID()
+	withStructure := chunkResult(documentID, 12, "Bab IV", "Pasal 8", "isi dokumen", 0.82)
+	withoutStructure := chunkResult(documentID, 13, "", "", "isi kedua", 0.80)
+
+	prompt := buildPrompt("pertanyaan?", []VectorResult{withStructure, withoutStructure}, nil, "")
+
+	if !strings.Contains(prompt, "[1] Panduan Cuti (halaman 12, Bab IV, Pasal 8, chunk ") {
+		t.Fatalf("the source label must carry the chunk's bab/pasal, got %q", prompt)
+	}
+	if !strings.Contains(prompt, "[2] Panduan Cuti (halaman 13, chunk ") {
+		t.Fatalf("a chunk without bab/pasal must keep the plain location, got %q", prompt)
+	}
+}
+
 // DROID.md fix-list: the answer must follow the discussed category "dari
 // data kategori master data dan kategori quick chat" — buildPrompt anchors
 // it as a "Kategori pembahasan" line between the question and the context;

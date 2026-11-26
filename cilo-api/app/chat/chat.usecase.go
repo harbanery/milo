@@ -111,7 +111,8 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"Masih pada baris terakhir yang sama, tuliskan juga tingkat keyakinanmu atas jawaban ini dalam format [[CONF: 0,00]] sampai [[CONF: 1,00]] " +
 	"(satu angka desimal 0 sampai 1; titik atau koma sama saja) — seberapa yakin jawabanmu benar dan lengkap dari konteks/gambar yang diberikan. " +
 	"Saat kamu menyebut sumber dalam jawaban, tulis secara naratif seperti \"Menurut <nama dokumen>, ...\" " +
-	"memakai NAMA FILE dokumen yang LENGKAP persis seperti tercantum pada konteks (mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf, ...\")."
+	"memakai NAMA dokumen yang LENGKAP namun TANPA ekstensi/tipe filenya (mis. berkas \"SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf\" disebut \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, ...\"). " +
+	"Bila pasal/ayat sumbernya tercantum pada konteks — label sumber maupun isi chunknya — sebutkan juga setelah nama dokumennya (mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1), ...\"); bila tidak ada, cukup nama dokumennya saja."
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
 // [[FLAG: ask]] marker.
@@ -127,6 +128,30 @@ var inlineAnswerFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*(yes|no
 // marker ("hari [[FLAG: yes]] setelah" -> "hari setelah", not "hari  setelah"
 // nor "harisetelah").
 var inlineFlagGapRegex = regexp.MustCompile(` *\x00 *`)
+
+// narrativeFileExtRegex matches a document-file extension written after a
+// name in NARRATIVE text ("Menurut Nama Dokumen.pdf, ..."). The leading
+// anchor (^ or whitespace/bracket) keeps URL path segments intact — in
+// "https://host/Nama_Dokumen.pdf?token" the name is preceded by "/" so it
+// never matches; RE2 has no lookbehind, hence the captured anchor that is
+// re-emitted on replace. The inner "[" is escaped as \[ — an unescaped
+// "[" inside the class pairs with the following "]" and silently turns
+// the trailing "]" into a literal requirement.
+var narrativeFileExtRegex = regexp.MustCompile(`(?i)(^|[\s(\[])([^\s/"']+)\.(pptx|xlsx|docx|pdf|txt|xls|doc)\b`)
+
+// stripNarrativeFileExtensions removes the file type/extension from
+// narrative document mentions in the LLM-1 answer (DROID.md fix-list
+// terbaru flag sitasi: "nama file dokumen harus lengkap tanpa ada
+// tipenya" — "untuk saat ini masih 'Menurut Nama Dokumen
+// Lengkap.pdf'"): "Menurut Nama Dokumen Lengkap.pdf" becomes "Menurut
+// Nama Dokumen Lengkap". The citations block keeps the full file name,
+// type, and presigned URL untouched — only the prose is cleaned. Applied
+// after flag extraction so every downstream branch (success, ask,
+// refusal, cache write) carries the clean text; the proven-answer replay
+// sanitizes stored history the same way.
+func stripNarrativeFileExtensions(text string) string {
+	return narrativeFileExtRegex.ReplaceAllString(text, "$1$2")
+}
 
 // extractAnswerFlag strips the LLM-1 answer flag and reports which marker
 // the model closed with: "yes" (answered from context), "no" (truly outside
@@ -281,8 +306,11 @@ func averageConfidence(embedding, answer float64) float64 {
 // the given context and the DISCUSSED CATEGORY — adjusted to BOTH the
 // master-data category and the quick chat category stated in the context
 // (buildPrompt's "Kategori pembahasan" line) — only document sources
-// labeled [n] may be cited with a number, an FAQ-sourced answer (status
-// AKTIF) carries no source number at all — the backend strips any marker
+// labeled [n] may be cited with a number, the [FAQ] context is the
+// PRIORITY RAG source (fix-list terbaru: "prioritas dari jawaban rag yaitu
+// faq statusnya aktif, baru jawaban dari sitasi dokumen") but is only
+// usable when it actually discusses the user's question, an FAQ-sourced
+// answer carries no source number at all — the backend strips any marker
 // that slips through (finalizeAnswerCitations) — and document-sourced
 // answers quote the document VERBATIM unless the user asks for an
 // opinion/summary/conclusion (fix-list terbaru). LLM-1 also never
@@ -305,7 +333,8 @@ const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Guardrail RAG: validasi dan saring setiap fakta terhadap konteks yang diberikan sebelum menulisnya — " +
 	"yang tidak didukung konteks tidak boleh keluar; arahkan jawaban agar tetap aman, akurat, dan sesuai kebijakan perusahaan. " +
 	"Sebutkan nomor sumber seperti [1] pada bagian jawaban yang relevan HANYA bila kamu menjawab dari konteks dokumen berlabel [n]; " +
-	"FAQ adalah konteks pendukung TANPA nomor sumber — bila jawabanmu bersumber FAQ, jangan tulis nomor sumber sama sekali. " +
+	"Konteks berlabel [FAQ] adalah sumber PRIORITAS RAG — bila FAQ itu menjawab pertanyaan pengguna, susun jawaban dari FAQ lebih dulu, baru dari konteks dokumen; bila pertanyaan pengguna tidak dibahas oleh FAQ itu, abaikan FAQ tersebut sama sekali dan jangan ulangi isinya untuk pertanyaan lain. " +
+	"FAQ tetap TANPA nomor sumber — bila jawabanmu bersumber FAQ, jangan tulis nomor sumber sama sekali. " +
 	"Saat menjawab dari konteks dokumen, salin kalimat ketentuannya PERSIS sama dengan tulisan pada dokumen (verbatim), " +
 	"KECUALI pengguna meminta opini, rangkuman, atau kesimpulan — baru boleh meringkas dengan kalimatmu sendiri. " +
 	"Jika konteks tidak cukup, katakan dengan jujur bahwa kamu tidak yakin. " +
@@ -1427,8 +1456,14 @@ func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, mo
 		enrichCitationFromDocument(&data, citation.ChunkID, documentRefs)
 		replayed = append(replayed, data)
 	}
+	// DROID.md fix-list terbaru (flag sitasi): jawaban tersimpan dari
+	// giliran lama dibersihkan juga — sebutan naratif dokumennya tidak
+	// lagi menyertakan tipe/ekstensi berkas ("Menurut Nama Dokumen
+	// Lengkap.pdf" → "Menurut Nama Dokumen Lengkap"); jawaban baru sudah
+	// bersih dari sanitizer jalur generate.
+	rowText := stripNarrativeFileExtensions(row.Text)
 	return &cachedAnswer{
-		Answer: row.Text,
+		Answer: rowText,
 		Answered:   true,
 		Source:     entity.SourceCache,
 		Confidence: row.Confidence,
@@ -1438,7 +1473,7 @@ func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, mo
 		// dipertahankan di tabel — skema 14 tabel tetap).
 		ConfidenceEmbedding: row.Confidence,
 		ConfidenceAnswer:    row.Confidence,
-		Bubbles:             textBubbles(row.Text),
+		Bubbles:             textBubbles(rowText),
 		Citations:           replayed,
 	}
 }
@@ -1551,10 +1586,9 @@ func (u *chatUseCase) writeAnswerCacheRow(ctx context.Context, key string, answe
 // when a document chunk is selected too (the chunk cross-checks their
 // knowledge inside the prompt); NONAKTIF FAQs never appear (the
 // vector search already excludes them). Matched FAQs feed the ANSWER TEXT
-// only — they never become citations, and an AKTIF-FAQ-sourced answer
-// carries no citations at all (the AKTIF ones are answered directly on
-// the text path via faqDirectAnswer; finalizeAnswerCitations covers the
-// image path).
+// only — they never become citations, and an AKTIF-FAQ-backed answer
+// carries no citations at all (finalizeAnswerCitations enforces it on the
+// text and image paths alike).
 func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold float64) ([]VectorResult, []FaqVectorResult) {
 	selectedFaqs := []FaqVectorResult{}
 	for _, status := range []string{entity.FaqActive, entity.FaqNeedsReview} {
@@ -2084,16 +2118,18 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// chunk above the threshold is cited together; see selectRetrieval.
 	matchedChunks, matchedFaqs := selectRetrieval(chunks, faqs, threshold)
 
-	// DROID.md fix-list terbaru ("prioritas dari jawaban faq yang
-	// statusnya aktif, baru jawaban dari rag"): an AKTIF FAQ that cleared
-	// the threshold answers DIRECTLY with its stored, admin-authored answer
-	// — deterministic, no LLM-1 call, no citations (fix-list: "jawaban
-	// sudah dari faq (menurut aturan faq status aktif) maka tidak perlu
-	// sitasi"). RAG only runs when no AKTIF FAQ matched; PERLU_TINJAUAN
-	// FAQs stay supporting context for the LLM-1 path below.
-	if faq := bestActiveFaq(matchedFaqs); faq != nil {
-		return faqDirectAnswer(*faq), nil
-	}
+	// DROID.md fix-list terbaru ("prioritas dari jawaban rag yaitu faq
+	// statusnya aktif, baru jawaban dari sitasi dokumen (faq itu source
+	// RAG juga, !IMPORTANT)"): FAQ AKTIF tidak lagi mengambil alih giliran
+	// dengan jawaban tersimpan admin apa adanya — kecocokan FAQ pernah
+	// lolos threshold untuk pertanyaan yang hanya MIRIP, lalu jawaban FAQ
+	// ("gaji tanggal 28") bocor ke pertanyaan lain yang tidak relevan
+	// (fix-list !IMPORTANT "behaviour faq seperti dokumen yaitu base
+	// knowledge walaupun tidak masuk ke sitasi"). Semua jawaban kini
+	// melalui LLM-1: FAQ AKTIF tetap diutamakan sebagai konteks teratas
+	// prompt (buildPrompt), sitasi dokumen menyusul, source=RAG, dan
+	// finalizeAnswerCitations tetap menjawab tanpa sitasi bila giliran itu
+	// ditopang FAQ AKTIF.
 
 	// DROID.md fix-list (citation dokumen belum akurat): bila kemiripan
 	// vektor tidak melolohkan chunk apa pun namun pertanyaan memuat istilah
@@ -2164,6 +2200,12 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// jalur manapun (penolakan, klarifikasi, maupun jawaban sukses).
 	var feedbackFlag string
 	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
+	// DROID.md fix-list terbaru (flag sitasi): sebutan naratif dokumen
+	// tidak boleh menyertakan tipe/ekstensi berkasnya ("Menurut Nama
+	// Dokumen Lengkap.pdf" → "Menurut Nama Dokumen Lengkap") — sanitizer
+	// ini jaring pengaman bila LLM-1 tetap menyalin ekstensi dari label
+	// berkas pada konteks; instruksi prompt sudah mengajarkannya juga.
+	gen.Text = stripNarrativeFileExtensions(gen.Text)
 	// DROID.md fix-list (logger logrus, "digabung saja"): satu baris
 	// "response" memuat answer_raw (sebelum ekstraksi flag) + answer final
 	// yang dilihat pengguna + flag gilirannya + confidence jawaban dari
@@ -2195,10 +2237,10 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// DROID.md fix-list: citations are DOCUMENTS ONLY — the reply may cite
 	// several documents at once; same-document chunks of one paragraph merge
 	// into a single citation, cross-category candidates never make it here
-	// (selectRetrieval drops them before the prompt), and an answer that
-	// already comes from an AKTIF FAQ ships without citations entirely —
-	// see finalizeAnswerCitations (AKTIF FAQs on the text path are answered
-	// directly by faqDirectAnswer and never reach this point).
+	// (selectRetrieval drops them before the prompt), and a turn backed by
+	// an AKTIF FAQ ships without citations entirely — see
+	// finalizeAnswerCitations (FAQ AKTIF is the priority context, sitasi
+	// dokumen menyusul; the FAQ itself never enters the citation list).
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, rescued, confidence, threshold)
@@ -2213,10 +2255,11 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		citations = nil
 	}
 
-	source := entity.SourceFAQ
-	if len(matchedChunks) > 0 {
-		source = entity.SourceRAG
-	}
+	// DROID.md fix-list terbaru ("faq itu source RAG juga, !IMPORTANT"):
+	// jawaban yang disusun LLM-1 selalu berangkat dari jalur RAG —
+	// termasuk yang ditopang FAQ AKTIF — jadi source=RAG apa pun komposisi
+	// konteks (chunk, FAQ, atau campuran) yang menopangnya.
+	source := entity.SourceRAG
 
 	// Success layout (DROID.md): each answer paragraph becomes its own
 	// bubble. NO quick chats / quick chat groups here — fix-list flag rules:
@@ -2275,8 +2318,11 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 // perubahan untuk instruksi"): stay inside the discussed category — both
 // the master-data category and the quick chat category stated in the
 // context — cite [n] only for document sources, and never write a source
-// number for an FAQ-sourced answer. Like the text path, the answer never
-// re-introduces the bot (fix-list terbaru "tidak perlu memperkenalkan
+// number for an FAQ-sourced answer; the [FAQ] context is the PRIORITY RAG
+// source (fix-list terbaru: "prioritas dari jawaban rag yaitu faq
+// statusnya aktif, baru jawaban dari sitasi dokumen") but is only usable
+// when it actually discusses the user's question. Like the text path, the
+// answer never re-introduces the bot (fix-list terbaru "tidak perlu memperkenalkan
 // diri lagi kecuali user menanyakan informasi bot") and never opens with
 // a greeting either — "Halo!" is only replied to when the user greets
 // first (fix-list terbaru "tidak perlu menjawab halo! di awal kecuali
@@ -2295,7 +2341,8 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 	"Guardrail RAG: setiap fakta harus lolos validasi terhadap konteks yang diberikan — yang tidak didukung konteks tidak boleh keluar; " +
 	"jawaban tetap aman, akurat, dan sesuai kebijakan perusahaan. " +
 	"Jika konteks dokumen diberikan, gunakan juga konteks tersebut; sebutkan nomor sumber seperti [1] HANYA bila kamu menjawab dari konteks dokumen berlabel [n] — " +
-	"FAQ adalah konteks pendukung TANPA nomor sumber, jadi bila jawabanmu bersumber FAQ jangan tulis nomor sumber sama sekali. " +
+	"Konteks berlabel [FAQ] adalah sumber PRIORITAS RAG — bila FAQ itu menjawab pertanyaan atau gambar pengguna, susun jawaban dari FAQ lebih dulu, baru dari konteks dokumen; bila pertanyaan pengguna tidak dibahas oleh FAQ itu, abaikan FAQ tersebut sama sekali dan jangan ulangi isinya untuk pertanyaan lain. " +
+	"FAQ tetap TANPA nomor sumber, jadi bila jawabanmu bersumber FAQ jangan tulis nomor sumber sama sekali. " +
 	"Saat mengutip ketentuan dari konteks dokumen, salin kalimatnya PERSIS sama dengan tulisan pada dokumen (verbatim), " +
 	"KECUALI pengguna meminta opini, rangkuman, atau kesimpulan — baru boleh meringkas dengan kalimatmu sendiri. " +
 	"Jangan mengarang informasi." +
@@ -2406,6 +2453,11 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// kontak, pujian → quick chat; marker tidak pernah bocor ke teks.
 	var feedbackFlag string
 	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
+	// DROID.md fix-list terbaru (flag sitasi): sama seperti jalur teks —
+	// sebutan naratif dokumen pada jalur gambar pun tanpa tipe/ekstensi
+	// berkasnya ("Menurut Nama Dokumen Lengkap.pdf" → "Menurut Nama
+	// Dokumen Lengkap").
+	gen.Text = stripNarrativeFileExtensions(gen.Text)
 	// DROID.md fix-list (logger logrus, "digabung saja"): satu baris
 	// "response" gabungan pada jalur gambar, termasuk confidence jawaban
 	// dari generate answer (bukan confidence embedding).
@@ -2432,11 +2484,11 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// DROID.md fix-list: citations are DOCUMENTS ONLY (FAQs live in the
 	// chat text, never as citations); same-document chunks of one paragraph
 	// merge into a single citation, cross-category candidates never make it
-	// here (selectRetrieval drops them before the prompt), and an answer
-	// that already comes from an AKTIF FAQ ships without citations
-	// entirely — see finalizeAnswerCitations (same rules as the text path;
-	// here the model may still answer from an AKTIF FAQ context next to
-	// the photo, since the image itself may be the question).
+	// here (selectRetrieval drops them before the prompt), and a turn
+	// backed by an AKTIF FAQ ships without citations entirely — see
+	// finalizeAnswerCitations (same rules as the text path; here the model
+	// may still answer from an AKTIF FAQ context next to the photo, since
+	// the image itself may be the question).
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold)
@@ -2448,10 +2500,10 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		citations = nil
 	}
 
+	// DROID.md fix-list terbaru ("faq itu source RAG juga, !IMPORTANT"):
+	// sama seperti jalur teks — jawaban yang ditopang FAQ AKTIF pun tetap
+	// source=RAG (FAQ = konteks RAG, bukan jalur jawaban tersendiri).
 	source := entity.SourceRAG
-	if len(matchedFaqs) > 0 && len(matchedChunks) == 0 {
-		source = entity.SourceFAQ
-	}
 
 	// Same flag rules as the text path (DROID.md fix-list): an answered
 	// (flag yes) image reply carries NO quick chats / quick chat groups.
@@ -3599,7 +3651,19 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 		if chunk.DocumentFileName != "" && chunk.DocumentFileName != chunk.DocumentTitle {
 			sourceName = fmt.Sprintf("%s (berkas: %s)", chunk.DocumentTitle, chunk.DocumentFileName)
 		}
-		fmt.Fprintf(&builder, "[%d] %s (halaman %d, chunk %d)\n%s\n\n", sourceIndex, sourceName, chunk.PageNumber, chunk.ChunkIndex, chunk.Content)
+		// DROID.md fix-list terbaru (flag sitasi: "serta tambahkan ayat
+		// jika memungkinkan"): label sumber membawa bab/pasal chunk-nya
+		// (bila terisi oleh chunker) supaya LLM-1 bisa menyebut pasal/ayat
+		// pada narasi sumber ("Menurut <dokumen>, Pasal 7 ayat (1), ...").
+		location := fmt.Sprintf("halaman %d", chunk.PageNumber)
+		if chunk.Bab != "" {
+			location += ", " + chunk.Bab
+		}
+		if chunk.Pasal != "" {
+			location += ", " + chunk.Pasal
+		}
+		location += fmt.Sprintf(", chunk %d", chunk.ChunkIndex)
+		fmt.Fprintf(&builder, "[%d] %s (%s)\n%s\n\n", sourceIndex, sourceName, location, chunk.Content)
 	}
 	for _, faq := range reviewFaqs {
 		fmt.Fprintf(&builder, "[FAQ] %s\n%s\n\n", faq.Question, faq.Answer)
@@ -3613,9 +3677,13 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 }
 
 // bestActiveFaq picks the highest-scoring AKTIF FAQ of the retrieval
-// (DROID.md fix-list terbaru: "prioritas dari jawaban faq yang statusnya
-// aktif, baru jawaban dari rag"). PERLU_TINJAUAN FAQs never qualify —
-// they only support the RAG path as prompt context.
+// (DROID.md fix-list terbaru: "prioritas dari jawaban rag yaitu faq
+// statusnya aktif, baru jawaban dari sitasi dokumen"). PERLU_TINJAUAN
+// FAQs never qualify. Since the direct-answer shortcut was retired
+// (fix-list !IMPORTANT "faq itu source RAG juga"), the flag now only
+// marks FAQ-priority CONTEXT: finalizeAnswerCitations ships such turns
+// without document citations (the FAQ knowledge needs no document proof),
+// and the retrieval preview reports it.
 func bestActiveFaq(faqs []FaqVectorResult) *FaqVectorResult {
 	var best *FaqVectorResult
 	for i := range faqs {
@@ -3627,27 +3695,6 @@ func bestActiveFaq(faqs []FaqVectorResult) *FaqVectorResult {
 		}
 	}
 	return best
-}
-
-// faqDirectAnswer turns an AKTIF FAQ match into the delivered answer as-is
-// (DROID.md fix-list terbaru): the stored admin-authored wording ships
-// verbatim in bubbles, no LLM-1 call (tokens 0), no citations, source=FAQ,
-// and the FAQ's own category anchors the conversation history title.
-func faqDirectAnswer(faq FaqVectorResult) cachedAnswer {
-	return cachedAnswer{
-		Answer: faq.Answer,
-		Answered:   true,
-		Source:     entity.SourceFAQ,
-		Confidence: averageConfidence(faq.Score, 1),
-		// DROID.md fix-list terbaru (confidence average): jawaban FAQ AKTIF
-		// dikirim verbatim dari admin (tidak di-generate LLM-1), jadi
-		// confidence answer = 1; komponen embedding tetap skor kecocokan.
-		ConfidenceEmbedding: faq.Score,
-		ConfidenceAnswer:    1,
-		Bubbles:             textBubbles(faq.Answer),
-		CategoryID:          faq.CategoryID,
-		FaqID:               &faq.ID,
-	}
 }
 
 // bestConfidence returns the highest similarity score (0-1, 2 decimals).
@@ -3964,14 +4011,16 @@ func stripCitationMarkers(text string, maxSource int) string {
 // and the discussed category (history-title anchor). Shared by the text
 // and image paths so the rules can never drift apart:
 //
-//   - AKTIF-FAQ-sourced answers (DROID.md fix-list terbaru: "jawaban sudah
-//     dari faq (menurut aturan faq status aktif) maka tidak perlu sitasi"
-//     — tinjauan dropped from the rule) ship WITHOUT citations — the FAQ
-//     text already shows up in the chat bubble, so any [n] markers copied
-//     from the document sources are stripped and the text stands on its
-//     own. On the text path AKTIF FAQs never even reach LLM-1 anymore
-//     (faqDirectAnswer); this rule covers the image path, where the model
-//     may still answer from an AKTIF FAQ context next to the photo.
+//   - AKTIF-FAQ-backed answers (DROID.md fix-list: "prioritas dari jawaban
+//     rag yaitu faq statusnya aktif, baru jawaban dari sitasi dokumen" +
+//     "behaviour faq seperti dokumen yaitu base knowledge walaupun tidak
+//     masuk ke sitasi" — tinjauan dropped from the rule) ship WITHOUT
+//     citations — the FAQ text already shows up in the chat bubble, so any
+//     [n] markers copied from the document sources are stripped and the
+//     text stands on its own. This rule covers BOTH paths: the FAQ is
+//     priority context for LLM-1 (source RAG, fix-list !IMPORTANT "faq
+//     itu source RAG juga"), never a numbered source, and the model may
+//     answer from it whether or not a photo is attached.
 //   - Answers whose FAQs are all PERLU_TINJAUAN (under review) keep their
 //     document citations — the chunks cross-check the FAQ knowledge.
 //   - Document-only answers above the threshold cite the documents
@@ -4820,10 +4869,10 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 		BestConfidence:  confidence,
 		PassesThreshold: confidence*100 >= threshold,
 		Selected: RetrievalPreviewSelection{
-			DocumentChunks:  len(matchedChunks),
-			Faqs:            len(matchedFaqs),
-			FaqDirectAnswer: bestActiveFaq(matchedFaqs) != nil,
-			KeywordRescue:   rescue,
+			DocumentChunks:     len(matchedChunks),
+			Faqs:               len(matchedFaqs),
+			FaqPriorityContext: bestActiveFaq(matchedFaqs) != nil,
+			KeywordRescue:      rescue,
 		},
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{

@@ -301,14 +301,17 @@ type RetrievalPreviewFaq struct {
 
 // RetrievalPreviewSelection summarizes what the live chat pipeline would do
 // with the candidates: how many chunks/FAQs enter the context, whether an
-// AKTIF FAQ answers directly (faq_direct_answer, DROID.md fix-list: FAQ
-// aktif berprioritas di atas RAG), and which chunk a keyword rescue would
-// inject when nothing cleared the threshold.
+// AKTIF FAQ holds the priority-context slot (faq_priority_context,
+// DROID.md fix-list terbaru: "prioritas dari jawaban rag yaitu faq
+// statusnya aktif, baru jawaban dari sitasi dokumen (faq itu source RAG
+// juga, !IMPORTANT)" — FAQ AKTIF memimpin konteks LLM-1, bukan lagi
+// jawaban langsung), and which chunk a keyword rescue would inject when
+// nothing cleared the threshold.
 type RetrievalPreviewSelection struct {
-	DocumentChunks  int                       `json:"document_chunks"`
-	Faqs            int                       `json:"faqs"`
-	FaqDirectAnswer bool                      `json:"faq_direct_answer"`
-	KeywordRescue   *RetrievalPreviewDocument `json:"keyword_rescue,omitempty"`
+	DocumentChunks     int                       `json:"document_chunks"`
+	Faqs               int                       `json:"faqs"`
+	FaqPriorityContext bool                      `json:"faq_priority_context"`
+	KeywordRescue      *RetrievalPreviewDocument `json:"keyword_rescue,omitempty"`
 }
 
 // RetrievalPreviewResponse is the retrieval-preview data payload: every

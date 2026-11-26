@@ -1416,9 +1416,9 @@
                               "type": "integer",
                               "description": "Jumlah FAQ yang masuk konteks"
                             },
-                            "faq_direct_answer": {
+                            "faq_priority_context": {
                               "type": "boolean",
-                              "description": "FAQ aktif menjawab langsung tanpa LLM"
+                              "description": "FAQ aktif jadi konteks prioritas RAG"
                             },
                             "keyword_rescue": {
                               "type": "object",
