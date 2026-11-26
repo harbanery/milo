@@ -1204,6 +1204,12 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		// carry a signed token — this single choke point covers the fresh
 		// RAG answer, the Redis answer cache, and the proven replay (they
 		// all flow into answer.Citations).
+		//
+		// DROID.md fix-list terbaru ("saat user meminta/menyertakan
+		// dokumen, jangan mengirimkan dalam bubble tapi hanya sitasi
+		// dokumen saja"): the cited document NEVER travels as a bubble /
+		// file attachment — the `citations` array below is its only
+		// delivery vehicle (document metadata + presigned link).
 		Citations:   withCitations(u.presignCitations(c.Context(), answer.Citations, sessionID, module)),
 		ContactCard: answer.ContactCard,
 		CreatedAt:   assistantMessage.CreatedAt,
@@ -4475,6 +4481,9 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		// DROID.md fix-list minio (bucket private): the history citation
 		// "Buka dokumen" link presigns fresh per read too — the stored
 		// file_url is an unsigned Storage::url() the bucket would deny.
+		// The document itself never becomes a bubble (fix-list terbaru
+		// "hanya sitasi dokumen saja") — the citations below are its only
+		// delivery vehicle, same as the live reply.
 		messageCitations = u.presignCitations(c.Context(), messageCitations, sessionID, module)
 		items = append(items, MessageItem{
 			ID:         message.ID,

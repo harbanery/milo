@@ -34,7 +34,10 @@ type ChatRequest struct {
 // answer/apology/hint text; Type=quick_chats carries the flat "Fitur Quick
 // Chat" chips; Type=quick_chat_groups carries the two-level category →
 // quick-chat block (item 9); Type=contact carries the Human Capital hint
-// plus the contact card.
+// plus the contact card. Documents are NEVER bubbles (DROID.md fix-list
+// terbaru: "saat user meminta/menyertakan dokumen, jangan mengirimkan dalam
+// bubble tapi hanya sitasi dokumen saja") — the cited document reaches the
+// user solely through the `citations` array.
 type Bubble struct {
 	Type            string             `json:"type"`
 	Text            string             `json:"text,omitempty"`

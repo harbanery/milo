@@ -170,6 +170,13 @@ export interface Message {
   tokens_out: number;
   created_at: string;
   citations?: Citation[];
+  /** Filled feedback rating of a BOT message — true = puas, false = tidak
+   *  puas (DROID.md fix-list terbaru: "untuk detail conversation tampilkan
+   *  feedback yang diisi, jika di message tidak ada, maka tidak tampilkan
+   *  di response"). Absent when the message was never rated. */
+  feedback?: boolean;
+  /** Optional free-text reason attached to the feedback (feedbacks.note). */
+  feedback_note?: string;
 }
 
 export interface ConversationDetail {

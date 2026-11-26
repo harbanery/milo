@@ -56,6 +56,29 @@ export async function findMessages(conversationId: string): Promise<Message[]> {
   return rows.rows;
 }
 
+/** Feedback rating row of a rated BOT message (feedbacks.message_id is
+ *  unique, so one row max per message). */
+type FeedbackRow = {
+  message_id: string;
+  rating: boolean;
+  note: string | null;
+};
+
+/** Feedbacks of the conversation's messages, keyed by message id (DROID.md
+ *  fix-list terbaru: "untuk detail conversation tampilkan feedback yang
+ *  diisi, jika di message tidak ada, maka tidak tampilkan di response") —
+ *  unrated messages simply stay out of the map. */
+export async function findFeedbacks(conversationId: string): Promise<Map<string, FeedbackRow>> {
+  const rows = await query<FeedbackRow>(
+    `SELECT f.message_id, f.rating, f.note
+     FROM cilo.feedbacks f
+     WHERE f.deleted_at IS NULL
+       AND f.message_id IN (SELECT id FROM cilo.messages WHERE conversation_id = $1::bigint AND deleted_at IS NULL)`,
+    [conversationId]
+  );
+  return new Map(rows.rows.map((row) => [row.message_id, row]));
+}
+
 /** Raw message_citations row joined with its live document metadata. */
 type CitationRow = Omit<Citation, "document_file_name" | "document_type"> & {
   message_id: string;
@@ -104,7 +127,11 @@ export async function getDetail(id: string): Promise<ConversationDetail | null> 
   const conversation = await findByID(id);
   if (!conversation) return null;
 
-  const [messages, citations] = await Promise.all([findMessages(id), findCitations(id)]);
+  const [messages, citations, feedbacks] = await Promise.all([
+    findMessages(id),
+    findCitations(id),
+    findFeedbacks(id),
+  ]);
 
   const byMessage = new Map<string, Citation[]>();
   for (const citation of citations) {
@@ -131,6 +158,15 @@ export async function getDetail(id: string): Promise<ConversationDetail | null> 
 
   return {
     conversation,
-    messages: messages.map((message) => ({ ...message, citations: byMessage.get(message.id) ?? [] })),
+    messages: messages.map((message) => {
+      // DROID.md fix-list terbaru: feedback hanya tampil bila diisi —
+      // unrated messages carry no feedback key at all.
+      const feedback = feedbacks.get(message.id);
+      return {
+        ...message,
+        citations: byMessage.get(message.id) ?? [],
+        ...(feedback ? { feedback: feedback.rating, feedback_note: feedback.note ?? undefined } : {}),
+      };
+    }),
   };
 }

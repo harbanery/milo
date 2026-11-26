@@ -264,6 +264,26 @@ export function ConversationDetailView() {
                             <span className="text-emerald-600">Terjawab</span>
                           )
                         ) : null}
+                        {/* DROID.md fix-list terbaru: "untuk detail conversation
+                            tampilkan feedback yang diisi, jika di message tidak
+                            ada, maka tidak tampilkan di response" — badge hanya
+                            muncul untuk pesan BOT yang sudah dinilai. */}
+                        {!isUser && message.feedback !== undefined ? (
+                          message.feedback ? (
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-600">
+                              Puas
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-rose-50 px-2 py-0.5 font-medium text-rose-600">
+                              Tidak Puas
+                            </span>
+                          )
+                        ) : null}
+                        {!isUser && message.feedback !== undefined && message.feedback_note ? (
+                          <span className="italic">
+                            Catatan: {message.feedback_note}
+                          </span>
+                        ) : null}
                       </div>
                       {!isUser && message.citations && message.citations.length > 0 ? (
                         <div className="w-full max-w-[85%] sm:max-w-[75%]">
