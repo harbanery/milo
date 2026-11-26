@@ -199,7 +199,7 @@ func TestStoragePresignsEndpointURLs(t *testing.T) {
 
 	t.Run("different host, bucket, or scheme never matches", func(t *testing.T) {
 		for _, raw := range []string{
-			"http://elsewhere.example.com/campion/chatbot/documents/a.pdf", // other host
+			"http://elsewhere.example.com/campion/chatbot/documents/a.pdf",   // other host
 			"http://s3-dev.kci.id:9000/other-bucket/chatbot/documents/a.pdf", // other bucket
 			"http://s3-dev.kci.id:9000/",                                     // no object key
 			"minio://campion/chatbot/documents/a.pdf",                        // not an http url

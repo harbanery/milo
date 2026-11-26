@@ -43,8 +43,8 @@ const slideXMLHeader = `<?xml version="1.0"?><p:sld xmlns:a="a"><p:txBody>`
 func TestParsePPTX(t *testing.T) {
 	t.Run("slides in numeric order with page markers", func(t *testing.T) {
 		data := buildPPTX(t, map[int]string{
-			1: slideXMLHeader + `<a:p><a:r><a:t>Cuti tahunan 12 hari</a:t></a:r></a:p><a:p><a:r><a:t>Setelah 12 bulan</a:t></a:r></a:p></p:txBody></p:sld>`,
-			2: slideXMLHeader + `<a:p><a:r><a:t>Lembur maksimal</a:t></a:r><a:br/><a:r><a:t>18 jam per pekan</a:t></a:r></a:p></p:txBody></p:sld>`,
+			1:  slideXMLHeader + `<a:p><a:r><a:t>Cuti tahunan 12 hari</a:t></a:r></a:p><a:p><a:r><a:t>Setelah 12 bulan</a:t></a:r></a:p></p:txBody></p:sld>`,
+			2:  slideXMLHeader + `<a:p><a:r><a:t>Lembur maksimal</a:t></a:r><a:br/><a:r><a:t>18 jam per pekan</a:t></a:r></a:p></p:txBody></p:sld>`,
 			10: slideXMLHeader + `<a:p><a:r><a:t>Slide kesepuluh</a:t></a:r></a:p></p:txBody></p:sld>`,
 		})
 		text, err := ParsePPTX(data)

@@ -113,7 +113,8 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"bila pengguna tidak memintanya, jangan tulis flag itu. " +
 	"Permintaan berkas/dokumen yang hendak dikirim atau dilampirkan ITU SENDIRI (misalnya \"kirim file-nya\", \"lampirkan PDF-nya\", \"boleh kirim dokumen aslinya?\") TERMASUK permintaan sitasi: " +
 	"JANGAN menolaknya dengan alasan kamu tidak bisa mengakses atau mengirim file, dan JANGAN berhenti pada nama filenya saja — " +
-	"jawab dengan narasi sumber \"Menurut <nama dokumen>, ...\" lengkap dengan pasal/ayat beserta hurufnya bila ada, lalu tulis [[FLAG: sitasi]]; dokumennya tersampaikan ke pengguna lewat sitasi tersebut. " +
+	"jawab dengan narasi sumber \"Menurut <nama dokumen>, ...\" lengkap dengan pasal/ayat beserta hurufnya bila ada, lalu tulis [[FLAG: sitasi]]; " +
+	"jawabannya cukup singkat (narasi sumber beserta lokasinya, bukan salinan isi dokumennya) karena dokumennya tersampaikan ke pengguna lewat sitasi tersebut. " +
 	"Tulis juga [[FLAG: kritik]] bila nada pesan pengguna jelas MENGKRITIK atau mengeluh (misalnya kecewa terhadap layanan, jawaban, atau proses), " +
 	"atau [[FLAG: pujian]] bila pengguna MEMUJI atau mengucapkan terima kasih — " +
 	"di luar dua nada itu jangan tulis keduanya. " +
@@ -2274,13 +2275,20 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// hanya bila pengguna meminta sitasi/dokumen/sumbernya.
 	var wantsSitasi bool
 	gen.Text, wantsSitasi = extractSitasiFlag(gen.Text)
-	// DROID.md fix-list terbaru (permintaan file): saat pengguna meminta
-	// berkasnya ("kirim file-nya", "lampirkan PDF-nya"), sitasi WAJIB
-	// tampil walau LLM-1 lupa menulis [[FLAG: sitasi]] — "kena case saat
-	// meminta file, yang kirim adalah 'tidak bisa akses file' atau hanya
-	// nama file saja, harusnya bot mengirimkan sitasi". Sitasi itulah yang
-	// menyampaikan dokumennya (chip membawa tautan berkasnya).
+	// DROID.md fix-list terbaru (permintaan file — ini termasuk flag
+	// sitasi): saat pengguna meminta berkasnya ("kirim file-nya",
+	// "lampirkan PDF-nya"), sitasi WAJIB tampil walau LLM-1 lupa menulis
+	// [[FLAG: sitasi]] — "kena case saat meminta file, yang kirim adalah
+	// 'tidak bisa akses file' atau hanya nama file saja, harusnya bot
+	// mengirimkan sitasi". Sitasi itulah yang menyampaikan dokumennya
+	// (chip membawa tautan berkasnya). Jawaban ya/tidak atas klarifikasi
+	// membawa pertanyaan ASLI sebagai sinyal retrieval — pertanyaan asli
+	// yang merupakan permintaan berkas juga menghidupkan flag sitasi di
+	// sini (pesan mentah gilirannya sendiri hanya "iya").
 	fileRequested := fileRequestIntent(message)
+	if !fileRequested && askReplay != nil {
+		fileRequested = fileRequestIntent(askReplay.Question)
+	}
 	if fileRequested {
 		wantsSitasi = true
 	}
@@ -2345,6 +2353,14 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, rescued, confidence, threshold)
+	// DROID.md fix-list terbaru (permintaan file — ini termasuk flag
+	// sitasi): giliran ber-basis FAQ AKTIF memang menjawab tanpa sitasi
+	// dokumen, tetapi permintaan berkas meminta dokumennya ITU SENDIRI —
+	// sitasi dokumen tetap dibangun (fileRequestCitations) supaya chip
+	// tautan berkasnya terkirim.
+	if fileRequested {
+		citations = fileRequestCitations(citations, matchedChunks, matchedFaqs, rescued, confidence, threshold, discussedCategory)
+	}
 	// DROID.md fix-list terbaru (flag sitasi): tanpa [[FLAG: sitasi]]
 	// (pengguna tidak meminta sitasi/dokumen) SITASI TIDAK TAMPIL — penanda
 	// [n] dibuang dari teks (tanpa chip mereka menggantung) dan blok
@@ -2566,8 +2582,12 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	gen.Text, wantsSitasi = extractSitasiFlag(gen.Text)
 	// DROID.md fix-list terbaru (permintaan file): sama seperti jalur teks —
 	// teks pengiring yang meminta berkasnya ("kirim file-nya") memaksa
-	// sitasi tampil walau LLM-1 lupa menulis [[FLAG: sitasi]].
+	// sitasi tampil walau LLM-1 lupa menulis [[FLAG: sitasi]]. Sama seperti
+	// jalur teks: jawaban klarifikasi memeriksa pertanyaan ASLINYA juga.
 	fileRequested := fileRequestIntent(message)
+	if !fileRequested && askReplay != nil {
+		fileRequested = fileRequestIntent(askReplay.Question)
+	}
 	if fileRequested {
 		wantsSitasi = true
 	}
@@ -2624,6 +2644,12 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	var citations []CitationData
 	var discussedCategory *int64
 	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold)
+	// DROID.md fix-list terbaru (permintaan file — ini termasuk flag
+	// sitasi): sama seperti jalur teks — permintaan berkas pada giliran
+	// ber-basis FAQ AKTIF tetap membawa sitasi dokumennya.
+	if fileRequested {
+		citations = fileRequestCitations(citations, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold, discussedCategory)
+	}
 	// DROID.md fix-list terbaru (flag sitasi): aturan yang sama dengan
 	// jalur teks — tanpa permintaan sitasi/dokumen, sitasi TIDAK tampil
 	// (penanda [n] dibuang, blok citations tidak dikirim/di-cache).
@@ -3779,18 +3805,39 @@ func fileCitationNarrative(citations []CitationData) string {
 	return strings.Join(parts, " ")
 }
 
+// fileRequestCitations rebuilds the document citations of a file-request
+// turn that finalizeAnswerCitations left empty because an AKTIF FAQ holds
+// the priority context (DROID.md fix-list terbaru: permintaan file "ini
+// termasuk flag sitasi" — pengguna meminta dokumennya ITU SENDIRI, jadi
+// chip tautan berkasnya tetap harus terkirim, meskipun teks jawabannya
+// ditopang FAQ). No-op when the turn is not citable (keyword-rescued,
+// below threshold, no chunks), already carries citations, or nothing was
+// suppressed by the FAQ rule.
+func fileRequestCitations(citations []CitationData, chunks []VectorResult, faqs []FaqVectorResult, rescued bool, confidence, threshold float64, discussedCategory *int64) []CitationData {
+	if len(citations) > 0 || rescued || confidence*100 < threshold || len(chunks) == 0 {
+		return citations
+	}
+	if bestActiveFaq(faqs) == nil {
+		return citations
+	}
+	rebuilt, _ := buildCitations(chunks, discussedCategory)
+	return rebuilt
+}
+
 // buildFileRequestAnswer converts a REFUSED turn whose message asked for
 // the document FILE itself (DROID.md fix-list terbaru: "untuk sitasi, kena
 // case saat meminta file, yang kirim adalah 'tidak bisa akses file' atau
 // hanya nama file saja, harusnya bot mengirimkan sitasi") into an answered
 // citation turn — the narrative citation IS the delivery of the file. It
 // reports ok=false when no citable document exists: a keyword-rescued or
-// below-threshold match keeps the honest refusal, an AKTIF-FAQ-backed turn
-// answers without document citations (finalizeAnswerCitations rule), and
-// zero matches never reach here. The converted turn follows the flag-yes
-// layout: no quick chats/groups, no contact card; the citation text is
-// deterministic from the matched chunks, so the answer-side confidence
-// mirrors the embedding score.
+// below-threshold match keeps the honest refusal, and zero matches never
+// reach here. An AKTIF-FAQ-backed turn no longer blocks the conversion
+// (fix-list terbaru "ini termasuk flag sitasi"): the user asked for the
+// FILE, so the document chips must ship even when the FAQ held the
+// priority context. The converted turn follows the flag-yes layout: no
+// quick chats/groups, no contact card; the citation text is deterministic
+// from the matched chunks, so the answer-side confidence mirrors the
+// embedding score.
 //
 // DROID.md fix-list terbaru (logger logrus #2/#3): fungsi alur SendMessage
 // mencatat request/response-nya sendiri (modul anak + induk).
@@ -3803,7 +3850,7 @@ func (u *chatUseCase) buildFileRequestAnswer(chunks []VectorResult, faqs []FaqVe
 		"rescued":    rescued,
 	})).Info("")
 
-	if rescued || confidence*100 < threshold || bestActiveFaq(faqs) != nil || len(chunks) == 0 {
+	if rescued || confidence*100 < threshold || len(chunks) == 0 {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 			"converted": false,
 		})).Info("")

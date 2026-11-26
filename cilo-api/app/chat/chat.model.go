@@ -57,10 +57,10 @@ type ContactCardData struct {
 
 // CitationData is the citation chip payload.
 type CitationData struct {
-	SourceType      string  `json:"source_type"`
-	SourceID        string  `json:"source_id,omitempty"`
-	DocumentTitle   string  `json:"document_title,omitempty"`
-	DocumentVersion string  `json:"document_version,omitempty"`
+	SourceType      string `json:"source_type"`
+	SourceID        string `json:"source_id,omitempty"`
+	DocumentTitle   string `json:"document_title,omitempty"`
+	DocumentVersion string `json:"document_version,omitempty"`
 	// DocumentFileName is the complete stored file name of the cited
 	// document (DROID.md fix-list terbaru: "nama file/dokumen harus
 	// lengkap") and DocumentType its short display kind — "pdf", "pptx",
@@ -68,13 +68,13 @@ type CitationData struct {
 	// response baik pdf, pptx atau txt"). Empty for FAQ citations.
 	DocumentFileName string  `json:"document_file_name,omitempty"`
 	DocumentType     string  `json:"document_type,omitempty"`
-	PageNumber      int     `json:"page_number,omitempty"`
-	Bab             string  `json:"bab,omitempty"`
-	Pasal           string  `json:"pasal,omitempty"`
-	Title           string  `json:"title"`
-	Snippet         string  `json:"snippet"`
-	URL             string  `json:"url,omitempty"`
-	Score           float64 `json:"score"`
+	PageNumber       int     `json:"page_number,omitempty"`
+	Bab              string  `json:"bab,omitempty"`
+	Pasal            string  `json:"pasal,omitempty"`
+	Title            string  `json:"title"`
+	Snippet          string  `json:"snippet"`
+	URL              string  `json:"url,omitempty"`
+	Score            float64 `json:"score"`
 }
 
 // ChatResponse is the POST /v1/chat and POST /v1/mobile/chat payload. The
@@ -83,15 +83,15 @@ type CitationData struct {
 // `text` and `unanswered` mirror `answer`/`answered` so the payload also
 // matches the DROID.md §4 field names for the Flutter client.
 type ChatResponse struct {
-	ConversationID string           `json:"conversation_id"`
-	MessageID      string           `json:"message_id"`
-	Sender         string           `json:"sender"`
-	Answer         string           `json:"answer"`
-	Text           string           `json:"text"`
-	Answered       bool             `json:"answered"`
-	Unanswered     bool             `json:"unanswered"`
-	Source         string           `json:"source"`
-	Confidence     float64          `json:"confidence"`
+	ConversationID string  `json:"conversation_id"`
+	MessageID      string  `json:"message_id"`
+	Sender         string  `json:"sender"`
+	Answer         string  `json:"answer"`
+	Text           string  `json:"text"`
+	Answered       bool    `json:"answered"`
+	Unanswered     bool    `json:"unanswered"`
+	Source         string  `json:"source"`
+	Confidence     float64 `json:"confidence"`
 	// ConfidenceEmbedding is the retrieval-side confidence: the best
 	// cosine/hybrid similarity score of the matched context (0 when the
 	// path never ran a retrieval). ConfidenceAnswer is the generation-side
@@ -111,10 +111,10 @@ type ChatResponse struct {
 
 // cachedAnswer is the Redis-cached answer payload (TTL 600s).
 type cachedAnswer struct {
-	Answer      string           `json:"answer"`
-	Answered    bool             `json:"answered"`
-	Source      string           `json:"source"`
-	Confidence  float64          `json:"confidence"`
+	Answer     string  `json:"answer"`
+	Answered   bool    `json:"answered"`
+	Source     string  `json:"source"`
+	Confidence float64 `json:"confidence"`
 	// ConfidenceEmbedding / ConfidenceAnswer carry the split behind
 	// Confidence (DROID.md fix-list terbaru): the retrieval-side score and
 	// the LLM-1 [[CONF: x]] self-assessment. Cached together with the blend
@@ -159,13 +159,13 @@ type VectorResult struct {
 	// tampilkan di response baik pdf, pptx atau txt").
 	DocumentFileName string
 	DocumentMime     string
-	CategoryID      *int64
-	ChunkIndex      int
-	PageNumber      int
-	Bab             string
-	Pasal           string
-	Content         string
-	Score           float64
+	CategoryID       *int64
+	ChunkIndex       int
+	PageNumber       int
+	Bab              string
+	Pasal            string
+	Content          string
+	Score            float64
 }
 
 // WelcomeResponse is the GET /v1/portal/welcome and GET /v1/mobile/welcome

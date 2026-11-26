@@ -145,11 +145,56 @@ func TestBuildFileRequestAnswer(t *testing.T) {
 	if _, ok := u.buildFileRequestAnswer(chunks, nil, true, 0.72, 50, 0, 0, "test-session", "TEST"); ok {
 		t.Error("keyword-rescued tidak boleh dikonversi")
 	}
+	// DROID.md fix-list terbaru ("ini termasuk flag sitasi"): giliran
+	// ber-basis FAQ AKTIF pun tetap dikonversi — pengguna meminta
+	// dokumennya itu sendiri, chip sitasinya wajib terkirim.
 	faqBacked := []FaqVectorResult{{entity.Faq{Status: entity.FaqActive}, 0.8}}
-	if _, ok := u.buildFileRequestAnswer(chunks, faqBacked, false, 0.72, 50, 0, 0, "test-session", "TEST"); ok {
-		t.Error("giliran ber-basis FAQ AKTIF menjawab tanpa sitasi dokumen, bukan konversi")
+	if faqAnswer, ok := u.buildFileRequestAnswer(chunks, faqBacked, false, 0.72, 50, 0, 0, "test-session", "TEST"); !ok || len(faqAnswer.Citations) != 1 {
+		t.Errorf("giliran ber-basis FAQ AKTIF tetap dikonversi dengan sitasi dokumen; ok=%v sitasi=%d", ok, len(faqAnswer.Citations))
 	}
 	if _, ok := u.buildFileRequestAnswer(nil, nil, false, 0.72, 50, 0, 0, "test-session", "TEST"); ok {
 		t.Error("tanpa chunk tidak ada yang bisa disitasi")
+	}
+}
+
+// fileRequestCitations (fix-list terbaru "ini termasuk flag sitasi"):
+// sitasi dokumen yang ditekan aturan FAQ AKTIF dibangun ulang untuk
+// permintaan berkas — pengguna meminta dokumennya itu sendiri; no-op bila
+// sitasi sudah ada, rescued, di bawah threshold, tanpa chunk, atau memang
+// tidak ada FAQ AKTIF yang menekannya.
+func TestFileRequestCitations(t *testing.T) {
+	chunks := []VectorResult{
+		{
+			ID:            nextTestID(),
+			DocumentID:    nextTestID(),
+			DocumentTitle: "SOP Cuti Karyawan 2026",
+			PageNumber:    5,
+			Bab:           "Bab II",
+			Pasal:         "Pasal 7 ayat (1)",
+			Content:       "Cuti tahunan paling sedikit 12 hari kerja.",
+			Score:         0.72,
+		},
+	}
+	faqBacked := []FaqVectorResult{{entity.Faq{Status: entity.FaqActive}, 0.8}}
+
+	rebuilt := fileRequestCitations(nil, chunks, faqBacked, false, 0.72, 50, nil)
+	if len(rebuilt) != 1 || rebuilt[0].DocumentTitle != "SOP Cuti Karyawan 2026" {
+		t.Fatalf("sitasi tertekan FAQ harus dibangun ulang untuk permintaan file, got %+v", rebuilt)
+	}
+
+	if got := fileRequestCitations(rebuilt, chunks, faqBacked, false, 0.72, 50, nil); len(got) != 1 {
+		t.Errorf("situsi sudah ada → tidak diubah, got %d", len(got))
+	}
+	if got := fileRequestCitations(nil, chunks, faqBacked, true, 0.72, 50, nil); len(got) != 0 {
+		t.Errorf("rescued → tetap kosong, got %d", len(got))
+	}
+	if got := fileRequestCitations(nil, chunks, faqBacked, false, 0.2, 50, nil); len(got) != 0 {
+		t.Errorf("di bawah threshold → tetap kosong, got %d", len(got))
+	}
+	if got := fileRequestCitations(nil, chunks, nil, false, 0.72, 50, nil); len(got) != 0 {
+		t.Errorf("tanpa FAQ AKTIF tidak ada penekanan yang perlu dikoreksi, got %d", len(got))
+	}
+	if got := fileRequestCitations(nil, nil, faqBacked, false, 0.72, 50, nil); len(got) != 0 {
+		t.Errorf("tanpa chunk tidak ada yang bisa dibangun, got %d", len(got))
 	}
 }
