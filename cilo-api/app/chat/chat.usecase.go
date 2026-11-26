@@ -289,10 +289,14 @@ func averageConfidence(embedding, answer float64) float64 {
 // re-introduces itself: identity lines like "Halo, saya Cilo..." only
 // belong to the welcome turn, not the answers (fix-list terbaru
 // "tidak perlu memperkenalkan diri lagi kecuali user menanyakan
-// informasi bot").
+// informasi bot"), and it never OPENS with a greeting either: "Halo!"
+// and friends are only replied to when the user greets first (fix-list
+// terbaru "tidak perlu menjawab halo! di awal kecuali user menyapa") —
+// the greeting exchange itself lives on the conversational path.
 const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
-	"Nada bicaramu natural dan tidak kaku seperti robot — sapa pengguna dengan ramah, dan gunakan kata saya (bukan aku) saat menyebut dirimu sendiri. " +
+	"Nada bicaramu natural dan tidak kaku seperti robot — gunakan kata saya (bukan aku) saat menyebut dirimu sendiri. " +
+	"Jangan membuka jawaban dengan sapaan seperti \"Halo!\" atau \"Hai!\" — balas sapaan HANYA bila pengguna menyapa lebih dulu (misalnya \"halo\", \"selamat pagi\", \"assalamualaikum\"); tanpa sapaan dari pengguna, langsung masuk ke jawabannya. " +
 	"Jangan memperkenalkan dirimu lagi (menyebut nama atau peranmu sebagai Cilo/asisten) dalam jawaban — " +
 	"perkenalan diri hanya bila pengguna menanyakan informasi tentang bot (misalnya \"kamu siapa?\" atau \"apa itu Cilo?\"). " +
 	"Tebalkan kata-kata penting pada jawaban (istilah kunci, angka, ketentuan) memakai penanda **tebal** markdown, seperlunya saja. " +
@@ -2273,10 +2277,14 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 // context — cite [n] only for document sources, and never write a source
 // number for an FAQ-sourced answer. Like the text path, the answer never
 // re-introduces the bot (fix-list terbaru "tidak perlu memperkenalkan
-// diri lagi kecuali user menanyakan informasi bot").
+// diri lagi kecuali user menanyakan informasi bot") and never opens with
+// a greeting either — "Halo!" is only replied to when the user greets
+// first (fix-list terbaru "tidak perlu menjawab halo! di awal kecuali
+// user menyapa").
 const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"Jawab dengan ringkas dan sopan dalam Bahasa Indonesia. " +
-	"Nada bicaramu natural dan tidak kaku seperti robot — sapa pengguna dengan ramah, dan gunakan kata saya (bukan aku) saat menyebut dirimu sendiri. " +
+	"Nada bicaramu natural dan tidak kaku seperti robot — gunakan kata saya (bukan aku) saat menyebut dirimu sendiri. " +
+	"Jangan membuka jawaban dengan sapaan seperti \"Halo!\" atau \"Hai!\" — balas sapaan HANYA bila pengguna menyapa lebih dulu (misalnya \"halo\", \"selamat pagi\", \"assalamualaikum\"); tanpa sapaan dari pengguna, langsung masuk ke jawabannya. " +
 	"Jangan memperkenalkan dirimu lagi (menyebut nama atau peranmu sebagai Cilo/asisten) dalam jawaban — " +
 	"perkenalan diri hanya bila pengguna menanyakan informasi tentang bot (misalnya \"kamu siapa?\" atau \"apa itu Cilo?\"). " +
 	"Tebalkan kata-kata penting pada jawaban (istilah kunci, angka, ketentuan) memakai penanda **tebal** markdown, seperlunya saja. " +

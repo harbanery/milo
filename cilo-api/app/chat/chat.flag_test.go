@@ -299,6 +299,16 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		if !strings.Contains(instruction, "memperkenalkan dirimu lagi") {
 			t.Errorf("%s: instruksi harus melarang perkenalan diri ulang kecuali user menanyakan informasi bot", name)
 		}
+		// DROID.md fix-list terbaru: "tidak perlu menjawab halo! di awal
+		// kecuali user menyapa" — jawaban tidak membuka dengan sapaan;
+		// sapaan hanya dibalas bila pengguna menyapa lebih dulu (jalur
+		// basa-basi yang menangani pertukaran sapaan).
+		if !strings.Contains(instruction, "Jangan membuka jawaban dengan sapaan") || !strings.Contains(instruction, "menyapa lebih dulu") {
+			t.Errorf("%s: instruksi harus melarang sapaan pembuka kecuali pengguna menyapa lebih dulu", name)
+		}
+		if strings.Contains(instruction, "sapa pengguna dengan ramah") {
+			t.Errorf("%s: instruksi tidak boleh lagi menyuruh menyapa pengguna di awal jawaban", name)
+		}
 		if !strings.Contains(instruction, "[[FLAG: yes]]") || !strings.Contains(instruction, "[[FLAG: no]]") {
 			t.Errorf("%s: instruksi harus memuat flag terjawab [[FLAG: yes|no]]", name)
 		}
