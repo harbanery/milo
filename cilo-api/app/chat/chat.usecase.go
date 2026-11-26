@@ -987,17 +987,38 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	// DROID.md flowchart step A.2: an exact active shortcut command ("/xxx")
 	// is answered instantly with the quick-chat template (bypasses cache and
 	// RAG) and increments usage_count. Shortcut commands are text-only.
+	// DROID.md fix-list terbaru ("untuk menjawab salah satu quick chat di
+	// chat, maka ambil dulu dari field message. jika tidak ada baru dari
+	// generate answer ... (!IMPORTANT)"): a shortcut whose message template
+	// is empty cannot answer instantly — it falls through to the
+	// generate-answer path below instead of shipping an empty bubble.
 	if image == nil && strings.HasPrefix(message, "/") {
 		quickChat, err := u.Repo.FindActiveQuickChatByShortcut(message)
 		if err == nil {
-			return u.replyShortcut(c, sessionID, module, conversation, userMessage, quickChat)
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			if quickChatTemplateReply(quickChat) {
+				return u.replyShortcut(c, sessionID, module, conversation, userMessage, quickChat)
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 				"warning": "gagal mencocokkan pintasan, diproses sebagai pesan biasa",
 				"error":   err.Error(),
 			})).Warn("")
 		}
+	}
+
+	// DROID.md fix-list terbaru ("untuk menjawab salah satu quick chat di
+	// chat, maka ambil dulu dari field message. jika tidak ada baru dari
+	// generate answer dan pastikan berkaitan (!IMPORTANT)"): a PICKED quick
+	// chat is answered from its stored message field FIRST — the
+	// portal/mobile chips send the quick chat's TITLE (item 3) and typed
+	// text may equal the message question, so the linkage match above
+	// already identified it. The admin-authored template ships instantly
+	// (usage_count up), exactly like the "/shortcut" command. A quick chat
+	// with an empty message falls through to generate answer: the
+	// title/question runs the RAG pipeline, where the guardrail plus the
+	// flag yes/no machinery keeps the answer related to what was asked.
+	if image == nil && quickChatTemplateReply(matchedQuickChat) {
+		return u.replyShortcut(c, sessionID, module, conversation, userMessage, matchedQuickChat)
 	}
 
 	// DROID.md conversations item 1: a message equal to a quick-chat
@@ -1262,6 +1283,16 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 
 // replyShortcut serves the instant template reply of a quick-chat shortcut
 // (DROID.md flowchart step A.2) and increments usage_count.
+// quickChatTemplateReply decides whether a matched quick chat is answered
+// instantly from its stored message field (DROID.md fix-list terbaru:
+// "untuk menjawab salah satu quick chat di chat, maka ambil dulu dari
+// field message. jika tidak ada baru dari generate answer dan pastikan
+// berkaitan (!IMPORTANT)") — the template must be non-empty; a blank one
+// takes the generate-answer path so the reply is never an empty bubble.
+func quickChatTemplateReply(quickChat *entity.QuickChat) bool {
+	return quickChat != nil && strings.TrimSpace(quickChat.Message) != ""
+}
+
 func (u *chatUseCase) replyShortcut(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, quickChat *entity.QuickChat) error {
 	// DROID.md fix-list terbaru (logger logrus #2): setiap fungsi alur
 	// SendMessage mencatat request/response-nya sendiri; modul anak
