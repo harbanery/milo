@@ -71,10 +71,19 @@ type CitationData struct {
 	PageNumber       int     `json:"page_number,omitempty"`
 	Bab              string  `json:"bab,omitempty"`
 	Pasal            string  `json:"pasal,omitempty"`
-	Title            string  `json:"title"`
-	Snippet          string  `json:"snippet"`
-	URL              string  `json:"url,omitempty"`
-	Score            float64 `json:"score"`
+	// Location is the combined one-line position of the cited source —
+	// the page number leads as a "Hal. N" prefix, the bab follows, and the
+	// pasal label(s) (ayat+huruf already folded in by the chunker and the
+	// snippet re-stamping) flow after it (DROID.md fix-list terbaru
+	// !IMPORTANT: "takeout halaman (page_number), bab, pasal, ayat beserta
+	// huruf & menggabungkan jadi satu (namanya location)"), ready for the
+	// file-request replies — e.g. "Hal. 2 Pasal 1 ayat (3) huruf a dan b,
+	// Pasal 2 ayat (2) huruf a dan ayat (3) huruf a".
+	Location string  `json:"location,omitempty"`
+	Title    string  `json:"title"`
+	Snippet  string  `json:"snippet"`
+	URL      string  `json:"url,omitempty"`
+	Score    float64 `json:"score"`
 }
 
 // ChatResponse is the POST /v1/chat and POST /v1/mobile/chat payload. The

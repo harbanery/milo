@@ -404,6 +404,10 @@
             "type": "string",
             "description": "Label pasal menggabungkan ayat/huruf yang dicakup kutipan — satu atau beberapa (mis. 'Pasal 4 ayat (1) dan (2)', 'Pasal 7 ayat (1) huruf a dan b')."
           },
+          "location": {
+            "type": "string",
+            "description": "Lokasi lengkap digabung jadi satu: halaman memimpin sebagai prefiks 'Hal. N', lalu bab dan pasal (mis. 'Hal. 3 BAB II Pasal 4 ayat (1) dan (2)'). Pada balasan permintaan file, sitasi dokumen yang sama digabung menjadi satu chip dan location memuat semua posisi yang disitasi (mis. 'Hal. 2 Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a dan ayat (3) huruf a')."
+          },
           "title": {
             "type": "string",
             "description": "Label chip sitasi."
@@ -1163,6 +1167,7 @@
                             "page_number": 3,
                             "bab": "BAB II",
                             "pasal": "Pasal 4 ayat (1) dan (2)",
+                            "location": "Hal. 3 BAB II Pasal 4 ayat (1) dan (2)",
                             "title": "SOP Cuti Karyawan 2026",
                             "snippet": "(1) Sisa cuti tahunan karyawan dapat dilihat pada portal HCIS ...\n(2) Cuti tahunan yang tidak terpakai hangus pada akhir tahun berjalan.",
                             "url": "https://minio.kci.local/c-office/documents/sop-cuti-2026.pdf?X-Amz-Signature=abcdef0123456789",
@@ -1730,6 +1735,7 @@
                             "page_number": 6,
                             "bab": "BAB III",
                             "pasal": "Pasal 7 ayat (1) huruf a dan b",
+                            "location": "Hal. 6 BAB III Pasal 7 ayat (1) huruf a dan b",
                             "title": "SOP Cuti Karyawan 2026",
                             "snippet": "(1) Pegawai mengajukan cuti melahirkan dengan mengisi formulir HCIS ...\na. Melampirkan surat keterangan dokter ...\nb. Diajukan paling lambat 30 hari sebelum tanggal cuti ...",
                             "url": "https://minio.kci.local/c-office/documents/sop-cuti-2026.pdf?X-Amz-Signature=abcdef0123456789",

@@ -837,10 +837,18 @@ func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string
 		enrichCitationFromDocument(&data, citation.ChunkID, documentRefs)
 		citations = append(citations, data)
 	}
+	// DROID.md fix-list terbaru (!IMPORTANT: location gabungan): baris
+	// sitasi yang satu dokumennya digabung menjadi SATU chip — location
+	// memuat semua posisi yang pernah disitasi pesan sebelumnya ("Pasal 1
+	// ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a dan ayat (3) huruf
+	// a, ...") lengkap dengan bab dan halaman — karena pengguna meminta
+	// BERKASNYA, balasan menunjukkan semua tempat membacanya. Narasi teks
+	// dibangun SETELAH penggabungan, jadi remap nomor sitasi tidak
+	// diperlukan.
+	citations, _ = mergeCitationsByDocument(citations)
 	// DROID.md fix-list minio (bucket private): URL sitasi di-presign segar
 	// per respons seperti setiap jalur baca lainnya.
 	citations = u.presignCitations(c.Context(), citations, sessionID, module)
-
 	text := fileCitationNarrative(citations)
 	answer := cachedAnswer{
 		Answer:   text,
@@ -2582,6 +2590,13 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// tautan berkasnya terkirim.
 	if fileRequested {
 		citations = fileRequestCitations(citations, matchedChunks, matchedFaqs, rescued, confidence, threshold, discussedCategory)
+		// DROID.md fix-list terbaru (!IMPORTANT: location gabungan — "jadi
+		// dokumen yang sama digabung saja atau tidak bisa lebih dari 1
+		// karena halaman, bab, pasal, ayat, huruf sudah digabung jadi
+		// satu"): giliran permintaan berkas menggabungkan sitasi satu
+		// dokumen menjadi SATU chip, dan marker [n] teks direnumber lewat
+		// remap posisi ("[1, 2]" satu dokumen menjadi "[1]").
+		gen.Text, citations = mergeFileRequestCitations(gen.Text, citations)
 	}
 	// DROID.md fix-list terbaru (flag sitasi): tanpa [[FLAG: sitasi]]
 	// (pengguna tidak meminta sitasi/dokumen) SITASI TIDAK TAMPIL — penanda
@@ -2880,6 +2895,10 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// ber-basis FAQ AKTIF tetap membawa sitasi dokumennya.
 	if fileRequested {
 		citations = fileRequestCitations(citations, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold, discussedCategory)
+		// DROID.md fix-list terbaru (!IMPORTANT: location gabungan): sama
+		// seperti jalur teks — sitasi satu dokumen digabung menjadi SATU
+		// chip, marker [n] teks direnumber lewat remap posisi.
+		gen.Text, citations = mergeFileRequestCitations(gen.Text, citations)
 	}
 	// DROID.md fix-list terbaru (flag sitasi): aturan yang sama dengan
 	// jalur teks — tanpa permintaan sitasi/dokumen, sitasi TIDAK tampil
@@ -3907,11 +3926,15 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 	// hint takes the quick-chat CATEGORY/GROUP data, not the flat quick
 	// chats (fix-list: "data yang diambil quick chat category/group bukan
 	// quick chat") — clients render the chips from the reply itself.
+	// Bug fix-list terbaru ("mengirimkan 2 tipe quick_chat_group"): the
+	// groups ride on ONE carrier only — the dedicated quick_chat_groups
+	// bubble appended below; the hint text bubble stays plain text (no
+	// duplicate groups payload attached to it).
 	groups := u.loadQuickChatGroups(sessionID, module)
 	chatHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 	bubbles := []Bubble{
 		{Type: BubbleText, Text: apology},
-		{Type: BubbleText, Text: chatHint, QuickChatGroups: groups},
+		{Type: BubbleText, Text: chatHint},
 	}
 	// Two-level quick chat (item 9): categories first, chats on click.
 	if len(groups) > 0 {
@@ -4032,14 +4055,199 @@ func (u *chatUseCase) buildSpuriousRefusalAsk(question string, embeddingConfiden
 // DISCUSSED category's contact when it carries one, otherwise the default
 // contact category); citations are dropped, and feedback will not be
 // offered.
+// citationLocationLine builds the combined one-line position of a citation
+// (DROID.md fix-list terbaru !IMPORTANT: "takeout halaman (page_number),
+// bab, pasal, ayat beserta huruf & menggabungkan jadi satu (namanya
+// location)"): the page number leads as a "Hal. N" prefix, the bab (when
+// present) flows after it, and every pasal label (ayat+huruf already
+// folded in) follows — the lead joins the FIRST pasal with a space and
+// later pasals are comma-separated, exactly the DROID.md example shape:
+// "Hal. 2 Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a dan
+// ayat (3) huruf a". Duplicate fragments (case-insensitive) and empty
+// parts collapse; several pages read as "Hal. 2 dan 6".
+func citationLocationLine(babs []string, pasals []string, pages []int) string {
+	lead := []string{}
+	distinctPages := []int{}
+	seenPages := map[int]bool{}
+	for _, page := range pages {
+		if page > 0 && !seenPages[page] {
+			seenPages[page] = true
+			distinctPages = append(distinctPages, page)
+		}
+	}
+	if len(distinctPages) > 0 {
+		labels := make([]string, 0, len(distinctPages))
+		for _, page := range distinctPages {
+			labels = append(labels, strconv.Itoa(page))
+		}
+		lead = append(lead, "Hal. "+joinIndonesianList(labels))
+	}
+	if babs := distinctTrimmed(babs); len(babs) > 0 {
+		lead = append(lead, strings.Join(babs, ", "))
+	}
+	pasalLabels := distinctTrimmed(pasals)
+	if len(lead) == 0 {
+		return strings.Join(pasalLabels, ", ")
+	}
+	if len(pasalLabels) == 0 {
+		return strings.Join(lead, " ")
+	}
+	return strings.Join(lead, " ") + " " + strings.Join(pasalLabels, ", ")
+}
+
+// joinIndonesianList joins list items the Indonesian way: "a dan b" for
+// two items, "a, b, dan c" from three on.
+func joinIndonesianList(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " dan " + items[1]
+	default:
+		return strings.Join(items[:len(items)-1], ", ") + ", dan " + items[len(items)-1]
+	}
+}
+
+// distinctTrimmed keeps the first occurrence of every non-empty trimmed
+// value, preserving order.
+func distinctTrimmed(values []string) []string {
+	distinct := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		key := strings.ToLower(value)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		distinct = append(distinct, value)
+	}
+	return distinct
+}
+
+// mergeCitationsByDocument folds the same-document chips of a file-request
+// reply into ONE chip per document (DROID.md fix-list terbaru !IMPORTANT:
+// "takeout halaman (page_number), bab, pasal, ayat beserta huruf &
+// menggabungkan jadi satu ... karena untuk keperluan file request/meminta
+// file dari user (jadi dokumen yang sama digabung saja atau tidak bisa
+// lebih dari 1 karena halaman, bab, pasal, ayat, huruf sudah digabung jadi
+// satu)"): the user asked for the FILE, so the merged chip's location lists
+// every legal position the previous answer cited — "Pasal 1 ayat (3) huruf
+// a dan b, Pasal 2 ayat (2) huruf a dan ayat (3) huruf a, ..." — one key
+// and value to point the user at inside the document. The combined
+// pasal/bab lists fold back into the persisted columns (the pasal column
+// is varchar(255), so the join is capped) so a later history replay
+// rebuilds the same combined location. It also returns the old→new display
+// position remap the marker renumbering of a merged reply needs. Only the
+// deterministic file-request paths may merge: a normal RAG answer's [n]
+// markers map to the per-paragraph chips (renumberCitationMarkers), so
+// those keep their one-chip-per-paragraph split.
+func mergeCitationsByDocument(citations []CitationData) ([]CitationData, map[int]int) {
+	remap := map[int]int{}
+	if len(citations) < 2 {
+		for index := range citations {
+			remap[index+1] = index + 1
+		}
+		if len(citations) == 1 && citations[0].Location == "" {
+			citations[0].Location = citationLocationLine([]string{citations[0].Bab}, []string{citations[0].Pasal}, []int{citations[0].PageNumber})
+		}
+		return citations, remap
+	}
+	type mergedCitation struct {
+		base   CitationData
+		babs   []string
+		pasals []string
+		pages  []int
+		rows   int
+	}
+	groups := []*mergedCitation{}
+	index := map[string]*mergedCitation{}
+	ordinal := map[*mergedCitation]int{} // group -> display position - 1
+	untitled := 0
+	for _, citation := range citations {
+		key := strings.ToLower(strings.TrimSpace(citation.DocumentTitle))
+		if key == "" {
+			// Untitled chips cannot be grouped — keep them verbatim.
+			key = "\x00" + strconv.Itoa(untitled)
+			untitled++
+		}
+		group, seen := index[key]
+		if !seen {
+			group = &mergedCitation{base: citation}
+			index[key] = group
+			ordinal[group] = len(groups)
+			groups = append(groups, group)
+		}
+		group.babs = append(group.babs, citation.Bab)
+		group.pasals = append(group.pasals, citation.Pasal)
+		group.pages = append(group.pages, citation.PageNumber)
+		group.rows++
+		if citation.Score > group.base.Score {
+			group.base.Score = citation.Score
+		}
+	}
+	merged := make([]CitationData, 0, len(groups))
+	for _, group := range groups {
+		chip := group.base
+		// A single row keeps the built chip (its location is already set by
+		// buildCitations/citationToData); from TWO rows on the document's
+		// positions merge — a document without bab/pasal labels (e.g. a
+		// circular letter) counts its cited PAGES, not its pasal labels.
+		if group.rows < 2 {
+			if chip.Location == "" { // safety net for hand-built chips
+				chip.Location = citationLocationLine(group.babs, group.pasals, group.pages)
+			}
+			merged = append(merged, chip)
+			continue
+		}
+		chip.Location = citationLocationLine(group.babs, group.pasals, group.pages)
+		chip.Bab = helper.Truncate(strings.Join(distinctTrimmed(group.babs), ", "), 255)
+		chip.Pasal = helper.Truncate(strings.Join(distinctTrimmed(group.pasals), ", "), 255)
+		merged = append(merged, chip)
+	}
+	// Every group ships exactly one chip, so the group ordinal IS the new
+	// display position — remap every old row to its group's chip.
+	untitled = 0
+	for position, citation := range citations {
+		key := strings.ToLower(strings.TrimSpace(citation.DocumentTitle))
+		if key == "" {
+			key = "\x00" + strconv.Itoa(untitled)
+			untitled++
+		}
+		remap[position+1] = ordinal[index[key]] + 1
+	}
+	return merged, remap
+}
+
+// mergeFileRequestCitations merges a file-request reply's same-document
+// chips (mergeCitationsByDocument) and renumbers the answer text's [n]
+// markers through the returned remap: after finalizeAnswerCitations the
+// markers hold DISPLAY numbers, so the merge's old→new positions feed
+// renumberCitationMarkers as the sourceMap — "[1, 2]" citing one document
+// twice folds into "[1]". A narrative without markers ("Menurut ...") is
+// untouched, and an already-merged list comes back as-is.
+func mergeFileRequestCitations(text string, citations []CitationData) (string, []CitationData) {
+	merged, remap := mergeCitationsByDocument(citations)
+	if len(merged) == len(citations) {
+		return text, citations
+	}
+	return renumberCitationMarkers(text, remap, len(citations)), merged
+}
+
 // fileCitationNarrative builds the reply text of a converted file-request
 // turn (DROID.md fix-list terbaru: "saat meminta file ... harusnya bot
 // mengirimkan sitasi"): the narrative source citation "Menurut <nama
 // dokumen>, <lokasi>" per document — the file itself is delivered through
 // the citation chips' links. The title keeps the full document name minus
 // the file type (stripNarrativeFileExtensions, same rule as the LLM-1
-// narrative), and the location carries bab/pasal (ayat+huruf already
-// folded in by the chunker) with the page number as fallback.
+// narrative), and the location prefers the combined one-line key
+// (citation.Location, fix-list terbaru !IMPORTANT), falling back to the
+// bab/pasal pair with the page number as last resort.
 func fileCitationNarrative(citations []CitationData) string {
 	parts := make([]string, 0, len(citations))
 	for _, citation := range citations {
@@ -4048,14 +4256,18 @@ func fileCitationNarrative(citations []CitationData) string {
 			continue
 		}
 		var location []string
-		if citation.Bab != "" {
-			location = append(location, citation.Bab)
-		}
-		if citation.Pasal != "" {
-			location = append(location, citation.Pasal)
-		}
-		if len(location) == 0 && citation.PageNumber > 0 {
-			location = append(location, fmt.Sprintf("halaman %d", citation.PageNumber))
+		if citation.Location != "" {
+			location = append(location, citation.Location)
+		} else {
+			if citation.Bab != "" {
+				location = append(location, citation.Bab)
+			}
+			if citation.Pasal != "" {
+				location = append(location, citation.Pasal)
+			}
+			if len(location) == 0 && citation.PageNumber > 0 {
+				location = append(location, fmt.Sprintf("halaman %d", citation.PageNumber))
+			}
 		}
 		if len(location) > 0 {
 			parts = append(parts, fmt.Sprintf("Menurut **%s**, %s.", title, strings.Join(location, ", ")))
@@ -4125,6 +4337,12 @@ func (u *chatUseCase) buildFileRequestAnswer(chunks []VectorResult, faqs []FaqVe
 		})).Info("")
 		return cachedAnswer{}, false
 	}
+	// DROID.md fix-list terbaru (!IMPORTANT: location gabungan): giliran
+	// permintaan berkas menggabungkan sitasi satu dokumen menjadi SATU chip
+	// yang location-nya memuat semua posisi yang disitasi — teks jawaban
+	// ini deterministik (tanpa marker [n] milik LLM-1), jadi penggabungan
+	// tidak menggeser penomoran sitasi.
+	citations, _ = mergeCitationsByDocument(citations)
 
 	text := fileCitationNarrative(citations)
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
@@ -4173,10 +4391,13 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 	// ever leaves the API — mobile cannot translate it); the hint takes the
 	// quick-chat CATEGORY/GROUP data, not the flat quick chats (fix-list:
 	// "data yang diambil quick chat category/group bukan quick chat").
+	// Bug fix-list terbaru ("mengirimkan 2 tipe quick_chat_group"): the
+	// groups ride on the dedicated quick_chat_groups bubble below — the
+	// hint bubble itself stays plain text.
 	groups := u.loadQuickChatGroups(sessionID, module)
 	chatHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 	bubbles := textBubbles(refusalText)
-	bubbles = append(bubbles, Bubble{Type: BubbleText, Text: chatHint, QuickChatGroups: groups})
+	bubbles = append(bubbles, Bubble{Type: BubbleText, Text: chatHint})
 	if len(groups) > 0 {
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
@@ -4458,10 +4679,14 @@ func buildCitations(chunks []VectorResult, anchorCategory *int64) ([]CitationDat
 			PageNumber:       group.first.PageNumber,
 			Bab:              bab,
 			Pasal:            pasal,
-			Title:            group.first.DocumentTitle,
-			Snippet:          snippet,
-			URL:              group.first.DocumentURL,
-			Score:            group.score,
+			// DROID.md fix-list terbaru (!IMPORTANT: location gabungan):
+			// page_number, bab, and pasal (ayat+huruf already inside the
+			// label) merged into ONE value for the file-request replies.
+			Location: citationLocationLine([]string{bab}, []string{pasal}, []int{group.first.PageNumber}),
+			Title:    group.first.DocumentTitle,
+			Snippet:  snippet,
+			URL:      group.first.DocumentURL,
+			Score:    group.score,
 		})
 	}
 	return citations, sourceMap
@@ -5611,6 +5836,11 @@ func enrichCitationFromDocument(data *CitationData, chunkID *int64, refs map[int
 }
 
 // citationToData maps a stored citation row back to the client payload.
+// The combined location key (DROID.md fix-list terbaru !IMPORTANT) is
+// rebuilt from the frozen bab/pasal/page columns: a plain row yields its
+// own one-line position, and a merged file-request row (whose pasal column
+// holds the joined "Pasal 1 ..., Pasal 2 ..." list) yields the same
+// combined value the live reply sent.
 func citationToData(citation entity.MessageCitation) CitationData {
 	data := CitationData{
 		DocumentTitle:   citation.DocumentTitle,
@@ -5618,6 +5848,7 @@ func citationToData(citation entity.MessageCitation) CitationData {
 		PageNumber:      citation.PageNumber,
 		Bab:             citation.Bab,
 		Pasal:           citation.Pasal,
+		Location:        citationLocationLine([]string{citation.Bab}, []string{citation.Pasal}, []int{citation.PageNumber}),
 		Title:           citation.DocumentTitle,
 		Snippet:         citation.Snippet,
 	}
@@ -5638,7 +5869,7 @@ func citationToData(citation entity.MessageCitation) CitationData {
 // history replay matches the live chat layout. For an unanswered reply
 // (template fallback, error copy, or LLM-flagged refusal) the full layout is
 // rebuilt (DROID.md item 1): every paragraph of the stored AI/template text,
-// the quick-chat hint (labels as inline links), the quick-chat block, then
+// the quick-chat hint, the quick-chat block, then
 // the contact bubble carrying the contact card (item 10 — history detail
 // shows the same contact card as live chat).
 func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []CitationData, conversationID int64, sessionID string, module string) []Bubble {
@@ -5674,7 +5905,10 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		// hint (server-side {quick_chats}/{quick_chat_groups} substitution)
 		// like the live reply — no placeholder ever leaves the API — with
 		// the quick-chat CATEGORY/GROUP data (fix-list: "data yang diambil
-		// quick chat category/group bukan quick chat").
+		// quick chat category/group bukan quick chat"). Bug fix-list terbaru
+		// ("mengirimkan 2 tipe quick_chat_group"): the groups ride on the
+		// dedicated quick_chat_groups bubble only — the hint bubble is
+		// plain text.
 		groups := u.loadQuickChatGroups(sessionID, module)
 		replayedHint := renderQuickChatHint(fallbackQuickChatHint, quickChats, groups)
 
@@ -5685,8 +5919,8 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: part})
 			}
 			// The stored hint paragraph was rendered with live labels;
-			// replay the live hint bubble (labels as inline links) instead.
-			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: replayedHint, QuickChatGroups: groups})
+			// replay the live rendered hint bubble instead.
+			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: replayedHint})
 		case hasChatHint:
 			// LEGACY LLM-flagged refusal (stored before the "flag no =>
 			// contact card" fix-list): no contact part was stored, so none
@@ -5695,7 +5929,7 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 			for _, part := range parts[:len(parts)-1] {
 				bubbles = append(bubbles, Bubble{Type: BubbleText, Text: part})
 			}
-			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: replayedHint, QuickChatGroups: groups})
+			bubbles = append(bubbles, Bubble{Type: BubbleText, Text: replayedHint})
 		default:
 			// Legacy/unknown shape: replay every paragraph as plain text.
 			if len(parts) == 0 {

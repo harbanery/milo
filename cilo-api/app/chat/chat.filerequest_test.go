@@ -128,8 +128,14 @@ func TestBuildFileRequestAnswer(t *testing.T) {
 	if len(answer.Citations) != 1 || answer.Citations[0].DocumentTitle != "SOP Cuti Karyawan 2026" {
 		t.Errorf("jawaban sitasi harus membawa sitasi dokumennya, got %+v", answer.Citations)
 	}
-	if !strings.Contains(answer.Answer, "Menurut **SOP Cuti Karyawan 2026**, Bab II, Pasal 7 ayat (1).") {
+	// DROID.md fix-list terbaru (!IMPORTANT: location gabungan): teks
+	// narasi memakai key location — halaman memimpin sebagai prefiks
+	// "Hal. N", lalu bab dan pasal: "Hal. 5 Bab II Pasal 7 ayat (1)".
+	if !strings.Contains(answer.Answer, "Menurut **SOP Cuti Karyawan 2026**, Hal. 5 Bab II Pasal 7 ayat (1).") {
 		t.Errorf("teks jawaban harus narasi sumber, got %q", answer.Answer)
+	}
+	if answer.Citations[0].Location != "Hal. 5 Bab II Pasal 7 ayat (1)" {
+		t.Errorf("location sitasi gabungan salah, got %q", answer.Citations[0].Location)
 	}
 	if answer.ContactCard != nil {
 		t.Error("jawaban sitasi tidak membawa kartu kontak")
@@ -196,5 +202,159 @@ func TestFileRequestCitations(t *testing.T) {
 	}
 	if got := fileRequestCitations(nil, nil, faqBacked, false, 0.72, 50, nil); len(got) != 0 {
 		t.Errorf("tanpa chunk tidak ada yang bisa dibangun, got %d", len(got))
+	}
+}
+
+// citationLocationLine (DROID.md fix-list terbaru !IMPORTANT: "takeout
+// halaman (page_number), bab, pasal, ayat beserta huruf & menggabungkan
+// jadi satu (namanya location)"): bab, setiap label pasal (ayat+huruf
+// sudah di dalamnya), dan halaman digabung menjadi SATU nilai — duplikat
+// dan bagian kosong dihilangkan, beberapa halaman dibaca "halaman 2 dan
+// 4".
+func TestCitationLocationLine(t *testing.T) {
+	cases := []struct {
+		name   string
+		babs   []string
+		pasals []string
+		pages  []int
+		want   string
+	}{
+		{
+			name:   "halaman bab pasal",
+			babs:   []string{"Bab II"},
+			pasals: []string{"Pasal 7 ayat (1) huruf a"},
+			pages:  []int{5},
+			want:   "Hal. 5 Bab II Pasal 7 ayat (1) huruf a",
+		},
+		{
+			name:   "pasal ganda satu dokumen (contoh DROID.md)",
+			pasals: []string{"Pasal 1 ayat (3) huruf a dan b", "Pasal 2 ayat (2) huruf a dan ayat (3) huruf a"},
+			pages:  []int{2},
+			want:   "Hal. 2 Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a dan ayat (3) huruf a",
+		},
+		{
+			name:   "duplikat dan halaman nol runtuh",
+			babs:   []string{"Bab II", "Bab II", ""},
+			pasals: []string{"Pasal 2", "Pasal 2", ""},
+			pages:  []int{2, 2, 4, 0},
+			want:   "Hal. 2 dan 4 Bab II Pasal 2",
+		},
+		{
+			name:  "tiga halaman",
+			pages: []int{2, 4, 7},
+			want:  "Hal. 2, 4, dan 7",
+		},
+		{
+			name:   "tanpa halaman hanya pasal",
+			pasals: []string{"Pasal 1", "Pasal 2"},
+			want:   "Pasal 1, Pasal 2",
+		},
+		{
+			name: "kosong",
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := citationLocationLine(tc.babs, tc.pasals, tc.pages); got != tc.want {
+				t.Errorf("citationLocationLine = %q, ingin %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// mergeCitationsByDocument (DROID.md fix-list terbaru !IMPORTANT: "jadi
+// dokumen yang sama digabung saja atau tidak bisa lebih dari 1 karena
+// halaman, bab, pasal, ayat, huruf sudah digabung jadi satu"): baris sitasi
+// satu dokumen menjadi SATU chip dengan location gabungan semua posisinya;
+// dokumen lain tetap terpisah; remap memetakan posisi lama ke posisi chip
+// gabungannya.
+func TestMergeCitationsByDocument(t *testing.T) {
+	citations := []CitationData{
+		{DocumentTitle: "Perdir 018", PageNumber: 3, Bab: "Bab II", Pasal: "Pasal 1 ayat (3) huruf a dan b", Score: 0.7},
+		{DocumentTitle: "Perdir 018", PageNumber: 6, Bab: "Bab II", Pasal: "Pasal 2 ayat (2) huruf a", Score: 0.8},
+		{DocumentTitle: "Panduan CTOD", PageNumber: 1, Score: 0.6},
+	}
+
+	merged, remap := mergeCitationsByDocument(citations)
+
+	if len(merged) != 2 {
+		t.Fatalf("dokumen yang sama harus menjadi satu chip, got %d chips", len(merged))
+	}
+	if merged[0].DocumentTitle != "Perdir 018" {
+		t.Errorf("chip pertama = %q, ingin Perdir 018", merged[0].DocumentTitle)
+	}
+	wantLocation := "Hal. 3 dan 6 Bab II Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a"
+	if merged[0].Location != wantLocation {
+		t.Errorf("location gabungan = %q, ingin %q", merged[0].Location, wantLocation)
+	}
+	if merged[0].Pasal != "Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a" {
+		t.Errorf("pasal tersimpan harus daftar gabungan, got %q", merged[0].Pasal)
+	}
+	if merged[0].PageNumber != 3 {
+		t.Errorf("halaman chip gabungan = halaman pertama, got %d", merged[0].PageNumber)
+	}
+	if merged[0].Score != 0.8 {
+		t.Errorf("skor chip gabungan = skor terbaik, got %v", merged[0].Score)
+	}
+	if merged[1].DocumentTitle != "Panduan CTOD" || merged[1].Location != "Hal. 1" {
+		t.Errorf("dokumen lain tetap terpisah dengan location-nya sendiri, got %+v", merged[1])
+	}
+	if remap[1] != 1 || remap[2] != 1 || remap[3] != 2 {
+		t.Errorf("remap posisi salah, got %v", remap)
+	}
+}
+
+// Regresi (ditemukan validasi live): dokumen TANPA label bab/pasal
+// (surat edaran/maklumat) yang disitasi di dua halaman tetap harus
+// digabung — kondisi lama menghitung jumlah pasal sehingga baris kedua
+// terhapus dan location hanya menyebut halaman pertama.
+func TestMergeCitationsByDocumentWithoutHeadings(t *testing.T) {
+	citations := []CitationData{
+		{DocumentTitle: "Perdir 018", PageNumber: 3, Score: 0.8},
+		{DocumentTitle: "Perdir 018", PageNumber: 7, Score: 0.87},
+	}
+
+	merged, remap := mergeCitationsByDocument(citations)
+
+	if len(merged) != 1 {
+		t.Fatalf("dokumen tanpa bab/pasal tetap digabung menjadi satu chip, got %d", len(merged))
+	}
+	if merged[0].Location != "Hal. 3 dan 7" {
+		t.Errorf("location = %q, ingin 'Hal. 3 dan 7'", merged[0].Location)
+	}
+	if merged[0].Score != 0.87 {
+		t.Errorf("skor chip gabungan = skor terbaik, got %v", merged[0].Score)
+	}
+	if remap[1] != 1 || remap[2] != 1 {
+		t.Errorf("remap posisi salah, got %v", remap)
+	}
+
+	// Narasi file request memakai location gabungan itu.
+	if text := fileCitationNarrative(merged); text != "Menurut **Perdir 018**, Hal. 3 dan 7." {
+		t.Errorf("narasi harus memuat location gabungan, got %q", text)
+	}
+}
+
+// mergeFileRequestCitations: marker [n] teks jawaban direnumber mengikuti
+// chip yang digabung — "[1, 2]" yang menyitir satu dokumen dua kali
+// menjadi "[1]" — dan teks di luar sitasi tidak berubah.
+func TestMergeFileRequestCitations(t *testing.T) {
+	citations := []CitationData{
+		{DocumentTitle: "Perdir 018", PageNumber: 3, Bab: "Bab II", Pasal: "Pasal 1 ayat (3) huruf a"},
+		{DocumentTitle: "Perdir 018", PageNumber: 6, Bab: "Bab II", Pasal: "Pasal 2 ayat (2) huruf a"},
+	}
+	text := "Ketentuannya ada di Perdir 018 [1, 2] dan berlaku sejak 2026."
+
+	mergedText, merged := mergeFileRequestCitations(text, citations)
+
+	if len(merged) != 1 {
+		t.Fatalf("satu dokumen = satu chip, got %d", len(merged))
+	}
+	if !strings.Contains(mergedText, "Perdir 018 [1]") {
+		t.Errorf("marker harus direnumber menjadi [1], got %q", mergedText)
+	}
+	if !strings.Contains(mergedText, "sejak 2026.") {
+		t.Errorf("teks non-sitasi tidak boleh berubah, got %q", mergedText)
 	}
 }

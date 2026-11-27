@@ -97,24 +97,16 @@ export function AssistantBubbles({
             );
           }
 
-          // Default: text bubble. The quick-chat hint renders its category
-          // names as inline links when the bubble carries quick chat groups
-          // (DROID.md fix-list: the hint takes the quick chat
-          // category/group data, not the flat quick chats).
+          // Default: text bubble. The quick-chat hint renders its rendered
+          // (server-side substituted) category names as plain text — the
+          // chips come from the dedicated quick_chat_groups bubble only
+          // (bug fix-list: "mengirimkan 2 tipe quick_chat_group").
           return (
             <div
               key={index}
               className="rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-4 py-3 shadow-sm"
             >
-              {bubble.quick_chat_groups && bubble.quick_chat_groups.length > 0 ? (
-                <HintWithLinks
-                  text={bubble.text ?? ""}
-                  groups={bubble.quick_chat_groups}
-                  onPickGroup={onPickGroup}
-                />
-              ) : (
-                <AnswerText content={bubble.text ?? ""} />
-              )}
+              <AnswerText content={bubble.text ?? ""} />
             </div>
           );
         })}
@@ -161,80 +153,5 @@ function QuickChatBlock({
         />
       </div>
     </div>
-  );
-}
-
-/**
- * Render the quick-chat hint bubble (DROID.md fix-list: the server sends the
- * RENDERED hint text built from the quick-chat CATEGORY names — "data yang
- * diambil quick chat category/group bukan quick chat" — and no placeholder
- * ever leaves the API because mobile clients cannot translate it). Each
- * category name found in the text becomes an inline link that opens the
- * topic, exactly like picking the category chip; the surrounding plain
- * segments (prefix, separators, suffix) render as-is.
- */
-function HintWithLinks({
-  text,
-  groups,
-  onPickGroup,
-}: {
-  text: string;
-  groups: QuickChatGroup[];
-  onPickGroup: (group: QuickChatGroup) => void;
-}) {
-  type Segment =
-    | { kind: "text"; value: string }
-    | { kind: "group"; group: QuickChatGroup };
-
-  // Split the rendered text into plain segments and category-name
-  // occurrences, earliest position first (names render in text order).
-  const segments: Segment[] = [];
-  let rest = text;
-  const pending = [...groups];
-  while (pending.length > 0) {
-    let foundIndex = -1;
-    let foundPos = -1;
-    let foundLen = 0;
-    for (let i = 0; i < pending.length; i += 1) {
-      const name = pending[i].name ?? "";
-      if (!name) continue;
-      const at = rest.indexOf(name);
-      if (at >= 0 && (foundPos === -1 || at < foundPos)) {
-        foundPos = at;
-        foundIndex = i;
-        foundLen = name.length;
-      }
-    }
-    if (foundIndex === -1) break;
-    if (foundPos > 0) {
-      segments.push({ kind: "text", value: rest.slice(0, foundPos) });
-    }
-    segments.push({ kind: "group", group: pending[foundIndex] });
-    rest = rest.slice(foundPos + foundLen);
-    pending.splice(foundIndex, 1);
-  }
-  segments.push({ kind: "text", value: rest });
-
-  if (segments.length === 1) {
-    return <AnswerText content={text} />;
-  }
-
-  return (
-    <p className="text-sm leading-relaxed text-slate-700">
-      {segments.map((segment, index) =>
-        segment.kind === "group" ? (
-          <button
-            key={`${segment.group.id}-${index}`}
-            type="button"
-            onClick={() => onPickGroup(segment.group)}
-            className="font-semibold text-indigo-600 underline decoration-indigo-300 underline-offset-2 transition-colors hover:text-indigo-700"
-          >
-            {segment.group.name}
-          </button>
-        ) : (
-          <span key={`text-${index}`}>{segment.value}</span>
-        ),
-      )}
-    </p>
   );
 }
