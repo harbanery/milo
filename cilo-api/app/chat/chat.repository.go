@@ -51,6 +51,12 @@ type ChatRepository interface {
 	// conversation already carries citations (DROID.md chat item 3: after a
 	// cited reply, later out-of-context fallbacks stop attaching citations).
 	ConversationHasCitations(conversationID int64) (bool, error)
+	// LastCitationsByConversation returns the citations of the
+	// conversation's most recent message that carries any (DROID.md
+	// fix-list terbaru !IMPORTANT: a follow-up file request must send the
+	// documents & citations of the PREVIOUS message, not a fresh
+	// retrieval).
+	LastCitationsByConversation(conversationID int64) ([]entity.MessageCitation, error)
 
 	CreateCitations(citations []entity.MessageCitation) error
 	ListCitationsByMessageIDs(messageIDs []int64) ([]entity.MessageCitation, error)
@@ -320,6 +326,32 @@ func (r *chatRepository) ConversationHasCitations(conversationID int64) (bool, e
 		  AND mc.deleted_at IS NULL`, conversationID).
 		Scan(&count).Error
 	return count > 0, err
+}
+
+// LastCitationsByConversation returns the citations of the conversation's
+// most recent message that carries any (DROID.md fix-list terbaru
+// !IMPORTANT: "masih mengirimkan dokumen & sitasi yang tidak sesuai dengan
+// message sebelumnya, tolong diperbaiki") — a follow-up file request
+// ("kirim file-nya") replays exactly these stored rows instead of a fresh
+// retrieval, so the delivered documents match the previous message. Rows
+// keep their stored position order.
+func (r *chatRepository) LastCitationsByConversation(conversationID int64) ([]entity.MessageCitation, error) {
+	citations := []entity.MessageCitation{}
+	err := r.DB.Raw(`
+		SELECT mc.*
+		FROM cilo.message_citations mc
+		WHERE mc.deleted_at IS NULL
+		  AND mc.message_id = (
+			SELECT m.id
+			FROM cilo.messages m
+			JOIN cilo.message_citations mc2 ON mc2.message_id = m.id AND mc2.deleted_at IS NULL
+			WHERE m.conversation_id = ?
+			  AND m.deleted_at IS NULL
+			ORDER BY m.created_at DESC, m.id DESC
+			LIMIT 1)
+		ORDER BY mc.position ASC`, conversationID).
+		Scan(&citations).Error
+	return citations, err
 }
 
 // ListMessagesBefore implements the last_message_id cursor (DROID.md item 2):
@@ -844,9 +876,11 @@ func (r *chatRepository) FindCategoryByID(id int64) (*entity.Category, error) {
 // ListUserConversations returns one newest-first page of the employee's
 // conversation history keyed on NIK (DROID.md fix-list: users is ADMIN-only,
 // conversations.user_id was replaced by nik). search (DROID.md fix-list
-// terbaru: "tambahkan params ... search") filters case-insensitively over
-// the conversation topic label, its CB-##### code, or ANY of its messages'
-// text; empty search returns the plain history.
+// terbaru !IMPORTANT: "berdasarkan code, title (category), dan message
+// (topic, bukan text di db message)") filters case-insensitively over the
+// fields the history rows display — the CB-##### code, the discussed
+// category (title), and the topic label (message); empty search returns
+// the plain history.
 func (r *chatRepository) ListUserConversations(nik string, limit int, offset int, search string) ([]entity.Conversation, error) {
 	conversations := []entity.Conversation{}
 	err := r.conversationScope(nik, search).
@@ -864,16 +898,46 @@ func (r *chatRepository) CountUserConversations(nik string, search string) (int6
 }
 
 // conversationScope is the shared NIK + search filter of the history list.
+// DROID.md fix-list terbaru (!IMPORTANT): search matches the fields the
+// history rows display —
+//   - code: the CB-##### conversation code;
+//   - title (category): the knowledge category behind
+//     conversations.category_id (same visibility as the displayed title —
+//     soft-deleted categories no longer resolve a name), or the quick-chat
+//     category chip the conversation OPENED with (the first user message
+//     equals a live quick-chat category name, the same pick the title
+//     builder honors);
+//   - message (topic): conversations.topic.
+// The raw text stored in messages is deliberately NOT searched ("bukan
+// text di db message") — the pick subquery below only compares the OPENING
+// user message with a quick-chat category NAME (exact, trimmed), which is
+// title matching, not a message-content search.
 func (r *chatRepository) conversationScope(nik string, search string) *gorm.DB {
 	db := r.DB.Model(&entity.Conversation{}).Where("nik = ?", nik)
 	if pattern := strings.ToLower(strings.TrimSpace(search)); pattern != "" {
-		pattern = "%" + pattern + "%"
+		like := "%" + pattern + "%"
 		db = db.Where(`(LOWER(COALESCE(topic, '')) LIKE ?
 			OR LOWER(code) LIKE ?
-			OR EXISTS (SELECT 1 FROM cilo.messages msg
-				WHERE msg.conversation_id = cilo.conversations.id
-				  AND msg.deleted_at IS NULL
-				  AND LOWER(msg.text) LIKE ?))`, pattern, pattern, pattern)
+			OR EXISTS (SELECT 1 FROM cilo.categories cat
+				WHERE cat.id = cilo.conversations.category_id
+				  AND cat.deleted_at IS NULL
+				  AND LOWER(cat.name) LIKE ?)
+			OR EXISTS (SELECT 1 FROM cilo.quick_chat_categories qcc
+				WHERE qcc.deleted_at IS NULL
+				  AND NOT `+helper.SoftDeleteMarkerExpr("qcc", "name")+`
+				  AND NOT `+quickChatCategoryHiddenExpr("qcc")+`
+				  AND LOWER(qcc.name) LIKE ?
+				  AND EXISTS (SELECT 1 FROM cilo.messages msg
+					WHERE msg.conversation_id = cilo.conversations.id
+					  AND msg.sender = ?
+					  AND msg.deleted_at IS NULL
+					  AND LOWER(BTRIM(msg.text)) = LOWER(BTRIM(qcc.name))
+					  AND NOT EXISTS (SELECT 1 FROM cilo.messages earlier
+						WHERE earlier.conversation_id = msg.conversation_id
+						  AND earlier.sender = ?
+						  AND earlier.deleted_at IS NULL
+						  AND (earlier.created_at, earlier.id) < (msg.created_at, msg.id)))))`,
+			like, like, like, like, entity.SenderUser, entity.SenderUser)
 	}
 	return db
 }

@@ -70,7 +70,7 @@
         "schema": {
           "type": "string"
         },
-        "description": "Kata kunci pencarian riwayat: topik, kode percakapan, atau isi pesan."
+        "description": "Kata kunci pencarian riwayat: kode percakapan, kategori (title), atau topik (message) — bukan isi teks pesan."
       },
       "id": {
         "name": "id",

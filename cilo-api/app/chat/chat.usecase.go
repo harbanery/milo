@@ -763,6 +763,164 @@ func topicName(category *entity.QuickChatCategory) string {
 	return category.Name
 }
 
+// replyFileRequestFromHistory answers a follow-up file request with the
+// citations of the PREVIOUS message (DROID.md fix-list terbaru !IMPORTANT:
+// "masih mengirimkan dokumen & sitasi yang tidak sesuai dengan message
+// sebelumnya, tolong diperbaiki"). The stored rows of the conversation's
+// most recent cited message are replayed verbatim — document chips
+// (re-enriched with the live file name/type/URL and presigned like every
+// other read) plus the same deterministic narrative fileCitationNarrative
+// builds — instead of running a fresh retrieval over the weak embedding
+// signal of "kirim file-nya", which kept drifting to unrelated documents.
+//
+// It reports handled=false when the conversation has no stored DOCUMENT
+// citation to replay (an opening file request, or only unanswered turns so
+// far): the caller then falls through to the normal RAG flow, whose
+// flag-sitasi machinery (buildFileRequestAnswer / fileRequestCitations)
+// still guarantees a citation answer when retrieval finds the document.
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message) (bool, error) {
+	module += " - REPLY FILE REQUEST FROM HISTORY"
+	started := time.Now()
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversation.ID,
+		"message":         userMessage.Text,
+	})).Info("")
+
+	stored, err := u.Repo.LastCitationsByConversation(conversation.ID)
+	if err != nil {
+		// Degraded-but-continuing (DROID.md fix-list logger #4): replay
+		// riwayat gagal — permintaan berkas jatuh ke alur RAG normal.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat sitasi terakhir, permintaan berkas diproses lewat RAG",
+			"error":   err.Error(),
+		})).Warn("")
+		return false, nil
+	}
+
+	// Only document citations are deliverable (FAQ rows never persist and
+	// contact rows are legacy); the rest fall back to the RAG flow.
+	chunkIDs := make([]int64, 0, len(stored))
+	for _, citation := range stored {
+		if citation.ChunkID != nil {
+			chunkIDs = append(chunkIDs, *citation.ChunkID)
+		}
+	}
+	if len(chunkIDs) == 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"handled":  false,
+			"reason":   "tidak ada sitasi dokumen tersimpan",
+			"rows":     len(stored),
+		})).Info("")
+		return false, nil
+	}
+
+	documentRefs, err := u.Repo.DocumentRefsByChunkIDs(chunkIDs)
+	if err != nil {
+		// Degraded-but-continuing: chips replay tanpa pengayaan file
+		// name/type/URL — warning terstruktur, jawaban tetap dikirim.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal me-resolve dokumen sitasi replay",
+			"error":   err.Error(),
+		})).Warn("")
+		documentRefs = map[int64]DocumentRef{}
+	}
+
+	citations := make([]CitationData, 0, len(stored))
+	for _, citation := range stored {
+		if citation.ChunkID == nil {
+			continue
+		}
+		data := citationToData(citation)
+		enrichCitationFromDocument(&data, citation.ChunkID, documentRefs)
+		citations = append(citations, data)
+	}
+	// DROID.md fix-list minio (bucket private): URL sitasi di-presign segar
+	// per respons seperti setiap jalur baca lainnya.
+	citations = u.presignCitations(c.Context(), citations, sessionID, module)
+
+	text := fileCitationNarrative(citations)
+	answer := cachedAnswer{
+		Answer:   text,
+		Answered: true,
+		Source:   entity.SourceCache,
+		// Deterministic replay of already-delivered citations — no
+		// retrieval ran, so the embedding component mirrors the answer
+		// component (DROID.md fix-list confidence average).
+		Confidence:          1,
+		ConfidenceEmbedding: 1,
+		ConfidenceAnswer:    1,
+		Bubbles:             textBubbles(text),
+		Citations:           citations,
+	}
+
+	// DROID.md fix-list terbaru (ask replay): permintaan berkas adalah
+	// intent baru — klarifikasi tertunda hangus.
+	u.clearPendingAsk(conversation.ID, sessionID, module)
+
+	assistantMessage := &entity.Message{
+		ConversationID: conversation.ID,
+		Sender:         entity.SenderBot,
+		Text:           answer.Answer,
+		Source:         answer.Source,
+		Confidence:     answer.Confidence,
+		Unanswered:     !answer.Answered,
+		CacheHit:       true,
+		LatencyMs:      int(time.Since(started).Milliseconds()),
+	}
+	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
+		return false, fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
+	}
+
+	if err := u.Repo.CreateCitations(u.toCitations(assistantMessage.ID, answer, sessionID, module)); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menyimpan sitasi, jawaban tetap dikirim",
+			"error":   err.Error(),
+		})).Warn("")
+	}
+	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, false); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menandai pesan terjawab",
+			"error":   err.Error(),
+		})).Warn("")
+	}
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, true); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memperbarui statistik percakapan",
+			"error":   err.Error(),
+		})).Warn("")
+	}
+
+	response := ChatResponse{
+		ConversationID: strconv.FormatInt(conversation.ID, 10),
+		MessageID:      strconv.FormatInt(assistantMessage.ID, 10),
+		Sender:         entity.SenderBot,
+		Answer:         answer.Answer,
+		Text:           answer.Answer,
+		Answered:       true,
+		Unanswered:     false,
+		Source:         answer.Source,
+		Confidence:     answer.Confidence,
+		// DROID.md fix-list terbaru (confidence average): replay
+		// deterministik — kedua komponen 1.
+		ConfidenceEmbedding: answer.ConfidenceEmbedding,
+		ConfidenceAnswer:    answer.ConfidenceAnswer,
+		Bubbles:             answer.Bubbles,
+		Citations:           answer.Citations,
+		CreatedAt:           assistantMessage.CreatedAt,
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": response.ConversationID,
+		"source":          response.Source,
+		"citations":       len(response.Citations),
+		"answer":          response.Answer,
+	})).Info("")
+	return true, helper.OK(c, "Jawaban berhasil dibuat", response)
+}
+
 // requesterIdentity is the employee identity resolved straight from the
 // decoded token (DROID.md fix-list: users is ADMIN-only — no users row is
 // read or written for employees; conversations and feedbacks key on NIK).
@@ -1135,6 +1293,33 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 			})).Warn("")
 		} else if hadCitations {
 			return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
+		}
+	}
+
+	// DROID.md fix-list terbaru (!IMPORTANT: "masih mengirimkan dokumen &
+	// sitasi yang tidak sesuai dengan message sebelumnya, tolong
+	// diperbaiki"): permintaan berkas lanjutan ("kirim file-nya",
+	// "lampirkan pdf-nya") dijawab dengan SITASI PESAN SEBELUMNYA —
+	// dokumen yang baru saja dibahas di-replay apa adanya dari
+	// message_citations, bukan hasil retrieval baru atas teks "kirim
+	// file-nya" (sinyal embedding-nya lemah dan mudah meleset ke dokumen
+	// lain). Jawaban klarifikasi ya/tidak atas pertanyaan berkas juga
+	// mengambil jalur ini lewat pertanyaan ASLInya. Tanpa sitasi tersimpan
+	// (permintaan file pembuka percakapan / belum ada jawaban bersitasi),
+	// alur RAG normal di bawah tetap berjalan.
+	if image == nil {
+		fileFollowUp := fileRequestIntent(message)
+		if !fileFollowUp && askReplay != nil {
+			fileFollowUp = fileRequestIntent(askReplay.Question)
+		}
+		if fileFollowUp {
+			handled, err := u.replyFileRequestFromHistory(c, sessionID, module, conversation, userMessage)
+			if err != nil {
+				return err
+			}
+			if handled {
+				return nil
+			}
 		}
 	}
 
@@ -4679,10 +4864,11 @@ func sanitizeTopicLabel(label string) string {
 
 // ListConversations handles GET /v1/chat/conversations and
 // GET /v1/mobile/conversations (DROID.md: paginated for infinite scroll —
-// `page` query param, standard meta envelope). DROID.md fix-list terbaru:
-// the `page_size` query param defaults to a literal 10 — NOT from
-// system_settings — and `search` filters the history by topic label,
-// conversation code, or any message text.
+// `page` query param, standard meta envelope). DROID.md fix-list terbaru
+// (!IMPORTANT): the `page_size` query param defaults to a literal 10 — NOT
+// from system_settings — and `search` filters the history by the fields the
+// rows display: conversation code, title (the discussed category), and
+// message (the topic label — NOT the raw text stored in messages).
 func (u *chatUseCase) ListConversations(c *fiber.Ctx) error {
 	sessionID := helper.GenerateSessionID()
 	module := "LIST CONVERSATIONS"
