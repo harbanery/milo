@@ -319,7 +319,11 @@ func ChunkTextWithMeta(text string) []ChunkMeta {
 		if currentLen > 0 && currentLen+sep+n > ChunkMaxChars {
 			flush()
 			if len(chunks) > 0 {
-				tail := tailRunes(chunks[len(chunks)-1].Content, ChunkOverlapChars)
+				// Word-safe seed: the previous chunk ends at a paragraph
+				// boundary, but its last runes can START mid-word — open the
+				// new chunk at a word start instead (still an exact suffix,
+				// so JoinChunkContents deduplicates it).
+				tail := tailWords(chunks[len(chunks)-1].Content, ChunkOverlapChars)
 				if tail != "" {
 					current = append(current, tail)
 					currentLen = utf8.RuneCountInString(tail) + 2
@@ -361,7 +365,16 @@ func ChunkText(text string) []string {
 }
 
 // splitLongParagraph slices an oversized paragraph into windows of at most
-// max runes; consecutive windows share `overlap` runes of context.
+// max runes; consecutive windows share `overlap` runes of context. The cut
+// backs off to a sentence boundary (period/semicolon/colon, skipping
+// single-letter item markers like "a.") and then to a word boundary so a
+// window never ends mid-word — DROID.md fix-list terbaru: "pastikan jawaban
+// tidak terpotong ... karena ada nomor sitasi": LLM-1 quotes the chunk
+// verbatim, so a chunk cut mid-word ("...suami/istri yang men") becomes an
+// answer that stops mid-word right before its [1] marker. A window with no
+// boundary within reach (one huge word) still hard-cuts at max so the split
+// always progresses; the next window starts `overlap` runes before the cut
+// so the duplicate join (JoinChunkContents) keeps removing the shared tail.
 func splitLongParagraph(p string, max, overlap int) []string {
 	if overlap >= max { // safety: never step backwards
 		overlap = 0
@@ -375,10 +388,59 @@ func splitLongParagraph(p string, max, overlap int) []string {
 			pieces = append(pieces, string(runes[start:]))
 			break
 		}
-		pieces = append(pieces, string(runes[start:end]))
-		start = end - overlap
+		cut := cutBoundary(runes, start, end)
+		pieces = append(pieces, string(runes[start:cut]))
+		start = cut - overlap
+		if start < 0 {
+			start = 0
+		}
 	}
 	return pieces
+}
+
+// cutBoundary picks the split index for runes[start:end]: the rune just
+// past the rightmost sentence punctuation, else the last whitespace, else
+// end (a single word longer than the window). The search never backs off
+// further than half the window, so every cut stays > start and the split
+// keeps advancing.
+func cutBoundary(runes []rune, start, end int) int {
+	lo := start + (end-start)/2
+	for i := end - 1; i >= lo; i-- {
+		switch runes[i] {
+		case '.', ';', ':':
+			// Punctuation glued to the next word ("1.000", "No.17") is not
+			// a sentence end — check the REAL next rune, which can sit past
+			// the window edge (end < len(runes) on every split path).
+			if i+1 < len(runes) && !isSpaceRune(runes[i+1]) {
+				continue
+			}
+			// "a." / "b." list markers dangle when cut right after them.
+			if runes[i] == '.' && itemMarkerRune(runes, i) {
+				continue
+			}
+			return i + 1
+		}
+	}
+	// No sentence boundary in reach: end the window at a word boundary.
+	for i := end - 1; i >= lo; i-- {
+		if isSpaceRune(runes[i]) {
+			return i
+		}
+	}
+	return end
+}
+
+// itemMarkerRune reports whether runes[i]=='.' closes a single-letter list
+// marker ("a." / "b." preceded by whitespace or the paragraph start).
+func itemMarkerRune(runes []rune, i int) bool {
+	if i == 0 {
+		return false
+	}
+	prev := runes[i-1]
+	if prev < 'a' || prev > 'z' {
+		return false
+	}
+	return i-1 == 0 || isSpaceRune(runes[i-2]) || runes[i-2] == '('
 }
 
 // tailRunes returns the last n runes of s.
@@ -388,4 +450,16 @@ func tailRunes(s string, n int) string {
 		return s
 	}
 	return string(runes[len(runes)-n:])
+}
+
+// tailWords returns the last n runes of s minus any leading partial word,
+// so the overlap seed opens at a word start. The seed stays an exact suffix
+// of s (only its length shrinks), keeping JoinChunkContents' duplicate
+// removal intact.
+func tailWords(s string, n int) string {
+	seed := tailRunes(s, n)
+	if idx := strings.IndexFunc(seed, isSpaceRune); idx >= 0 {
+		seed = seed[idx+1:]
+	}
+	return seed
 }

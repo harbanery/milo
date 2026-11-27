@@ -377,7 +377,10 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	text = helper.ReflowText(text)
 	s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": doc.ID, "step": "extract", "chars": len(text)}).Debug("")
 
-	// 3. Chunk (~1200 chars, 150 overlap). DROID.md fix-list: "untuk
+	// 3. Chunk (~800 chars, 150 overlap; window cuts back off to a
+	// sentence/word boundary so a chunk never ends mid-word — fix-list
+	// terbaru "pastikan jawaban tidak terpotong ... karena ada nomor
+	// sitasi"). DROID.md fix-list: "untuk
 	// document chunking, dapatkan page number, bab, dan pasal karena untuk
 	// saat ini hanya content saja yang terisi" — the meta-aware chunker
 	// consumes the PDF "[page N]" markers into PageNumber (stripped from

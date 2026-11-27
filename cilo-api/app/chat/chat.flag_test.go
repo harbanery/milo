@@ -371,6 +371,13 @@ func TestSystemInstructionCitationRules(t *testing.T) {
 		if !strings.Contains(instruction, "**tebal**") {
 			t.Errorf("%s: instruksi harus memerintahkan bold kata penting memakai **tebal**", name)
 		}
+		// DROID.md fix-list terbaru: "pastikan jawaban tidak terpotong
+		// seperti ini '... yang men[1]' karena ada nomor sitasi dari
+		// generate answer" — kutipan verbatim berhenti pada batas
+		// kalimat/butir utuh, tidak pernah di tengah kata/kalimat.
+		if !strings.Contains(instruction, "batas kalimat atau butir yang utuh") || !strings.Contains(instruction, "tengah kata") {
+			t.Errorf("%s: instruksi harus memerintahkan kutipan berhenti pada batas kalimat/butir utuh, bukan di tengah kata", name)
+		}
 		// DROID.md fix-list terbaru (confidence average): instruksi harus
 		// meminta self-assessment [[CONF: x]] pada baris terakhir.
 		if !strings.Contains(instruction, "[[CONF: 0,00]]") {
