@@ -107,6 +107,8 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"Apabila kamu kurang yakin HANYA karena pertanyaannya kurang jelas atau kurang spesifik namun masih berada dalam konteks, " +
 	"LEBIH BAIK ajukan satu pertanyaan klarifikasi yang singkat kepada pengguna daripada meminta maaf karena tidak yakin — " +
 	"dalam kasus itu tulis [[FLAG: ask]], bukan [[FLAG: no]]. " +
+	"[[FLAG: no]] HANYA untuk informasi yang benar-benar tidak terdapat dalam konteks — bila konteks yang diberikan jelas relevan dengan pertanyaan (skor kemiripan tinggi) namun jawabanmu belum lengkap atau belum jelas, JANGAN menolak: jawab bagian yang didukung konteks atau ajukan pertanyaan klarifikasi ([[FLAG: ask]]); " +
+	"jangan tulis [[CONF: 0,00]] untuk jawaban yang didukung konteks — nilai 0 hanya untuk penolakan sungguhan. " +
 	"Jangan menulis flag di tempat lain selain baris terakhir. " +
 	"Tulis [[FLAG: sitasi]] juga pada baris terakhir HANYA bila pengguna meminta sitasi/dokumen/sumber terkait jawaban " +
 	"(misalnya \"tunjukkan dokumennya\", \"apa sumbernya?\", \"menurut mana?\") — " +
@@ -123,7 +125,8 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"Saat kamu menyebut sumber dalam jawaban, tulis secara naratif seperti \"Menurut <nama dokumen>, ...\" " +
 	"memakai NAMA dokumen yang LENGKAP namun TANPA ekstensi/tipe filenya (mis. berkas \"SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf\" disebut \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, ...\"). " +
 	"Bila pasal/ayat sumbernya tercantum pada konteks — label sumber maupun isi chunknya — sebutkan juga setelah nama dokumennya, lengkap dengan ayat dan hurufnya bila ada, satu atau beberapa sesuai yang dipakai jawabanmu " +
-	"(mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) huruf a, ...\" atau \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) dan (2), ...\"); bila tidak ada, cukup nama dokumennya saja."
+	"(mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) huruf a, ...\" atau \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) dan (2), ...\"); bila tidak ada, cukup nama dokumennya saja. " +
+	"Jangan pernah menyebut nomor chunk atau istilah teknis internal pada jawabanmu; bila label sumber hanya mencantumkan pasal tanpa ayat, periksa ISI konteksnya lalu sebutkan ayat (beserta hurufnya) yang mendukung jawabanmu (mis. \"Pasal 2 ayat (1)\"). "
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
 // [[FLAG: ask]] marker.
@@ -162,6 +165,25 @@ var narrativeFileExtRegex = regexp.MustCompile(`(?i)(^|[\s(\[])([^\s/"']+)\.(ppt
 // sanitizes stored history the same way.
 func stripNarrativeFileExtensions(text string) string {
 	return narrativeFileExtRegex.ReplaceAllString(text, "$1$2")
+}
+
+// narrativeChunkLabelRegex matches an internal "chunk N" bookkeeping label
+// copied into NARRATIVE text — DROID.md fix-list terbaru: "masih case
+// 'Pasal 2 chunk 26' dan bukan ayat". The source labels no longer carry the
+// chunk index (buildPrompt) and flagInstruction forbids it, so this scrubber
+// is the safety net for answers that still parrot one ("Menurut X, Pasal 2,
+// chunk 26, ..." → "Menurut X, Pasal 2, ..."). A leading comma/semicolon and
+// the surrounding spaces go with the label so no dangling punctuation stays.
+var narrativeChunkLabelRegex = regexp.MustCompile(`(?i)\s*[,;]?\s*\bchunk[ \t-]*\d+\b`)
+
+// stripNarrativeChunkLabels removes "chunk N" mentions from the LLM-1 answer
+// (both paths, applied after stripNarrativeFileExtensions). The citation
+// block itself is unaffected — it never carries chunk numbers.
+func stripNarrativeChunkLabels(text string) string {
+	if !strings.Contains(strings.ToLower(text), "chunk") {
+		return text
+	}
+	return narrativeChunkLabelRegex.ReplaceAllString(text, "")
 }
 
 // extractAnswerFlag strips the LLM-1 answer flag and reports which marker
@@ -2304,6 +2326,11 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// ini jaring pengaman bila LLM-1 tetap menyalin ekstensi dari label
 	// berkas pada konteks; instruksi prompt sudah mengajarkannya juga.
 	gen.Text = stripNarrativeFileExtensions(gen.Text)
+	// DROID.md fix-list terbaru ("masih case 'Pasal 2 chunk 26' dan bukan
+	// ayat"): nomor chunk tidak boleh bocor ke narasi jawaban — sama
+	// seperti ekstensi berkas, prompt sudah melarangnya dan sanitizer ini
+	// jaring pengaman terakhirnya.
+	gen.Text = stripNarrativeChunkLabels(gen.Text)
 	// DROID.md fix-list (logger logrus, "digabung saja"): satu baris
 	// "response" memuat answer_raw (sebelum ekstraksi flag) + answer final
 	// yang dilihat pengguna + flag gilirannya + confidence jawaban dari
@@ -2325,6 +2352,15 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 			if answer, ok := u.buildFileRequestAnswer(matchedChunks, matchedFaqs, rescued, confidence, threshold, gen.TokensIn, gen.TokensOut, sessionID, module); ok {
 				return answer, nil
 			}
+		}
+		// DROID.md fix-list terbaru (penolakan spurius): retrieval kuat
+		// (>= strongRetrievalConfidence) + penolakan LLM-1 = kontradiksi —
+		// "ketika confidence embedding lebih tinggi harusnya confidence
+		// answer tidak 0 atau lebih baik bertanya dulu". Giliran berubah
+		// menjadi pertanyaan klarifikasi (layout flag ask: terjawab, tanpa
+		// sitasi/chips/kartu kontak), bukan penolakan confidence 0.
+		if confidence >= strongRetrievalConfidence {
+			return u.buildSpuriousRefusalAsk(searchMessage, confidence, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 		}
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
 		// any [n] source markers LLM-1 copied from the prompt are stripped
@@ -2599,8 +2635,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// DROID.md fix-list terbaru (flag sitasi): sama seperti jalur teks —
 	// sebutan naratif dokumen pada jalur gambar pun tanpa tipe/ekstensi
 	// berkasnya ("Menurut Nama Dokumen Lengkap.pdf" → "Menurut Nama
-	// Dokumen Lengkap").
+	// Dokumen Lengkap") dan tanpa nomor chunk ("Pasal 2 chunk 26").
 	gen.Text = stripNarrativeFileExtensions(gen.Text)
+	gen.Text = stripNarrativeChunkLabels(gen.Text)
 	// DROID.md fix-list (logger logrus, "digabung saja"): satu baris
 	// "response" gabungan pada jalur gambar, termasuk confidence jawaban
 	// dari generate answer (bukan confidence embedding).
@@ -2619,6 +2656,13 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 			if answer, ok := u.buildFileRequestAnswer(matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold, gen.TokensIn, gen.TokensOut, sessionID, module); ok {
 				return answer, nil
 			}
+		}
+		// DROID.md fix-list terbaru (penolakan spurius): sama seperti jalur
+		// teks — retrieval kuat + penolakan berubah menjadi pertanyaan
+		// klarifikasi; gambar tanpa teks tidak menjalankan retrieval
+		// (skor 0) sehingga penolakannya tetap jujur.
+		if bestConfidence(matchedChunks, matchedFaqs) >= strongRetrievalConfidence {
+			return u.buildSpuriousRefusalAsk(searchMessage, bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut, sessionID, module), nil
 		}
 		// DROID.md fix-list: refused answers carry no citations — strip the
 		// copied [n] markers, exactly like the text path. The contact card
@@ -3760,6 +3804,36 @@ func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence floa
 	return answer
 }
 
+// buildSpuriousRefusalAsk converts a REFUSED turn whose retrieval is strong
+// (DROID.md fix-list terbaru: pertanyaan "syarat izin yang diperlukan"
+// ditolak dengan confidence answer 0 padahal embedding 0.88, sementara
+// pertanyaan nyaris sama dijawab — "ketika confidence embedding lebih
+// tinggi harusnya confidence answer tidak 0 atau lebih baik bertanya
+// dulu") into a CLARIFYING question with the flag-ask layout: answered,
+// IsAsk (pending ask di Redis), tanpa sitasi/chips/kartu kontak. Teks
+// penolakan model dibuang — kontradiktif dengan konteks yang kuat — dan
+// confidence answer naik dari 0 ke default ask (0,5) sehingga rata-rata
+// confidence giliran mencerminkan konteks yang memang relevan.
+//
+// DROID.md fix-list terbaru (logger logrus #2/#3): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) buildSpuriousRefusalAsk(question string, embeddingConfidence float64, tokensIn, tokensOut int, sessionID, module string) cachedAnswer {
+	module += " - SPURIOUS REFUSAL ASK"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"question":             question,
+		"confidence_embedding": embeddingConfidence,
+		"strong":               strongRetrievalConfidence,
+	})).Info("")
+	askText := "Sepertinya ada ketentuan terkait hal itu pada dokumen, tetapi saya perlu memastikan dulu maksudnya. Bisa dijelaskan lebih spesifik bagian mana yang ingin diketahui?"
+	answer := u.buildAskedAnswer(askText, embeddingConfidence, flagDefaultConfidence("ask"), tokensIn, tokensOut, sessionID, module)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"converted":         true,
+		"confidence":        answer.Confidence,
+		"confidence_answer": answer.ConfidenceAnswer,
+	})).Info("")
+	return answer
+}
+
 // buildRefusedAnswer serves the LLM-flagged refusal (DROID.md fix-list:
 // flag terjawab dari prompt). The similarity search passed the threshold,
 // but LLM-1 closed its reply with [[FLAG: no]] — the information is not
@@ -3977,11 +4051,15 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 		}
 		// DROID.md fix-list terbaru (flag sitasi: "serta tambahkan ayat
 		// (beserta huruf misalkan '... ayat (1) huruf a ...') jika
-		// memungkinkan (!IMPORTANT)"): label sumber membawa bab/pasal
-		// chunk-nya — pasal sudah digabung dengan ayat/huruf oleh chunker
-		// ("Pasal 7 ayat (1) huruf a") — supaya LLM-1 bisa menyebutnya
-		// pada narasi sumber ("Menurut <dokumen>, Pasal 7 ayat (1) huruf
-		// a, ...").
+		// memungkinkan (!IMPORTANT)" + "masih case 'Pasal 2 chunk 26' dan
+		// bukan ayat"): label sumber membawa bab/pasal chunk-nya — pasal
+		// sudah digabung dengan ayat/huruf oleh chunker ("Pasal 7 ayat (1)
+		// huruf a") — supaya LLM-1 bisa menyebutnya pada narasi sumber
+		// ("Menurut <dokumen>, Pasal 7 ayat (1) huruf a, ..."). Nomor chunk
+		// TIDAK lagi ikut label: LLM-1 pernah menirunya ke narasi jawaban
+		// ("Menurut X, Pasal 2 chunk 26") — nomor itu pembukuan internal;
+		// flagInstruction kini juga melarangnya dan
+		// stripNarrativeChunkLabels menjadi jaring pengaman.
 		location := fmt.Sprintf("halaman %d", chunk.PageNumber)
 		if chunk.Bab != "" {
 			location += ", " + chunk.Bab
@@ -3989,7 +4067,6 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 		if chunk.Pasal != "" {
 			location += ", " + chunk.Pasal
 		}
-		location += fmt.Sprintf(", chunk %d", chunk.ChunkIndex)
 		fmt.Fprintf(&builder, "[%d] %s (%s)\n%s\n\n", sourceIndex, sourceName, location, chunk.Content)
 	}
 	for _, faq := range reviewFaqs {
@@ -4000,7 +4077,39 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 	if categoryLine != "" {
 		header += categoryLine + "\n\n"
 	}
+	if confidenceLine := retrievalConfidenceLine(chunks, faqs); confidenceLine != "" {
+		header += confidenceLine + "\n\n"
+	}
 	return header + "Konteks:\n" + strings.TrimRight(builder.String(), "\n")
+}
+
+// strongRetrievalConfidence marks retrieval scores where the context almost
+// certainly contains the answer (docs/score.md §1: relevant pairs land
+// 0.45–0.80 on the cosine scale, ≥0.85 near-identical). DROID.md fix-list
+// terbaru: pertanyaan "syarat izin yang diperlukan" ditolak LLM-1 dengan
+// confidence answer 0 padahal embedding 0.88, sementara pertanyaan nyaris
+// sama ("perlu disiapkan") dijawab dengan confidence 1 — "ketika confidence
+// embedding lebih tinggi harusnya confidence answer tidak 0 atau lebih baik
+// bertanya dulu". Di atas ambang ini, penolakan model dianggap spurius dan
+// giliran dikonversi menjadi pertanyaan klarifikasi (buildSpuriousRefusalAsk).
+const strongRetrievalConfidence = 0.75
+
+// retrievalConfidenceLine tells LLM-1 how strongly the retrieved context
+// matches the question so it can calibrate its [[FLAG: yes|no|ask]] and
+// [[CONF: x]] (DROID.md fix-list terbaru, same case as
+// strongRetrievalConfidence): the model never sees its retrieval score
+// otherwise, so a strongly-matched context could still be refused with
+// confidence 0. Empty (no line) when no context was retrieved.
+func retrievalConfidenceLine(chunks []VectorResult, faqs []FaqVectorResult) string {
+	if len(chunks) == 0 && len(faqs) == 0 {
+		return ""
+	}
+	score := bestConfidence(chunks, faqs)
+	line := fmt.Sprintf("Skor kemiripan konteks terhadap pertanyaan: %d%%.", int(math.Round(score*100)))
+	if score >= strongRetrievalConfidence {
+		line += " Skor ini TINGGI — konteks hampir pasti memuat jawabannya; jangan menolak menjawab ([[FLAG: no]]) bila informasinya ada di konteks: jawab dari konteks, atau ajukan SATU pertanyaan klarifikasi ([[FLAG: ask]]) bila belum yakin bagian mana yang dimaksud."
+	}
+	return line
 }
 
 // bestActiveFaq picks the highest-scoring AKTIF FAQ of the retrieval

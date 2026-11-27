@@ -344,14 +344,20 @@ func TestBuildPromptCarriesBabPasalInSourceLabel(t *testing.T) {
 
 	prompt := buildPrompt("pertanyaan?", []VectorResult{withStructure, withAyatHuruf, withoutStructure}, nil, "")
 
-	if !strings.Contains(prompt, "[1] Panduan Cuti (halaman 12, Bab IV, Pasal 8, chunk ") {
+	// DROID.md fix-list terbaru ("masih case 'Pasal 2 chunk 26' dan bukan
+	// ayat"): nomor chunk tidak lagi ikut label sumber — LLM-1 pernah
+	// menirunya ke narasi jawaban.
+	if !strings.Contains(prompt, "[1] Panduan Cuti (halaman 12, Bab IV, Pasal 8)") {
 		t.Fatalf("the source label must carry the chunk's bab/pasal, got %q", prompt)
 	}
-	if !strings.Contains(prompt, "[2] Panduan Cuti (halaman 14, Bab IV, Pasal 7 ayat (1) huruf a, chunk ") {
+	if !strings.Contains(prompt, "[2] Panduan Cuti (halaman 14, Bab IV, Pasal 7 ayat (1) huruf a)") {
 		t.Fatalf("the source label must carry the pasal with its ayat/huruf, got %q", prompt)
 	}
-	if !strings.Contains(prompt, "[3] Panduan Cuti (halaman 13, chunk ") {
+	if !strings.Contains(prompt, "[3] Panduan Cuti (halaman 13)") {
 		t.Fatalf("a chunk without bab/pasal must keep the plain location, got %q", prompt)
+	}
+	if strings.Contains(prompt, "chunk ") || strings.Contains(prompt, "chunk\n") {
+		t.Fatalf("the source label must not carry the internal chunk index, got %q", prompt)
 	}
 }
 
