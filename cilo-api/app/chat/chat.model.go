@@ -66,8 +66,8 @@ type CitationData struct {
 	// lengkap") and DocumentType its short display kind — "pdf", "pptx",
 	// "txt" (DROID.md fix-list: "tipe dokumennya tolong tampilkan di
 	// response baik pdf, pptx atau txt"). Empty for FAQ citations.
-	DocumentFileName string  `json:"document_file_name,omitempty"`
-	DocumentType     string  `json:"document_type,omitempty"`
+	DocumentFileName string `json:"document_file_name,omitempty"`
+	DocumentType     string `json:"document_type,omitempty"`
 	// PageNumber/Bab/Pasal stay as Go fields — they feed
 	// citationLocationLine, the same-document merge, and the
 	// message_citations freeze — but they are HIDDEN from every JSON the
@@ -137,10 +137,30 @@ type cachedAnswer struct {
 	// Confidence (DROID.md fix-list terbaru): the retrieval-side score and
 	// the LLM-1 [[CONF: x]] self-assessment. Cached together with the blend
 	// so a cache hit / proven replay re-serves the same triple.
-	ConfidenceEmbedding float64          `json:"confidence_embedding,omitempty"`
-	ConfidenceAnswer    float64          `json:"confidence_answer,omitempty"`
-	Bubbles             []Bubble         `json:"bubbles"`
-	Citations           []CitationData   `json:"citations"`
+	ConfidenceEmbedding float64        `json:"confidence_embedding,omitempty"`
+	ConfidenceAnswer    float64        `json:"confidence_answer,omitempty"`
+	Bubbles             []Bubble       `json:"bubbles"`
+	Citations           []CitationData `json:"citations"`
+	// FreezeCitations overrides the citation list that toCitations persists
+	// into message_citations (DROID.md fix-list !IMPORTANT: "penjelasan
+	// sitasi ... di bubble/chat baru dan sebelumnya dengan sitasi saat
+	// dokumen dikirimkan masih belum sama"). The deterministic file-delivery
+	// paths ship the SAME-DOCUMENT-MERGED chip to the client but freeze the
+	// PRE-MERGE rows instead: a single merged row cannot carry every merged
+	// position (the page column holds one int), so a later replay of the
+	// delivery message would degrade its location ("Hal. 5 dan 6 ..." →
+	// "Hal. 5 ..."). Freezing the unmerged rows lets every later merge —
+	// a repeat "kirim file-nya", the proven replay, the history read —
+	// rebuild the EXACT same combined location. Serialized for the Redis
+	// cache round-trip only (a cachedAnswer never reaches the client — the
+	// HTTP response is the field-by-field ChatResponse), with the hidden
+	// page/bab/pasal trio carried by FreezeMeta.
+	FreezeCitations []CitationData `json:"freeze_citations,omitempty"`
+	// FreezeMeta mirrors the hidden page_number/bab/pasal of the
+	// FreezeCitations list through the Redis round-trip (same mechanics as
+	// CitationMeta): the freeze rows are json:"-" trio-wise too, so a
+	// cache-hit delivery turn still freezes the full structured columns.
+	FreezeMeta []citationMeta `json:"freeze_meta,omitempty"`
 	// CitationMeta mirrors the hidden page_number/bab/pasal of each
 	// citation (DROID.md fix-list !IMPORTANT: the trio is taken out of the
 	// wire JSON, so it cannot survive the Redis round-trip inside
@@ -148,8 +168,8 @@ type cachedAnswer struct {
 	// and readAnswerCacheRow folds it back after unmarshaling — the
 	// cache-hit freeze into message_citations keeps receiving the
 	// structured columns. Same length/order as Citations.
-	CitationMeta []citationMeta `json:"citation_meta,omitempty"`
-	ContactCard         *ContactCardData `json:"contact_card,omitempty"`
+	CitationMeta []citationMeta   `json:"citation_meta,omitempty"`
+	ContactCard  *ContactCardData `json:"contact_card,omitempty"`
 	// CategoryID is the knowledge category of the cited context
 	// (DROID.md fix-list history conversations: conversations.category_id
 	// tracks the discussed category so the history title is the category).

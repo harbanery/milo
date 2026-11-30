@@ -115,7 +115,7 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"bila pengguna tidak memintanya, jangan tulis flag itu. " +
 	"Permintaan berkas/dokumen yang hendak dikirim atau dilampirkan ITU SENDIRI (misalnya \"kirim file-nya\", \"lampirkan PDF-nya\", \"boleh kirim dokumen aslinya?\") TERMASUK permintaan sitasi: " +
 	"JANGAN menolaknya dengan alasan kamu tidak bisa mengakses atau mengirim file, dan JANGAN berhenti pada nama filenya saja — " +
-	"jawab dengan narasi sumber \"Menurut <nama dokumen>, ...\" lengkap dengan pasal/ayat beserta hurufnya bila ada, lalu tulis [[FLAG: sitasi]]; " +
+	"jawab dengan narasi sumber \"Menurut <nama dokumen>, ...\" lengkap dengan halaman, bab, dan pasal/ayat beserta hurufnya bila ada, lalu tulis [[FLAG: sitasi]]; " +
 	"jawabannya cukup singkat (narasi sumber beserta lokasinya, bukan salinan isi dokumennya) karena dokumennya tersampaikan ke pengguna lewat sitasi tersebut. " +
 	"Tulis juga [[FLAG: kritik]] bila nada pesan pengguna jelas MENGKRITIK atau mengeluh (misalnya kecewa terhadap layanan, jawaban, atau proses), " +
 	"atau [[FLAG: pujian]] bila pengguna MEMUJI atau mengucapkan terima kasih — " +
@@ -126,6 +126,9 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"memakai NAMA dokumen yang LENGKAP namun TANPA ekstensi/tipe filenya (mis. berkas \"SOP Cuti Karyawan 2026 - v2 - 2026-01-15.pdf\" disebut \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, ...\"). " +
 	"Bila pasal/ayat sumbernya tercantum pada konteks — label sumber maupun isi chunknya — sebutkan juga setelah nama dokumennya, lengkap dengan ayat dan hurufnya bila ada, satu atau beberapa sesuai yang dipakai jawabanmu " +
 	"(mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) huruf a, ...\" atau \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Pasal 7 ayat (1) dan (2), ...\"); bila tidak ada, cukup nama dokumennya saja. " +
+	"Sebutkan pula halaman dan babnya bila label sumber mencantumkannya, dengan urutan yang sama seperti labelnya — halaman dulu, lalu bab, lalu pasal " +
+	"(mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Hal. 5 Bab II Pasal 7 ayat (1) huruf a, ...\") " +
+	"supaya sebutan lokasinya selalu SAMA dengan lokasi sitasi yang menyertai jawabanmu. " +
 	"Jangan pernah menyebut nomor chunk atau istilah teknis internal pada jawabanmu; bila label sumber hanya mencantumkan pasal tanpa ayat, periksa ISI konteksnya lalu sebutkan ayat (beserta hurufnya) yang mendukung jawabanmu (mis. \"Pasal 2 ayat (1)\"). "
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
@@ -810,9 +813,9 @@ func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string
 	}
 	if len(chunkIDs) == 0 {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
-			"handled":  false,
-			"reason":   "tidak ada sitasi dokumen tersimpan",
-			"rows":     len(stored),
+			"handled": false,
+			"reason":  "tidak ada sitasi dokumen tersimpan",
+			"rows":    len(stored),
 		})).Info("")
 		return false, nil
 	}
@@ -845,6 +848,17 @@ func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string
 	// BERKASNYA, balasan menunjukkan semua tempat membacanya. Narasi teks
 	// dibangun SETELAH penggabungan, jadi remap nomor sitasi tidak
 	// diperlukan.
+	//
+	// DROID.md fix-list terbaru (!IMPORTANT: "penjelasan sitasi ... di
+	// bubble/chat baru dan sebelumnya dengan sitasi saat dokumen
+	// dikirimkan masih belum sama"): yang dibekukan ke message_citations
+	// adalah daftar PRE-MERGE — baris gabungan tunggal kehilangan posisi
+	// tambahannya (kolom halaman hanya satu int) sehingga permintaan file
+	// BERIKUTNYA akan menampilkan location yang terdegradasi ("Hal. 5 dan
+	// 6 ..." → "Hal. 5 ..."). Dengan baris pre-merge, penggabungan ulang di
+	// replay berikutnya menghasilkan location gabungan yang PERSIS sama
+	// dengan pengiriman pertama.
+	unmerged := citations
 	citations, _ = mergeCitationsByDocument(citations)
 	// DROID.md fix-list minio (bucket private): URL sitasi di-presign segar
 	// per respons seperti setiap jalur baca lainnya.
@@ -862,6 +876,10 @@ func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string
 		ConfidenceAnswer:    1,
 		Bubbles:             textBubbles(text),
 		Citations:           citations,
+		// Pre-merge rows: every merged position stays freezable so a repeat
+		// request rebuilds the identical combined location (see the comment
+		// above the merge).
+		FreezeCitations: unmerged,
 	}
 
 	// DROID.md fix-list terbaru (ask replay): permintaan berkas adalah
@@ -1851,6 +1869,10 @@ func (u *chatUseCase) writeAnswerCacheRow(ctx context.Context, key string, answe
 		return nil
 	}
 	answer.CitationMeta = citationMetaOf(answer.Citations)
+	// DROID.md fix-list !IMPORTANT (penjelasan sitasi sesuai antar bubble):
+	// the pre-merge freeze list rides the cache through its own meta mirror
+	// so a cache-hit delivery turn freezes the same unmerged rows.
+	answer.FreezeMeta = citationMetaOf(answer.FreezeCitations)
 	encoded, err := json.Marshal(answer)
 	if err != nil {
 		return err
@@ -2600,8 +2622,10 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// dokumen, tetapi permintaan berkas meminta dokumennya ITU SENDIRI —
 	// sitasi dokumen tetap dibangun (fileRequestCitations) supaya chip
 	// tautan berkasnya terkirim.
+	preMergeCitations := citations
 	if fileRequested {
 		citations = fileRequestCitations(citations, matchedChunks, matchedFaqs, rescued, confidence, threshold, discussedCategory)
+		preMergeCitations = citations
 		// DROID.md fix-list terbaru (!IMPORTANT: location gabungan — "jadi
 		// dokumen yang sama digabung saja atau tidak bisa lebih dari 1
 		// karena halaman, bab, pasal, ayat, huruf sudah digabung jadi
@@ -2619,6 +2643,22 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	if !wantsSitasi {
 		gen.Text = stripCitationMarkers(gen.Text, len(matchedChunks))
 		citations = nil
+	}
+	// DROID.md fix-list terbaru (!IMPORTANT: "penjelasan sitasi (terutama
+	// halaman, pasal, bab, ayat beserta huruf) yang ada di bubble/chat baru
+	// dan sebelumnya dengan sitasi (terutama location) saat dokumen
+	// dikirimkan masih belum sama"): giliran permintaan berkas membekukan
+	// baris PRE-MERGE ke message_citations ketika teks jawabannya bebas
+	// marker [n] — chip yang tampil memang hasil penggabungan satu dokumen,
+	// tetapi baris pre-merge menjaga SEMUA posisi (halaman, bab, pasal,
+	// ayat, huruf) sehingga permintaan file berikutnya me-replay baris itu
+	// dan menggabungkan ulang location yang PERSIS sama dengan pengiriman
+	// pertama. Teks yang masih membawa marker [n] (sudah dinomori ulang ke
+	// posisi chip gabungan) tetap membekukan daftar gabungan supaya nomor
+	// sitasi teks cocok dengan baris tersimpan.
+	var freezeCitations []CitationData
+	if fileRequested && len(citations) > 0 && stripCitationMarkers(gen.Text, len(preMergeCitations)) == gen.Text {
+		freezeCitations = preMergeCitations
 	}
 
 	// DROID.md fix-list terbaru ("faq itu source RAG juga, !IMPORTANT"):
@@ -2664,6 +2704,9 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		ConfidenceAnswer:    answerConf,
 		Bubbles:             bubbles,
 		Citations:           citations,
+		// Pre-merge rows of a marker-free file-request reply (see the
+		// freezeCitations comment above) — nil on every other turn.
+		FreezeCitations: freezeCitations,
 		// Discussed category of the cited context (DROID.md fix-list:
 		// history title = kategori yang sedang dibahas) — also the anchor
 		// that filters cross-category FAQ citations.
@@ -4353,7 +4396,14 @@ func (u *chatUseCase) buildFileRequestAnswer(chunks []VectorResult, faqs []FaqVe
 	// permintaan berkas menggabungkan sitasi satu dokumen menjadi SATU chip
 	// yang location-nya memuat semua posisi yang disitasi — teks jawaban
 	// ini deterministik (tanpa marker [n] milik LLM-1), jadi penggabungan
-	// tidak menggeser penomoran sitasi.
+	// tidak menggeser penomoran sitasi. DROID.md fix-list terbaru
+	// (!IMPORTANT: "penjelasan sitasi ... dengan sitasi saat dokumen
+	// dikirimkan masih belum sama"): baris PRE-MERGE yang dibekukan ke
+	// message_citations — permintaan file berikutnya me-replay baris itu
+	// lalu menggabungkan ulang, menghasilkan location gabungan yang
+	// PERSIS sama dengan pengiriman ini (baris gabungan tunggal akan
+	// kehilangan halaman/posisi tambahannya saat dibaca ulang).
+	unmerged := citations
 	citations, _ = mergeCitationsByDocument(citations)
 
 	text := fileCitationNarrative(citations)
@@ -4375,9 +4425,13 @@ func (u *chatUseCase) buildFileRequestAnswer(chunks []VectorResult, faqs []FaqVe
 		ConfidenceAnswer:    confidence,
 		Bubbles:             textBubbles(text),
 		Citations:           citations,
-		CategoryID:          discussedCategory,
-		TokensIn:            tokensIn,
-		TokensOut:           tokensOut,
+		// Pre-merge rows: every merged position stays freezable so a repeat
+		// request rebuilds the identical combined location (see the comment
+		// above the merge).
+		FreezeCitations: unmerged,
+		CategoryID:      discussedCategory,
+		TokensIn:        tokensIn,
+		TokensOut:       tokensOut,
 	}, true
 }
 
@@ -4939,13 +4993,27 @@ func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVecto
 // mencatat request/response-nya sendiri (modul anak + induk).
 func (u *chatUseCase) toCitations(messageID int64, answer cachedAnswer, sessionID string, module string) []entity.MessageCitation {
 	module += " - TO CITATIONS"
+	// DROID.md fix-list terbaru (!IMPORTANT: penjelasan sitasi harus SAMA
+	// antar bubble): jalur pengiriman dokumen membekukan daftar PRE-MERGE
+	// (FreezeCitations) ketika chip yang dikirim adalah hasil penggabungan
+	// satu dokumen — baris gabungan tunggal tidak memuat semua posisi
+	// (kolom halaman hanya satu int), sehingga replay-nya akan terdegradasi
+	// ("Hal. 5 dan 6 ..." → "Hal. 5 ..."). Baris pre-merge menjaga setiap
+	// posisi supaya penggabungan ulang di kemudian hari (permintaan file
+	// berikutnya / replay proven / riwayat) menghasilkan location gabungan
+	// yang PERSIS sama.
+	freeze := answer.Citations
+	if answer.FreezeCitations != nil {
+		freeze = answer.FreezeCitations
+	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
 		"message_id": messageID,
-		"candidates": len(answer.Citations),
+		"candidates": len(freeze),
+		"merged":     len(freeze) != len(answer.Citations),
 	})).Info("")
-	citations := make([]entity.MessageCitation, 0, len(answer.Citations))
+	citations := make([]entity.MessageCitation, 0, len(freeze))
 	position := 0
-	for _, item := range answer.Citations {
+	for _, item := range freeze {
 		row := entity.MessageCitation{
 			MessageID:       messageID,
 			DocumentTitle:   item.DocumentTitle,
@@ -5006,27 +5074,42 @@ func citationMetaOf(citations []CitationData) []citationMeta {
 // silently skipped for entries without a meta (pre-change cache entries
 // expire within the 600s TTL). When the restored trio yields no Location
 // (an entry cached before the location key existed), it is rebuilt so the
-// wire payload never ships a citation without its combined position.
+// wire payload never ships a citation without its combined position. The
+// freeze list (pre-merge delivery rows) folds through its own FreezeMeta
+// mirror the same way (DROID.md fix-list !IMPORTANT: penjelasan sitasi
+// sesuai antar bubble — cache-hit delivery turns freeze the full rows).
 func applyCitationMeta(answer *cachedAnswer) {
-	if answer == nil || len(answer.CitationMeta) == 0 || len(answer.Citations) == 0 {
+	if answer == nil {
 		return
 	}
-	for i := range answer.Citations {
-		if i >= len(answer.CitationMeta) {
+	answer.Citations = foldCitationMeta(answer.Citations, answer.CitationMeta)
+	answer.FreezeCitations = foldCitationMeta(answer.FreezeCitations, answer.FreezeMeta)
+}
+
+// foldCitationMeta restores one hidden page_number/bab/pasal trio mirror
+// onto its citation list (see applyCitationMeta), rebuilding an empty
+// Location from the restored trio.
+func foldCitationMeta(citations []CitationData, meta []citationMeta) []CitationData {
+	if len(meta) == 0 || len(citations) == 0 {
+		return citations
+	}
+	for i := range citations {
+		if i >= len(meta) {
 			break
 		}
-		answer.Citations[i].PageNumber = answer.CitationMeta[i].PageNumber
-		answer.Citations[i].Bab = answer.CitationMeta[i].Bab
-		answer.Citations[i].Pasal = answer.CitationMeta[i].Pasal
-		if answer.Citations[i].Location == "" &&
-			(answer.Citations[i].PageNumber != 0 || answer.Citations[i].Bab != "" || answer.Citations[i].Pasal != "") {
-			answer.Citations[i].Location = citationLocationLine(
-				[]string{answer.Citations[i].Bab},
-				[]string{answer.Citations[i].Pasal},
-				[]int{answer.Citations[i].PageNumber},
+		citations[i].PageNumber = meta[i].PageNumber
+		citations[i].Bab = meta[i].Bab
+		citations[i].Pasal = meta[i].Pasal
+		if citations[i].Location == "" &&
+			(citations[i].PageNumber != 0 || citations[i].Bab != "" || citations[i].Pasal != "") {
+			citations[i].Location = citationLocationLine(
+				[]string{citations[i].Bab},
+				[]string{citations[i].Pasal},
+				[]int{citations[i].PageNumber},
 			)
 		}
 	}
+	return citations
 }
 
 func withCitations(data []CitationData) []CitationData {

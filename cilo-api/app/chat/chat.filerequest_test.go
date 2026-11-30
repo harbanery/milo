@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -67,6 +68,18 @@ func TestFlagInstructionFileRequestRule(t *testing.T) {
 		}
 		if !strings.Contains(instruction, "TERMASUK permintaan sitasi") {
 			t.Errorf("%s: instruksi harus menggolongkan permintaan berkas sebagai permintaan sitasi", name)
+		}
+		// DROID.md fix-list terbaru (!IMPORTANT: "penjelasan sitasi
+		// (terutama halaman, pasal, bab, ayat beserta huruf) ... dengan
+		// sitasi (terutama location) saat dokumen dikirimkan masih belum
+		// sama"): narasi sumber diinstruksikan menyebut halaman + bab +
+		// pasal (ayat/huruf) dengan urutan label sumbernya, supaya
+		// sebutan lokasi di bubble sama dengan location chip sitasinya.
+		if !strings.Contains(instruction, "lengkap dengan halaman, bab, dan pasal/ayat beserta hurufnya bila ada") {
+			t.Errorf("%s: instruksi harus mengarahkan narasi sumber lengkap halaman/bab/pasal", name)
+		}
+		if !strings.Contains(instruction, "supaya sebutan lokasinya selalu SAMA dengan lokasi sitasi") {
+			t.Errorf("%s: instruksi harus menegaskan kesamaan narasi lokasi dengan sitasinya", name)
 		}
 	}
 }
@@ -356,5 +369,173 @@ func TestMergeFileRequestCitations(t *testing.T) {
 	}
 	if !strings.Contains(mergedText, "sejak 2026.") {
 		t.Errorf("teks non-sitasi tidak boleh berubah, got %q", mergedText)
+	}
+}
+
+// DROID.md fix-list terbaru (!IMPORTANT: "penjelasan sitasi (terutama
+// halaman, pasal, bab, ayat beserta huruf) yang ada di bubble/chat baru
+// dan sebelumnya dengan sitasi (terutama location) saat dokumen
+// dikirimkan masih belum sama"): jalur pengiriman dokumen membekukan baris
+// PRE-MERGE ke message_citations — chip gabungan hanya menyimpan satu
+// halaman (kolom page_number satu int), jadi membekukan chip gabungan
+// membuat permintaan file BERIKUTNYA menampilkan location yang terdegradasi
+// ("Hal. 3 dan 6 ..." → "Hal. 3 ..."). Baris pre-merge menjaga semua
+// posisi: replay + penggabungan ulang menghasilkan location dan narasi
+// yang PERSIS sama dengan pengiriman pertama.
+func TestFileRequestFreezeReplayReproducesLocation(t *testing.T) {
+	u := &chatUseCase{Log: logrus.New()}
+	unmerged := []CitationData{
+		{
+			SourceType: "document", SourceID: "601", DocumentTitle: "Perdir 018",
+			PageNumber: 3, Bab: "Bab II", Pasal: "Pasal 1 ayat (3) huruf a dan b",
+			Snippet: "Baris pertama…", Score: 0.7,
+			Location: "Hal. 3 Bab II Pasal 1 ayat (3) huruf a dan b",
+		},
+		{
+			SourceType: "document", SourceID: "602", DocumentTitle: "Perdir 018",
+			PageNumber: 6, Bab: "Bab II", Pasal: "Pasal 2 ayat (2) huruf a",
+			Snippet: "Baris kedua…", Score: 0.8,
+			Location: "Hal. 6 Bab II Pasal 2 ayat (2) huruf a",
+		},
+	}
+
+	// Pengiriman pertama: chip gabungan + narasi yang dilihat pengguna.
+	delivered, _ := mergeCitationsByDocument(unmerged)
+	if len(delivered) != 1 {
+		t.Fatalf("pengiriman = %d chip, ingin 1 chip gabungan", len(delivered))
+	}
+	wantLocation := "Hal. 3 dan 6 Bab II Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a"
+	if delivered[0].Location != wantLocation {
+		t.Fatalf("location pengiriman = %q, ingin %q", delivered[0].Location, wantLocation)
+	}
+	wantNarrative := fileCitationNarrative(delivered)
+
+	// Freeze PRE-MERGE (bukan chip gabungan) + replay + gabung ulang.
+	rows := u.toCitations(701, cachedAnswer{Citations: delivered, FreezeCitations: unmerged}, "test-session", "TEST")
+	if len(rows) != 2 {
+		t.Fatalf("freeze harus mempertahankan baris pre-merge, got %d baris", len(rows))
+	}
+	if rows[0].Position != 1 || rows[1].Position != 2 {
+		t.Errorf("posisi baris freeze = %d, %d; ingin 1, 2", rows[0].Position, rows[1].Position)
+	}
+	replayed := make([]CitationData, 0, len(rows))
+	for _, row := range rows {
+		replayed = append(replayed, citationToData(row))
+	}
+	mergedAgain, _ := mergeCitationsByDocument(replayed)
+	if len(mergedAgain) != 1 {
+		t.Fatalf("replay = %d chip, ingin 1 chip gabungan", len(mergedAgain))
+	}
+	if mergedAgain[0].Location != wantLocation {
+		t.Errorf("location replay = %q, ingin PERSIS %q", mergedAgain[0].Location, wantLocation)
+	}
+	if got := fileCitationNarrative(mergedAgain); got != wantNarrative {
+		t.Errorf("narasi replay = %q, ingin PERSIS %q", got, wantNarrative)
+	}
+}
+
+// buildFileRequestAnswer: chip yang dikirim hasil penggabungan, tetapi
+// FreezeCitations memuat daftar pre-merge (fix-list !IMPORTANT penjelasan
+// sitasi sesuai antar bubble).
+func TestBuildFileRequestAnswerFreezesPreMerge(t *testing.T) {
+	u := &chatUseCase{Log: logrus.New()}
+	chunks := []VectorResult{
+		{
+			ID: nextTestID(), DocumentID: nextTestID(), DocumentTitle: "Perdir 018",
+			PageNumber: 3, Bab: "Bab II", Pasal: "Pasal 1 ayat (3) huruf a",
+			Content: "Ketentuan pertama.", Score: 0.72,
+		},
+		{
+			ID: nextTestID(), DocumentID: nextTestID(), DocumentTitle: "Perdir 018",
+			PageNumber: 6, Bab: "Bab II", Pasal: "Pasal 2 ayat (2) huruf a",
+			Content: "Ketentuan kedua.", Score: 0.75,
+		},
+	}
+
+	answer, ok := u.buildFileRequestAnswer(chunks, nil, false, 0.75, 50, 0, 0, "test-session", "TEST")
+	if !ok {
+		t.Fatal("giliran di atas threshold harus dikonversi")
+	}
+	if len(answer.Citations) != 1 {
+		t.Fatalf("chip terkirim = %d, ingin 1 chip gabungan", len(answer.Citations))
+	}
+	if len(answer.FreezeCitations) != 2 {
+		t.Fatalf("FreezeCitations = %d baris, ingin 2 baris pre-merge", len(answer.FreezeCitations))
+	}
+	if answer.FreezeCitations[0].PageNumber != 3 || answer.FreezeCitations[1].PageNumber != 6 {
+		t.Errorf("baris freeze harus memuat halaman 3 dan 6, got %d dan %d",
+			answer.FreezeCitations[0].PageNumber, answer.FreezeCitations[1].PageNumber)
+	}
+}
+
+// toCitations membekukan FreezeCitations bila diisi — baris yang tersimpan
+// adalah daftar pre-merge, bukan chip gabungan yang dikirim.
+func TestToCitationsFreezesPreMergeList(t *testing.T) {
+	u := &chatUseCase{Log: logrus.New()}
+	delivered := []CitationData{{
+		SourceType: "document", SourceID: "701", DocumentTitle: "Perdir 018",
+		PageNumber: 3, Bab: "Bab II", Pasal: "Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a",
+		Snippet: "…", Location: "Hal. 3 dan 6 Bab II Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a",
+	}}
+	unmerged := []CitationData{
+		{SourceType: "document", SourceID: "801", DocumentTitle: "Perdir 018", PageNumber: 3, Bab: "Bab II", Pasal: "Pasal 1 ayat (3) huruf a dan b", Snippet: "a"},
+		{SourceType: "document", SourceID: "802", DocumentTitle: "Perdir 018", PageNumber: 6, Bab: "Bab II", Pasal: "Pasal 2 ayat (2) huruf a", Snippet: "b"},
+	}
+
+	rows := u.toCitations(801, cachedAnswer{Citations: delivered, FreezeCitations: unmerged}, "test-session", "TEST")
+
+	if len(rows) != 2 {
+		t.Fatalf("toCitations() = %d baris, ingin 2 baris pre-merge", len(rows))
+	}
+	if rows[0].PageNumber != 3 || rows[1].PageNumber != 6 {
+		t.Errorf("halaman baris freeze = %d, %d; ingin 3, 6", rows[0].PageNumber, rows[1].PageNumber)
+	}
+	if rows[0].Pasal != "Pasal 1 ayat (3) huruf a dan b" || rows[1].Pasal != "Pasal 2 ayat (2) huruf a" {
+		t.Errorf("pasal baris freeze = %q / %q; ingin baris pre-merge terpisah", rows[0].Pasal, rows[1].Pasal)
+	}
+}
+
+// FreezeCitations juga harus selamat dari round-trip cache Redis (meta
+// mirror-nya sendiri) supaya giliran cache-hit jalur permintaan berkas
+// tetap membekukan baris pre-merge yang lengkap.
+func TestFreezeMetaSurvivesCacheRoundTrip(t *testing.T) {
+	delivered := []CitationData{{
+		SourceType: "document", SourceID: "901", DocumentTitle: "Perdir 018",
+		PageNumber: 3, Bab: "Bab II", Pasal: "Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a",
+		Snippet: "…", Location: "Hal. 3 dan 6 Bab II Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a",
+	}}
+	unmerged := []CitationData{
+		{SourceType: "document", SourceID: "902", DocumentTitle: "Perdir 018", PageNumber: 3, Bab: "Bab II", Pasal: "Pasal 1 ayat (3) huruf a dan b", Snippet: "a"},
+		{SourceType: "document", SourceID: "903", DocumentTitle: "Perdir 018", PageNumber: 6, Bab: "Bab II", Pasal: "Pasal 2 ayat (2) huruf a", Snippet: "b"},
+	}
+
+	answer := cachedAnswer{
+		Answer:          "Menurut **Perdir 018**, Hal. 3 dan 6 Bab II Pasal 1 ayat (3) huruf a dan b, Pasal 2 ayat (2) huruf a.",
+		Citations:       delivered,
+		FreezeCitations: unmerged,
+	}
+	answer.CitationMeta = citationMetaOf(answer.Citations)
+	answer.FreezeMeta = citationMetaOf(answer.FreezeCitations)
+
+	encoded, err := json.Marshal(answer)
+	if err != nil {
+		t.Fatalf("Marshal() error: %v", err)
+	}
+	var restored cachedAnswer
+	if err := json.Unmarshal(encoded, &restored); err != nil {
+		t.Fatalf("Unmarshal() error: %v", err)
+	}
+
+	applyCitationMeta(&restored)
+
+	if len(restored.FreezeCitations) != 2 {
+		t.Fatalf("FreezeCitations round-trip = %d baris, ingin 2", len(restored.FreezeCitations))
+	}
+	if restored.FreezeCitations[0].PageNumber != 3 || restored.FreezeCitations[1].PageNumber != 6 {
+		t.Errorf("trio freeze = %d/%d; ingin 3/6 setelah meta dilipat balik",
+			restored.FreezeCitations[0].PageNumber, restored.FreezeCitations[1].PageNumber)
+	}
+	if restored.FreezeCitations[0].Bab != "Bab II" || restored.FreezeCitations[1].Pasal != "Pasal 2 ayat (2) huruf a" {
+		t.Errorf("trio freeze bab/pasal salah setelah meta dilipat balik, got %+v", restored.FreezeCitations)
 	}
 }
