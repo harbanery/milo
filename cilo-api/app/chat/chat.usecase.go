@@ -1420,13 +1420,33 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		// docs/score.md §3.5: hash memakai query embedding yang diperkaya
 		// riwayat — jawaban follow-up tidak tertukar antar konteks.
 		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(embedQuery))
-		answer, hit = u.readAnswerCache(c.Context(), cacheKey, sessionID, module)
+		// DROID.md fix-list terbaru (!IMPORTANT sitasi antar conversation:
+		// "untuk sitasinya ada yang masih kesimpan dari chat sebelumnya dan
+		// beda conversation ... saat buat conversation baru & topic yang
+		// berbeda dan meminta dokumen masih mengirimkan dokumen a padahal
+		// harusnya dokumen b, tolong disesuaikan cache/redis-nya"): giliran
+		// permintaan berkas TIDAK boleh memakai cache jawaban global maupun
+		// replay proven — keduanya lintas conversation (proven mencocokkan
+		// teks pesan secara eksak dan frasa "kirim dokumennya" sama di mana
+		// saja), sehingga conversation baru tanpa sitasi tersimpan akan
+		// kebagian dokumen conversation LAMA. Permintaan berkas selalu
+		// diselesaikan dari konteks conversation INI (replay riwayat di
+		// atas, atau retrieval segar di bawah) dan hasilnya tidak
+		// dituliskan kembali ke cache global. Aturannya terpusat di
+		// answerCacheEligible agar bisa diuji.
+		cacheEligible := answerCacheEligible(message)
+		if cacheEligible {
+			answer, hit = u.readAnswerCache(c.Context(), cacheKey, sessionID, module)
+		}
 		if !hit {
-			if proven := u.lookupProvenAnswer(message, sessionID, module); proven != nil {
-				answer = *proven
-				replayed = true
-				u.writeAnswerCache(context.Background(), cacheKey, *proven, sessionID, module)
-			} else {
+			if cacheEligible {
+				if proven := u.lookupProvenAnswer(message, sessionID, module); proven != nil {
+					answer = *proven
+					replayed = true
+					u.writeAnswerCache(context.Background(), cacheKey, *proven, sessionID, module)
+				}
+			}
+			if !replayed {
 				answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.CategoryID, nil)
 				if err != nil {
 					// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
@@ -1434,7 +1454,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 					// error saja; fallback error TIDAK di-cache.
 					u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 					answer = u.buildErrorFallbackFor(err, conversation.CategoryID, sessionID, module)
-				} else {
+				} else if cacheEligible {
 					u.writeAnswerCache(context.Background(), cacheKey, answer, sessionID, module)
 				}
 			}
@@ -3239,6 +3259,26 @@ var fileRequestFileRegex = regexp.MustCompile(`(?i)file|dokumen|berkas|lampiran|
 func fileRequestIntent(message string) bool {
 	lower := strings.ToLower(message)
 	return fileRequestDeliveryRegex.MatchString(lower) && fileRequestFileRegex.MatchString(lower)
+}
+
+// answerCacheEligible reports whether a text turn may consult and write
+// the GLOBAL Redis answer cache and the cross-conversation proven replay
+// (DROID.md fix-list terbaru !IMPORTANT sitasi antar conversation: "untuk
+// sitasinya ada yang masih kesimpan dari chat sebelumnya dan beda
+// conversation, contohnya ada dokumen a dan b sebelumnya sempet minta
+// dokumen dapatnya dokumen a namun saat buat conversation baru & topic
+// yang berbeda dan meminta dokumen masih mengirimkan dokumen a padahal
+// harusnya dokumen b, tolong disesuaikan cache/redis-nya"). A file-request
+// turn is conversation-scoped: FindProvenAnswer matches the preceding USER
+// message text EXACTLY across every conversation, and the bare file
+// phrase ("kirim dokumennya") is identical everywhere, so a new
+// conversation without stored citations would be served the OLD
+// conversation's documents. File-request turns therefore never read the
+// answer cache, never consult the proven replay, and never write their
+// answer back to the global cache — they resolve from THIS conversation
+// (replyFileRequestFromHistory above, or a fresh retrieval below).
+func answerCacheEligible(message string) bool {
+	return !fileRequestIntent(message)
 }
 
 // appendContactSupport appends the contact bubble to a live reply and the

@@ -143,7 +143,7 @@ func TestCitationWireJSONHidesStructuredLocation(t *testing.T) {
 // the structured trio there either.
 func TestChatResponseCitationsHideStructuredLocation(t *testing.T) {
 	payload, err := json.Marshal(ChatResponse{
-		Answer: "ok [1]",
+		Answer:  "ok [1]",
 		Bubbles: []Bubble{{Type: BubbleText, Text: "ok [1]"}},
 		Citations: []CitationData{{
 			SourceType: "document",
@@ -224,7 +224,7 @@ func TestCitationMetaSurvivesCacheRoundTrip(t *testing.T) {
 // trio.
 func TestCitationMetaRebuildsMissingLocation(t *testing.T) {
 	restored := cachedAnswer{
-		Citations: []CitationData{{SourceType: "document", Title: "Panduan Cuti", Snippet: "…"}},
+		Citations:    []CitationData{{SourceType: "document", Title: "Panduan Cuti", Snippet: "…"}},
 		CitationMeta: []citationMeta{{PageNumber: 12, Bab: "BAB IV", Pasal: "Pasal 8"}},
 	}
 
