@@ -79,13 +79,22 @@ export async function findFeedbacks(conversationId: string): Promise<Map<string,
   return new Map(rows.rows.map((row) => [row.message_id, row]));
 }
 
-/** Raw message_citations row joined with its live document metadata. */
-type CitationRow = Omit<Citation, "document_file_name" | "document_type"> & {
+/** Raw message_citations row joined with its live document metadata. The
+ *  structured page_number/bab/pasal columns ride here (DROID.md fix-list
+ *  !IMPORTANT: they are merged into the combined `location` and never
+ *  leave the API as separate keys). */
+type CitationRow = Omit<
+  Citation,
+  "document_file_name" | "document_type" | "location"
+> & {
   message_id: string;
   chunk_id: string | null;
   faq_id: string | null;
   document_file_name: string | null;
   document_mime: string | null;
+  page_number: number;
+  bab: string | null;
+  pasal: string | null;
 };
 
 /** Citations of every message in the conversation, position-ordered. */
@@ -122,6 +131,27 @@ function documentType(mime: string | null, fileName: string | null): string {
   return ["pdf", "pptx", "docx", "xlsx", "xls", "doc", "txt"].includes(ext) ? ext : "";
 }
 
+/**
+ * Combined one-line citation position (DROID.md fix-list !IMPORTANT:
+ * "takeout halaman (page_number), bab, pasal, ayat beserta huruf di
+ * response & karena sudah menggabungkan jadi satu (namanya location)") —
+ * a TS mirror of citationToData/citationLocationLine in cilo-api so the
+ * admin transcript shows the exact string the portal/mobile bubbles
+ * carry: the page leads as "Hal. N", the bab follows, then the pasal
+ * label(s). Merged file-request rows already store the joined pasal list
+ * in the pasal column, so the same call reproduces their combined value.
+ */
+function citationLocation(pageNumber: number, bab: string | null, pasal: string | null): string {
+  const lead: string[] = [];
+  if (pageNumber > 0) lead.push(`Hal. ${pageNumber}`);
+  const trimmedBab = (bab ?? "").trim();
+  if (trimmedBab) lead.push(trimmedBab);
+  const trimmedPasal = (pasal ?? "").trim();
+  if (lead.length === 0) return trimmedPasal;
+  if (!trimmedPasal) return lead.join(" ");
+  return `${lead.join(" ")} ${trimmedPasal}`;
+}
+
 /** Build the {conversation, messages[]} detail with citations attached. */
 export async function getDetail(id: string): Promise<ConversationDetail | null> {
   const conversation = await findByID(id);
@@ -147,9 +177,9 @@ export async function getDetail(id: string): Promise<ConversationDetail | null> 
       // (pdf/pptx/txt) — diresolve live dari dokumen chunk-nya.
       document_file_name: citation.document_file_name ?? undefined,
       document_type: sourceType === "document" ? documentType(citation.document_mime, citation.document_file_name) || undefined : undefined,
-      page_number: citation.page_number,
-      bab: citation.bab,
-      pasal: citation.pasal,
+      // DROID.md fix-list !IMPORTANT: structured page/bab/pasal are taken
+      // out of the response — only the combined location leaves the API.
+      location: citationLocation(citation.page_number, citation.bab, citation.pasal) || undefined,
       snippet: citation.snippet,
       position: citation.position,
     });

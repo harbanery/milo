@@ -68,9 +68,18 @@ type CitationData struct {
 	// response baik pdf, pptx atau txt"). Empty for FAQ citations.
 	DocumentFileName string  `json:"document_file_name,omitempty"`
 	DocumentType     string  `json:"document_type,omitempty"`
-	PageNumber       int     `json:"page_number,omitempty"`
-	Bab              string  `json:"bab,omitempty"`
-	Pasal            string  `json:"pasal,omitempty"`
+	// PageNumber/Bab/Pasal stay as Go fields — they feed
+	// citationLocationLine, the same-document merge, and the
+	// message_citations freeze — but they are HIDDEN from every JSON the
+	// client sees (json:"-"): the wire payload exposes the combined
+	// `location` alone (DROID.md fix-list !IMPORTANT: "takeout halaman
+	// (page_number), bab, pasal, ayat beserta huruf di response"). The
+	// Redis answer cache keeps the trio alive through cachedAnswer's
+	// citation_meta mirror so a cache-hit freeze still stores the
+	// structured columns.
+	PageNumber int    `json:"-"`
+	Bab        string `json:"-"`
+	Pasal      string `json:"-"`
 	// Location is the combined one-line position of the cited source —
 	// the page number leads as a "Hal. N" prefix, the bab follows, and the
 	// pasal label(s) (ayat+huruf already folded in by the chunker and the
@@ -132,6 +141,14 @@ type cachedAnswer struct {
 	ConfidenceAnswer    float64          `json:"confidence_answer,omitempty"`
 	Bubbles             []Bubble         `json:"bubbles"`
 	Citations           []CitationData   `json:"citations"`
+	// CitationMeta mirrors the hidden page_number/bab/pasal of each
+	// citation (DROID.md fix-list !IMPORTANT: the trio is taken out of the
+	// wire JSON, so it cannot survive the Redis round-trip inside
+	// `citations` anymore). writeAnswerCacheRow fills it before marshaling
+	// and readAnswerCacheRow folds it back after unmarshaling — the
+	// cache-hit freeze into message_citations keeps receiving the
+	// structured columns. Same length/order as Citations.
+	CitationMeta []citationMeta `json:"citation_meta,omitempty"`
 	ContactCard         *ContactCardData `json:"contact_card,omitempty"`
 	// CategoryID is the knowledge category of the cited context
 	// (DROID.md fix-list history conversations: conversations.category_id
@@ -153,6 +170,17 @@ type cachedAnswer struct {
 	// message records 0 tokens + api_call=false instead.
 	TokensIn  int `json:"tokens_in,omitempty"`
 	TokensOut int `json:"tokens_out,omitempty"`
+}
+
+// citationMeta is the Redis-only carrier of the structured location columns
+// (DROID.md fix-list !IMPORTANT: "takeout halaman (page_number), bab, pasal
+// ... di response"). It rides next to each cached citation so the trio —
+// hidden from the client JSON via json:"-" — still survives the cache
+// serialization for the message_citations freeze and the history rebuild.
+type citationMeta struct {
+	PageNumber int    `json:"page_number,omitempty"`
+	Bab        string `json:"bab,omitempty"`
+	Pasal      string `json:"pasal,omitempty"`
 }
 
 // VectorResult is one row of the pgvector similarity search.

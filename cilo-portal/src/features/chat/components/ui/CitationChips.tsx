@@ -6,16 +6,17 @@ import { Badge } from "@/components/ui/Badge";
 import type { Citation } from "@/types";
 import { cn, formatScore } from "@/utils/helpers";
 
-/** Build the human-readable citation label (document title or FAQ question). */
+/** Build the human-readable citation label (document title or FAQ question).
+ *  DROID.md fix-list !IMPORTANT: the position rides as the combined
+ *  `location` value — the structured page_number/bab/pasal keys are taken
+ *  out of the API response, so the chip never composes them itself. */
 function citationLabel(citation: Citation): string {
   if (citation.source_type === "faq") {
     return citation.title;
   }
   const doc = citation.document_title || citation.title;
   const parts = [doc];
-  if (citation.bab) parts.push(citation.bab);
-  if (citation.pasal) parts.push(citation.pasal);
-  if (citation.page_number) parts.push(`hal. ${citation.page_number}`);
+  if (citation.location) parts.push(citation.location);
   return parts.filter(Boolean).join(" · ");
 }
 

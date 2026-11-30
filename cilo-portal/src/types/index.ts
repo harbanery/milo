@@ -75,9 +75,15 @@ export interface Citation {
   /** Complete stored file name + short kind (pdf/pptx/txt) of the cited document. */
   document_file_name?: string;
   document_type?: string;
-  page_number?: number;
-  bab?: string;
-  pasal?: string;
+  /**
+   * Combined one-line position of the cited source — page, bab, and pasal
+   * (ayat+huruf folded in) merged by the backend (DROID.md fix-list
+   * !IMPORTANT: "takeout halaman (page_number), bab, pasal, ayat beserta
+   * huruf di response & karena sudah menggabungkan jadi satu (namanya
+   * location)"). The structured page_number/bab/pasal keys never leave the
+   * API — this is the only location carrier.
+   */
+  location?: string;
   title: string;
   snippet: string;
   url?: string | null;

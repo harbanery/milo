@@ -141,9 +141,14 @@ export interface Citation {
   /** Complete stored file name + short kind (pdf/pptx/txt) of the cited document. */
   document_file_name?: string;
   document_type?: string;
-  page_number: number;
-  bab: string;
-  pasal: string;
+  /**
+   * Combined one-line position of the cited source (DROID.md fix-list
+   * !IMPORTANT: "takeout halaman (page_number), bab, pasal, ayat beserta
+   * huruf di response & karena sudah menggabungkan jadi satu (namanya
+   * location)") — page, bab, and pasal merged server-side; the structured
+   * page_number/bab/pasal keys no longer leave the admin API.
+   */
+  location?: string;
   snippet: string;
   position: number;
 }

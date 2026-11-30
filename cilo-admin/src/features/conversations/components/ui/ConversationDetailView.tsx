@@ -53,14 +53,12 @@ function renderInline(text: string): ReactNode[] {
   return nodes;
 }
 
+// DROID.md fix-list !IMPORTANT: the citation position is the combined
+// `location` value served by the API — page, bab, and pasal merged into
+// one line ("Hal. 2 Pasal 1 ayat (3) huruf a dan b, ..."), so the view
+// never composes the structured parts itself.
 function citationLocation(citation: Citation): string {
-  return [
-    citation.page_number ? `Hal. ${citation.page_number}` : "",
-    citation.bab,
-    citation.pasal,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return citation.location ?? "";
 }
 
 function CitationList({ citations }: { citations: Citation[] }) {

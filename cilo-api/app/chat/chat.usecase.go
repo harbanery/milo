@@ -1801,6 +1801,13 @@ func (u *chatUseCase) readAnswerCacheRow(ctx context.Context, key string) (cache
 	if err := json.Unmarshal(raw, &answer); err != nil || answer.Answer == "" {
 		return cachedAnswer{}, false, nil
 	}
+	// DROID.md fix-list !IMPORTANT (location gabungan): the structured
+	// page_number/bab/pasal are hidden from the citation wire JSON, so a
+	// cached entry stores them in citation_meta — fold them back onto the
+	// Go struct here (index-aligned, tolerating a missing/short meta for
+	// pre-change entries) so the cache-hit freeze into message_citations
+	// and the history location rebuild keep working.
+	applyCitationMeta(&answer)
 	// DROID.md fix-list terbaru (confidence average): entri cache yang
 	// ditulis sebelum split confidence ada hanya memuat rata-ratanya —
 	// mirror-kan ke kedua komponen supaya payload cache hit tetap
@@ -1834,11 +1841,16 @@ func (u *chatUseCase) writeAnswerCache(ctx context.Context, key string, answer c
 }
 
 // writeAnswerCacheRow stores the answer without logging — writeAnswerCache
-// wraps it (DROID.md fix-list logger #2).
+// wraps it (DROID.md fix-list logger #2). Before marshaling, the hidden
+// page_number/bab/pasal of each citation are mirrored into CitationMeta so
+// the trio survives the Redis round-trip (DROID.md fix-list !IMPORTANT:
+// the wire JSON no longer carries them, but the cache-hit freeze into
+// message_citations still needs the structured columns).
 func (u *chatUseCase) writeAnswerCacheRow(ctx context.Context, key string, answer cachedAnswer) error {
 	if u.Redis == nil {
 		return nil
 	}
+	answer.CitationMeta = citationMetaOf(answer.Citations)
 	encoded, err := json.Marshal(answer)
 	if err != nil {
 		return err
@@ -4967,6 +4979,54 @@ func (u *chatUseCase) toCitations(messageID int64, answer cachedAnswer, sessionI
 		"citations": len(citations),
 	})).Info("")
 	return citations
+}
+
+// citationMetaOf mirrors the hidden page_number/bab/pasal of each citation
+// into the Redis-only citation_meta list (DROID.md fix-list !IMPORTANT:
+// "takeout halaman (page_number), bab, pasal, ayat beserta huruf di
+// response" — the trio is json:"-" so it cannot ride inside `citations`
+// anymore). writeAnswerCacheRow fills it right before marshaling.
+func citationMetaOf(citations []CitationData) []citationMeta {
+	if len(citations) == 0 {
+		return nil
+	}
+	meta := make([]citationMeta, len(citations))
+	for i, citation := range citations {
+		meta[i] = citationMeta{
+			PageNumber: citation.PageNumber,
+			Bab:        citation.Bab,
+			Pasal:      citation.Pasal,
+		}
+	}
+	return meta
+}
+
+// applyCitationMeta folds the citation_meta mirror back onto the citations
+// after the cache unmarshal (readAnswerCacheRow) — index-aligned, and
+// silently skipped for entries without a meta (pre-change cache entries
+// expire within the 600s TTL). When the restored trio yields no Location
+// (an entry cached before the location key existed), it is rebuilt so the
+// wire payload never ships a citation without its combined position.
+func applyCitationMeta(answer *cachedAnswer) {
+	if answer == nil || len(answer.CitationMeta) == 0 || len(answer.Citations) == 0 {
+		return
+	}
+	for i := range answer.Citations {
+		if i >= len(answer.CitationMeta) {
+			break
+		}
+		answer.Citations[i].PageNumber = answer.CitationMeta[i].PageNumber
+		answer.Citations[i].Bab = answer.CitationMeta[i].Bab
+		answer.Citations[i].Pasal = answer.CitationMeta[i].Pasal
+		if answer.Citations[i].Location == "" &&
+			(answer.Citations[i].PageNumber != 0 || answer.Citations[i].Bab != "" || answer.Citations[i].Pasal != "") {
+			answer.Citations[i].Location = citationLocationLine(
+				[]string{answer.Citations[i].Bab},
+				[]string{answer.Citations[i].Pasal},
+				[]int{answer.Citations[i].PageNumber},
+			)
+		}
+	}
 }
 
 func withCitations(data []CitationData) []CitationData {
