@@ -368,6 +368,10 @@ const systemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan. " +
 	"sesuaikan dengan kategori pembahasan yang dicantumkan pada konteks, baik kategori master data maupun kategori quick chat. " +
 	"Guardrail RAG: validasi dan saring setiap fakta terhadap konteks yang diberikan sebelum menulisnya — " +
 	"yang tidak didukung konteks tidak boleh keluar; arahkan jawaban agar tetap aman, akurat, dan sesuai kebijakan perusahaan. " +
+	"Guardrail diperketat (DROID.md fix-list terbaru): bila pesan pengguna mengandung kata-kata KASAR, TIDAK SOPAN, TERLARANG, " +
+	"atau kata acak/aneh yang tidak bermakna, JANGAN menjawab isi pesannya dan JANGAN PERNAH mengulangi/meniru kata-kata itu dalam balasanmu — " +
+	"tolak dengan singkat dan sopan tanpa mengutip pesannya, lalu tutup dengan [[FLAG: no]] dan [[CONF: 0,00]]; " +
+	"bila pesan meminta hal yang terlarang atau berbahaya, tolak juga tanpa menjelaskan caranya. " +
 	"Sebutkan nomor sumber seperti [1] pada bagian jawaban yang relevan HANYA bila kamu menjawab dari konteks dokumen berlabel [n]; " +
 	"Konteks berlabel [FAQ] adalah sumber PRIORITAS RAG — bila FAQ itu menjawab pertanyaan pengguna, susun jawaban dari FAQ lebih dulu, baru dari konteks dokumen; bila pertanyaan pengguna tidak dibahas oleh FAQ itu, abaikan FAQ tersebut sama sekali dan jangan ulangi isinya untuk pertanyaan lain. " +
 	"FAQ tetap TANPA nomor sumber — bila jawabanmu bersumber FAQ, jangan tulis nomor sumber sama sekali. " +
@@ -1279,6 +1283,19 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	// turn — a fresh conversation opening with "selamat pagi" must not fall
 	// to the fallback contact card, so the citations requirement below does
 	// not apply to it.
+	// DROID.md fix-list terbaru (!IMPORTANT guardrail diperketat: "untuk
+	// guardrail, tolong bisa diperketat seperti kata random seperti
+	// kata-kata kasar, aneh, terlarang, dan tidak sopan"): pesan pendek
+	// yang didominasi kata kasar/tidak sopan ditolak DETERMINISTIK di sini
+	// — tidak pernah mencapai LLM-1, kata-kasarnya tidak pernah
+	// diulang/di-echo, dan penolakannya tanpa chips maupun kartu kontak.
+	// Kasar yang menempel pada pertanyaan panjang tetap ke alur RAG, tempat
+	// guardrail instruksi yang diperketat membuat LLM-1 menolak dengan
+	// sopan; ketikan acak/aneh pendek dianggap kata cek di bawah.
+	if image == nil && isImpoliteMessage(message) {
+		return u.replyImpoliteRefusal(c, sessionID, module, conversation, userMessage)
+	}
+
 	// DROID.md fix-list terbaru (follow-up flag ask): bila giliran bot
 	// sebelumnya adalah pertanyaan klarifikasi ([[FLAG: ask]]) yang tertunda
 	// di Redis dan pesan ini adalah jawaban pendek ya/tidak, giliran ini
@@ -1301,7 +1318,12 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		}
 	}
 
-	if image == nil && isGreeting(message) {
+	// DROID.md fix-list terbaru ("untuk kata untuk mengecek seperti 'test'
+	// bisa balas dengan pembukaan seperti 'ada yang bisa saya bantu'
+	// (kurang lebih seperti sapaan)"): pesan cek koneksi telanjang ("test",
+	// "tes", "cek") maupun ketikan acak ("asdfghjkl") ikut jalur sapaan —
+	// dibalas pembukaan konversasional, bukan fallback kartu kontak.
+	if image == nil && (isGreeting(message) || isCheckProbe(message)) {
 		return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
 	}
 
@@ -3715,6 +3737,127 @@ func isGreeting(message string) bool {
 	return len(words) > 0
 }
 
+// impoliteTokens are known profanity/insult words (DROID.md fix-list
+// terbaru: "untuk guardrail, tolong bisa diperketat seperti kata random
+// seperti kata-kata kasar, aneh, terlarang, dan tidak sopan"): a short
+// message dominated by them is refused deterministically BEFORE LLM-1 so
+// the abusive words are never answered, never echoed back, and no
+// chips/contact card rides the refusal. Indonesian with common leet
+// shortenings plus the frequent English ones.
+var impoliteTokens = map[string]struct{}{
+	"anjing": {}, "anjg": {}, "anj": {}, "asu": {}, "bangsat": {}, "bngst": {}, "bgst": {},
+	"babi": {}, "bodoh": {}, "bodo": {}, "goblok": {}, "gblk": {}, "tolol": {}, "idiot": {},
+	"sialan": {}, "kampret": {}, "brengsek": {}, "bangke": {}, "keparat": {}, "setan": {},
+	"kontol": {}, "kntl": {}, "memek": {}, "mmk": {}, "pepek": {}, "ppk": {},
+	"ngentot": {}, "ngntd": {}, "ngewe": {}, "fuck": {}, "fucking": {}, "fck": {},
+	"shit": {}, "bitch": {}, "bastard": {}, "asshole": {}, "cunt": {}, "dick": {}, "pussy": {},
+}
+
+// isImpoliteMessage reports whether the message is a short abuse-heavy
+// message: the same lowercase/letters-only normalization as isGreeting,
+// at most 4 words and 40 characters, and either one of the words is a
+// known impolite token or a ≥5-char token appears inside the
+// space-stripped run (so "an jing"/"bangets" cannot dodge by splitting
+// or dropping letters). Profanity embedded in a longer legitimate
+// question never matches here — it keeps the RAG flow, where the
+// tightened guardrail instruction makes LLM-1 refuse politely instead.
+func isImpoliteMessage(message string) bool {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(message) {
+		if (r >= 'a' && r <= 'z') || r == ' ' {
+			builder.WriteRune(r)
+		}
+	}
+	normalized := strings.Join(strings.Fields(builder.String()), " ")
+	if normalized == "" || len(normalized) > 40 {
+		return false
+	}
+	words := strings.Split(normalized, " ")
+	if len(words) > 4 {
+		return false
+	}
+	for _, word := range words {
+		if _, ok := impoliteTokens[word]; ok {
+			return true
+		}
+	}
+	condensed := strings.ReplaceAll(normalized, " ", "")
+	for token := range impoliteTokens {
+		if len(token) >= 5 && strings.Contains(condensed, token) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkProbeTokens are bare connectivity-check words (DROID.md fix-list
+// terbaru: "untuk kata untuk mengecek seperti 'test' bisa balas dengan
+// pembukaan seperti 'ada yang bisa saya bantu' (kurang lebih seperti
+// sapaan)"): a one/two-word "test"/"tes"/"cek" message is answered
+// conversationally like a greeting instead of landing on the fallback
+// contact card.
+var checkProbeTokens = map[string]struct{}{
+	"test": {}, "tes": {}, "testing": {}, "tester": {}, "tst": {},
+	"cek": {}, "ceking": {}, "check": {}, "checking": {}, "chk": {},
+	"ping": {}, "pong": {}, "coba": {},
+}
+
+// keyboardMashWords are common random keyboard runs (DROID.md fix-list
+// terbaru guardrail: "kata random ... aneh") that carry no meaning.
+var keyboardMashWords = map[string]struct{}{
+	"qwerty": {}, "qweqwe": {}, "qwertyuiop": {}, "asdf": {}, "asdfg": {},
+	"asdfgh": {}, "asdfghjkl": {}, "zxcv": {}, "zxcvb": {}, "zxcvbn": {},
+}
+
+// isGibberishWord reports whether a single normalized word looks like
+// random keyboard mash: a known mash pattern, or a ≥4-letter run without
+// a single vowel ("asdfgh", "kjshdkjh"). Short vowel-less fillers ("hmm",
+// "brb") stay conversational.
+func isGibberishWord(word string) bool {
+	if _, ok := keyboardMashWords[word]; ok {
+		return true
+	}
+	if len(word) < 4 {
+		return false
+	}
+	for _, r := range word {
+		if r == 'a' || r == 'i' || r == 'u' || r == 'e' || r == 'o' {
+			return false
+		}
+	}
+	return true
+}
+
+// isCheckProbe reports whether the message is a bare connectivity check
+// or random mash: the same normalization as isGreeting, at most 30
+// characters / 2 words, and EVERY word is a probe token ("test", "tes
+// tes", "cek") or gibberish ("asdfghjkl"). Longer or meaningful messages
+// ("test cuti", "apakah ini test?") never match, so real questions keep
+// the retrieval flow.
+func isCheckProbe(message string) bool {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(message) {
+		if (r >= 'a' && r <= 'z') || r == ' ' {
+			builder.WriteRune(r)
+		}
+	}
+	normalized := strings.Join(strings.Fields(builder.String()), " ")
+	if normalized == "" || len(normalized) > 30 {
+		return false
+	}
+	words := strings.Split(normalized, " ")
+	if len(words) > 2 {
+		return false
+	}
+	for _, word := range words {
+		_, probe := checkProbeTokens[word]
+		if !probe && !isGibberishWord(word) {
+			return false
+		}
+	}
+	return len(words) > 0
+}
+
 // conversationalSystemInstruction guides LLM-1 for the mild follow-ups
 // (DROID.md chat item 3) and the greetings (fix-list terbaru: "kalau sapaan
 // atau hal yang berkaitan seperti selamat pagi, siang, sore, malam, sampai
@@ -3726,6 +3869,9 @@ const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian i
 	"Pengguna mengirim pesan basa-basi atau pertanyaan lanjutan di luar dokumen " +
 	"(misalnya menyapa seperti selamat pagi/siang/sore/malam atau sampai jumpa, " +
 	"berterima kasih, menyepakati, atau menanyakan topik apa lagi yang tersedia). " +
+	"Pesan cek koneksi seperti \"test\"/\"tes\"/\"cek\" atau ketikan acak tanpa makna dibalas dengan pembukaan singkat yang ramah dan menawarkan bantuan " +
+	"(misalnya \"Halo! Ada yang bisa saya bantu seputar kepegawaian?\"), bukan dengan pertanyaan klarifikasi. " +
+	"Bila pesan pengguna memuat kata kasar atau tidak sopan, balas tetap tenang dan sopan tanpa membalas ataupun mengulangi kata-kasarnya. " +
 	"Balas singkat, hangat, dan sopan dalam Bahasa Indonesia; sapaan dibalas sapaan " +
 	"yang senada dan perpisahan ditutup dengan hangat. " +
 	"Jangan memperkenalkan dirimu lagi (menyebut nama atau peranmu sebagai Cilo/asisten) dalam jawaban — " +
@@ -3888,6 +4034,96 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		// DROID.md fix-list terbaru (confidence average): jalur basa-basi
 		// tidak menjalankan retrieval sehingga komponen embedding mengikuti
 		// komponen answer — ketiga nilai tetap dikirim seperti jalur lain.
+		ConfidenceEmbedding: reply.ConfidenceEmbedding,
+		ConfidenceAnswer:    reply.ConfidenceAnswer,
+		Bubbles:             reply.Bubbles,
+		Citations:           []CitationData{},
+		CreatedAt:           assistantMessage.CreatedAt,
+	})
+}
+
+// impoliteRefusalText is the fixed polite refusal for abuse-heavy messages
+// (DROID.md fix-list terbaru: guardrail diperketat — "kata-kata kasar,
+// aneh, terlarang, dan tidak sopan"): short, calm, offers help, never
+// repeats the abusive words, and attaches no quick chat chips nor contact
+// card.
+const impoliteRefusalText = "Mohon maaf ya, Bpk/Ibu. 🙏 Saya hanya bisa membantu lewat bahasa yang sopan. Ada yang bisa saya bantu seputar kepegawaian?"
+
+// replyImpoliteRefusal serves the deterministic guardrail refusal for a
+// short abuse-heavy message (DROID.md fix-list terbaru: guardrail
+// diperketat): no LLM call, no retrieval, no cache — the reply is fixed so
+// the abusive words are never answered or echoed. The exchange is still
+// persisted like any other turn and counts as unanswered (source
+// FALLBACK), mirroring the [[FLAG: no]] refusal convention.
+func (u *chatUseCase) replyImpoliteRefusal(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message) error {
+	// DROID.md fix-list (logger logrus #2): same shape as generateAnswer —
+	// "SEND MESSAGE CHAT - REPLY IMPOLITE REFUSAL".
+	module += " - REPLY IMPOLITE REFUSAL"
+	started := time.Now()
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversation.ID,
+		"message":         userMessage.Text,
+	})).Info("")
+	// A guardrail refusal is not an answer to a pending clarification
+	// either — it expires here like every other non-ask path.
+	u.clearPendingAsk(conversation.ID, sessionID, module)
+
+	reply := cachedAnswer{
+		Answer:              impoliteRefusalText,
+		Answered:            false,
+		Source:              entity.SourceFallback,
+		Confidence:          0,
+		ConfidenceEmbedding: 0,
+		ConfidenceAnswer:    0,
+		Bubbles:             textBubbles(impoliteRefusalText),
+	}
+
+	assistantMessage := &entity.Message{
+		ConversationID: conversation.ID,
+		Sender:         entity.SenderBot,
+		Text:           reply.Answer,
+		Source:         reply.Source,
+		Confidence:     reply.Confidence,
+		Unanswered:     !reply.Answered,
+		LatencyMs:      int(time.Since(started).Milliseconds()),
+		APICall:        false,
+	}
+	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
+	}
+
+	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, !reply.Answered); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menandai pesan",
+			"error":   err.Error(),
+		})).Warn("")
+	}
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, reply.Answered); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memperbarui statistik percakapan",
+			"error":   err.Error(),
+		})).Warn("")
+	}
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": strconv.FormatInt(conversation.ID, 10),
+		"source":          reply.Source,
+		"guardrail":       "impolite",
+	})).Info("")
+	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
+		ConversationID: strconv.FormatInt(conversation.ID, 10),
+		MessageID:      strconv.FormatInt(assistantMessage.ID, 10),
+		Sender:         entity.SenderBot,
+		Answer:         reply.Answer,
+		Text:           reply.Answer,
+		Answered:       reply.Answered,
+		Unanswered:     !reply.Answered,
+		Source:         reply.Source,
+		Confidence:     reply.Confidence,
+		// Guardrail refusal never ran retrieval nor generation, so all
+		// three confidence values stay 0 — same contract as the [[FLAG:
+		// no]] refusal path.
 		ConfidenceEmbedding: reply.ConfidenceEmbedding,
 		ConfidenceAnswer:    reply.ConfidenceAnswer,
 		Bubbles:             reply.Bubbles,
