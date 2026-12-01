@@ -71,7 +71,7 @@ func TestRetrievalConfidenceLine(t *testing.T) {
 
 	// Baris skor sampai ke prompt (antara kategori dan konteks).
 	documentID := nextTestID()
-	prompt := buildPrompt("pertanyaan?", []VectorResult{chunkResult(documentID, 5, "Bab I", "Pasal 1", "isi", 0.82)}, nil, "")
+	prompt := buildPrompt("pertanyaan?", []VectorResult{chunkResult(documentID, 5, "Bab I", "Pasal 1", "isi", 0.82)}, nil, "", "")
 	if !strings.Contains(prompt, "Skor kemiripan konteks terhadap pertanyaan: 82%") {
 		t.Errorf("prompt harus memuat baris skor retrieval, got %q", prompt)
 	}

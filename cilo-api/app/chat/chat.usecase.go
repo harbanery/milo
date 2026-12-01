@@ -41,7 +41,56 @@ const (
 	// LLM-1's context and become document citations (DROID.md fix-list:
 	// multi-source citations — the reply may cite several documents and
 	// FAQs at once; see selectRetrieval/buildCitations).
-	contextChunkLimit = 4
+	// docs/my_concern.md §3.4/§4.2 (fix-list terbaru "satu pertanyaan →
+	// satu jawaban lengkap"): 4 chunk (~3.200 karakter) hanya memuat satu
+	// aspek pertanyaan majemuk — dinaikkan ke 6 (~4.800 karakter) supaya
+	// syarat + tata cara + sanksi masuk bersamaan dan pengguna tidak perlu
+	// menanyakan bagian lainnya di turn berikutnya.
+	contextChunkLimit = 6
+	// relativeScoreWindow is the soft retrieval window of
+	// docs/my_concern.md §3.5/§4.2.5: candidates ranked 2-5 that sit
+	// slightly below the absolute threshold still join the context when
+	// the retrieval's top score is itself close to them (score*100 >=
+	// top*100 - window) — the single absolute threshold used to drop them
+	// and starve the prompt of the answer's second half.
+	relativeScoreWindow = 8.0
+	// minimumRetrievalScore is the absolute floor of the same adaptive
+	// threshold (docs/my_concern.md §4.2.5 "ambang absolut minimum (mis.
+	// 0.35)"): no candidate ever joins the context below this score,
+	// however close it is to a weak top — that only imports noise.
+	minimumRetrievalScore = 35.0
+	// scoreEpsilon absorbs float64 artifacts when comparing percentage
+	// scores (0.47*100 renders as 46.999…); it must never decide a real
+	// ranking, only guard exact-boundary candidates.
+	scoreEpsilon = 1e-6
+	// softCategoryBias replaces the hard cross-category drop of
+	// docs/my_concern.md §3.3: a candidate from a category other than the
+	// discussed anchor keeps its place but its SELECTION score is scaled
+	// by this factor, so genuinely strong cross-category chunks survive
+	// (cuti yang menyinggung BPJS keeps its context) while weak ones sink
+	// under the context limit. The displayed citation score stays the raw
+	// similarity — the bias only orders the selection.
+	softCategoryBias = 0.85
+	// promptHistoryTurns bounds how many recent conversation turns ride
+	// the LLM-1 PROMPT (docs/my_concern.md §3.1 — paling berpengaruh):
+	// follow-ups with references ("kalau yang tadi gimana?", "batasnya
+	// berapa?") used to lose their antecedent because only the last
+	// message reached the prompt, forcing [[FLAG: ask]]/[[FLAG: no]] and
+	// the user re-asking in full. The block is clearly separated from the
+	// document context and never becomes a citation.
+	promptHistoryTurns = 4
+	// historyLineMaxChars truncates one history turn line in the prompt
+	// block (the tail matters, the head is usually a long answer).
+	historyLineMaxChars = 300
+	// promptHistoryMaxChars caps the whole history block so multi-part
+	// document context stays the dominant part of the prompt.
+	promptHistoryMaxChars = 1600
+	// answerMaxOutputTokens is LLM-1's answer budget (docs/my_concern.md
+	// §3.8: 1024 memotong jawaban multi-bagian — syarat + prosedur + sanksi
+	// + sitasi verbatim mudah melebihi itu; saat terpotong model berhenti
+	// di bagian pertama dan pengguna harus bertanya lagi). 2048 +
+	// continuation pass saat finishReason = MAX_TOKENS.
+	answerMaxOutputTokens = 2048
 	// keywordChunkScore is the nominal similarity of a keyword-rescued
 	// chunk that did not surface in the vector results (see
 	// keywordChunkMatch).
@@ -107,6 +156,7 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"Apabila kamu kurang yakin HANYA karena pertanyaannya kurang jelas atau kurang spesifik namun masih berada dalam konteks, " +
 	"LEBIH BAIK ajukan satu pertanyaan klarifikasi yang singkat kepada pengguna daripada meminta maaf karena tidak yakin — " +
 	"dalam kasus itu tulis [[FLAG: ask]], bukan [[FLAG: no]]. " +
+	"Saat meminta klarifikasi, sampaikan DULU bagian jawaban yang SUDAH pasti didukung konteks, baru pertanyaan klarifikasinya di akhir — jangan bertanya tanpa memberi hasil apa pun (docs/my_concern.md §4.4: jawaban parsial yang sudah pasti tetap dikirim bersama klarifikasi). " +
 	"[[FLAG: no]] HANYA untuk informasi yang benar-benar tidak terdapat dalam konteks — bila konteks yang diberikan jelas relevan dengan pertanyaan (skor kemiripan tinggi) namun jawabanmu belum lengkap atau belum jelas, JANGAN menolak: jawab bagian yang didukung konteks atau ajukan pertanyaan klarifikasi ([[FLAG: ask]]); " +
 	"jangan tulis [[CONF: 0,00]] untuk jawaban yang didukung konteks — nilai 0 hanya untuk penolakan sungguhan. " +
 	"Jangan menulis flag di tempat lain selain baris terakhir. " +
@@ -1314,7 +1364,30 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 					Reply:    strings.TrimSpace(message),
 					Affirm:   kind == "yes",
 				}
+			} else if sameQuestion(pending.Question, message) {
+				// docs/my_concern.md §4.4 aturan 5: pengguna MENGULANG
+				// pertanyaan yang sama setelah klarifikasi — sistem wajib
+				// berhenti bertanya; giliran ini menjawab best-effort.
+				askReplay = &askReplayContext{
+					Question: pending.Question,
+					Ask:      pending.Ask,
+					Reply:    strings.TrimSpace(message),
+					Retry:    true,
+				}
+			} else if isClarificationReply(message) {
+				// docs/my_concern.md §4.4 aturan 4: balasan kalimat (bukan
+				// ya/tidak) tetap konteks klarifikasi — dulu jawaban seperti
+				// "maksud saya yang untuk karyawan kontrak" hilang total,
+				// retrieval mulai dari nol, dan bot bertanya lagi.
+				askReplay = &askReplayContext{
+					Question: pending.Question,
+					Ask:      pending.Ask,
+					Reply:    strings.TrimSpace(message),
+					Freeform: true,
+				}
 			}
+			// Pesan yang bukan jawaban klarifikasi maupun pengulangan (pertanyaan
+			// baru yang jelas) membiarkan klarifikasi hangus lewat jalur normal.
 		}
 	}
 
@@ -1408,7 +1481,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		// di-generate segar — konteks prompt-nya spesifik per pertanyaan
 		// klarifikasi; cache/proven untuk pertanyaan asli sudah terwakili
 		// giliran sebelumnya.
-		answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.CategoryID, askReplay)
+		answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.ID, conversation.CategoryID, askReplay)
 		if err != nil {
 			u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 			answer = u.buildErrorFallbackFor(err, conversation.CategoryID, sessionID, module)
@@ -1447,14 +1520,14 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 				}
 			}
 			if !replayed {
-				answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.CategoryID, nil)
+				answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.ID, conversation.CategoryID, nil)
 				if err != nil {
 					// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
 					// lagi memutus request — chat menjawab dengan fallback
 					// error saja; fallback error TIDAK di-cache.
 					u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
 					answer = u.buildErrorFallbackFor(err, conversation.CategoryID, sessionID, module)
-				} else if cacheEligible {
+				} else if cacheEligible && cacheableAnswer(answer) {
 					u.writeAnswerCache(context.Background(), cacheKey, answer, sessionID, module)
 				}
 			}
@@ -1513,12 +1586,18 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	// tertunda — jawaban ask baru (atau ask lanjutan yang lebih mendekati)
 	// menimpa state di Redis memakai pertanyaan ASLI (bukan "iya"/"tidak"),
 	// jawaban biasa menghapusnya.
+	// docs/my_concern.md §4.4 aturan 3 (fix-list terbaru, anggaran
+	// klarifikasi): maksimal SATU klarifikasi per pertanyaan — giliran yang
+	// sudah membawa askReplay (klarifikasinya terjadi di giliran ini) tidak
+	// lagi menimpa pending; klarifikasi lama dihapus supaya rantai tanya
+	// terputus, dan hanya giliran SEGAR yang menyimpan klarifikasi baru.
 	if answer.IsAsk {
-		askQuestion := userMessage.Text
-		if askReplay != nil {
-			askQuestion = askReplay.Question
+		if askReplay == nil {
+			askQuestion := userMessage.Text
+			u.storePendingAsk(conversation.ID, askQuestion, answer.Answer, sessionID, module)
+		} else {
+			u.clearPendingAsk(conversation.ID, sessionID, module)
 		}
-		u.storePendingAsk(conversation.ID, askQuestion, answer.Answer, sessionID, module)
 	} else {
 		u.clearPendingAsk(conversation.ID, sessionID, module)
 	}
@@ -1924,87 +2003,104 @@ func (u *chatUseCase) writeAnswerCacheRow(ctx context.Context, key string, answe
 	return u.Redis.SetEx(cacheCtx, key, encoded, answerCacheTTL).Err()
 }
 
-// selectRetrieval picks EVERY candidate that clears the threshold
+// selectRetrieval picks every candidate that clears the ADAPTIVE threshold
 // (DROID.md fix-list: multi-source citations — FAQs and document chunks are
 // cited TOGETHER, no longer either/or): up to faqSearchLimit FAQs
 // (AKTIF/PERLU_TINJAUAN, NONAKTIF never searched) plus up to
-// contextChunkLimit document chunks, both best-first as ranked by the
-// searches. buildCitations then merges same-document chunks that share one
-// paragraph into a single citation.
+// contextChunkLimit document chunks. buildCitations then merges
+// same-document chunks that share one paragraph into a single citation.
 //
-// DROID.md fix-list: document/FAQ candidates must match the DISCUSSED
-// category — cross-category chunks and FAQs (category of the best match,
-// see firstCategoryID) are dropped here, BEFORE they reach the prompt, so
-// the answer and its citations never mix categories ("pembahasan CTOD
-// tapi dapat sitasi Peraturan Perusahaan"). Uncategorised candidates (nil
-// CategoryID) stay, mirroring buildCitations' hidden-FAQ rule.
-// DROID.md fix-list (aturan status FAQ): AKTIF FAQs are the primary,
-// most-sought source — they fill the FAQ retrieval slots first; FAQs with
-// status PERLU_TINJAUAN only fill the remaining slots AND only survive
-// when a document chunk is selected too (the chunk cross-checks their
-// knowledge inside the prompt); NONAKTIF FAQs never appear (the
-// vector search already excludes them). Matched FAQs feed the ANSWER TEXT
-// only — they never become citations, and an AKTIF-FAQ-backed answer
-// carries no citations at all (finalizeAnswerCitations enforces it on the
-// text and image paths alike).
+// docs/my_concern.md §3.5/§4.2.5 (fix-list terbaru "satu pertanyaan → satu
+// jawaban lengkap & mencapai target akurasi"): satu ambang absolut memotong
+// chunk peringkat 2-5 yang sedikit di bawah ambang ketika seluruh
+// retrieval-nya sendiri baru sedikit di atas ambang — prompt lalu kehilangan
+// separuh jawabannya dan LLM-1 memilih bertanya/menolak, memaksa pengguna
+// mengulang pertanyaannya. Ambang kini adaptif: efektif =
+// min(threshold, top − relativeScoreWindow), dilantai
+// minimumRetrievalScore, sehingga kandidat terdekat tetap ikut saat
+// retrieval sedang lemah, kandidat lemah tidak pernah lolos, dan ambang
+// normal tetap berlaku saat top tinggi.
+//
+// docs/my_concern.md §3.3 (soft category bias): kandidat dari kategori
+// selain anchor pembahasan TIDAK lagi dibuang — skornya dikali
+// softCategoryBias hanya untuk PENOMORAN seleksi, sehingga chunk lintas
+// kategori yang memang kuat (cuti yang menyinggung BPJS) tetap masuk
+// konteks sementara yang lemah tenggelam di bawah batas konteks; skor
+// sitasi yang ditampilkan tetap skor kemiripan mentah. Minimal 2 chunk
+// non-anchor yang lolos ambang absolut dijamin ikut (hard filter lama
+// membuangnya habis-habisan dan membuat jawaban lintas kategori selalu
+// parsial).
+//
+// DROID.md fix-list (aturan status FAQ): AKTIF FAQs fill the FAQ retrieval
+// slots first; FAQs with status PERLU_TINJAUAN only fill the remaining
+// slots AND only survive when a document chunk is selected too; NONAKTIF
+// FAQs never appear. Matched FAQs feed the ANSWER TEXT only — they never
+// become citations (finalizeAnswerCitations).
 func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold float64) ([]VectorResult, []FaqVectorResult) {
+	// Adaptive gate (docs/my_concern.md §4.2.5): the window relaxes the
+	// absolute threshold when the whole retrieval hovers near it; the
+	// floor keeps junk out and never overrides a lower admin threshold.
+	// scoreEpsilon absorbs the float64 artifacts of *100 scaling (0.47*100
+	// is 46.999…, which must not lose a boundary it owns).
+	top := bestConfidence(chunks, faqs) * 100
+	effective := math.Min(threshold, top-relativeScoreWindow)
+	if floor := math.Min(threshold, minimumRetrievalScore); effective < floor {
+		effective = floor
+	}
+
+	gatedFaqs := make([]FaqVectorResult, 0, len(faqs))
+	for _, faq := range faqs {
+		if faq.Score*100 >= effective-scoreEpsilon {
+			gatedFaqs = append(gatedFaqs, faq)
+		}
+	}
+	gatedChunks := make([]VectorResult, 0, len(chunks))
+	for _, chunk := range chunks {
+		if chunk.Score*100 >= effective-scoreEpsilon {
+			gatedChunks = append(gatedChunks, chunk)
+		}
+	}
+
+	// DROID.md fix-list (sitasi sesuai kategori): the anchor category is
+	// decided by MAJORITY VOTE of the gated candidates (chunks + FAQs,
+	// counted per category); ties fall back to the category of the
+	// higher-scored candidate, and candidates without a category never
+	// vote and always survive (docs/score.md: one off-topic top scorer
+	// must not throw away the category the question is actually about).
+	anchor := majorityCategoryID(gatedChunks, gatedFaqs)
+
+	// Soft bias ordering: anchor/uncategorised keep their raw score,
+	// cross-category candidates scale by softCategoryBias — the strongest
+	// cross-category chunks stay ahead of weak anchor chunks, the weak
+	// ones sink below the context cut.
+	selectedChunks := biasOrderChunks(gatedChunks, anchor)
+	if len(selectedChunks) > contextChunkLimit {
+		selectedChunks = selectedChunks[:contextChunkLimit]
+	}
+	selectedChunks = ensureNonAnchorChunks(selectedChunks, gatedChunks, anchor, threshold)
+	// docs/my_concern.md §3.4 (pasal-level stitching): selected chunks of
+	// one document sharing a pasal are placed CONTIGUOUSLY in the prompt
+	// (stable by first occurrence) so LLM-1 reads the whole clause — the
+	// decisive exceptions ("kecuali apabila…") live in the neighbouring
+	// chunk and used to be answered in the NEXT turn instead.
+	selectedChunks = groupChunksByPasal(selectedChunks)
+
+	// DROID.md fix-list (aturan status FAQ): AKTIF first, soft bias within
+	// each status group, capped at faqSearchLimit.
 	selectedFaqs := []FaqVectorResult{}
 	for _, status := range []string{entity.FaqActive, entity.FaqNeedsReview} {
-		for i := range faqs {
+		group := make([]FaqVectorResult, 0, len(gatedFaqs))
+		for _, faq := range gatedFaqs {
+			if faq.Status == status {
+				group = append(group, faq)
+			}
+		}
+		for _, faq := range biasOrderFaqs(group, anchor) {
 			if len(selectedFaqs) >= faqSearchLimit {
 				break
 			}
-			if faqs[i].Status != status {
-				continue
-			}
-			if faqs[i].Score*100 < threshold {
-				continue
-			}
-			selectedFaqs = append(selectedFaqs, faqs[i])
+			selectedFaqs = append(selectedFaqs, faq)
 		}
-	}
-
-	selectedChunks := []VectorResult{}
-	for i := range chunks {
-		if len(selectedChunks) >= contextChunkLimit {
-			break
-		}
-		if chunks[i].Score*100 >= threshold {
-			selectedChunks = append(selectedChunks, chunks[i])
-		}
-	}
-
-	// DROID.md fix-list (sitasi sesuai kategori): drop candidates from a
-	// different category than the discussed one. The anchor itself always
-	// survives its own filter, so the selection can never end up empty.
-	//
-	// docs/score.md case ("dokumen & FAQ aktif, chunk & embedding ada, tapi
-	// jawaban kadang tidak berasal dari sumbernya"): the anchor used to be
-	// the category of the SINGLE top-scored candidate, so one off-topic
-	// candidate that happened to score highest (generic phrasing, shared
-	// vocabulary) threw away every chunk of the category the question was
-	// actually about — an intermittent, question-dependent miss. The anchor
-	// is now decided by MAJORITY VOTE of the selected candidates (chunks +
-	// FAQs, counted per category); ties fall back to the category of the
-	// higher-scored candidate, and candidates without a category never vote
-	// and always survive.
-	if anchor := majorityCategoryID(selectedChunks, selectedFaqs); anchor != nil {
-		onCategory := func(id *int64) bool {
-			return id == nil || *id == *anchor
-		}
-		keptChunks := make([]VectorResult, 0, len(selectedChunks))
-		for _, chunk := range selectedChunks {
-			if onCategory(chunk.CategoryID) {
-				keptChunks = append(keptChunks, chunk)
-			}
-		}
-		keptFaqs := make([]FaqVectorResult, 0, len(selectedFaqs))
-		for _, faq := range selectedFaqs {
-			if onCategory(faq.CategoryID) {
-				keptFaqs = append(keptFaqs, faq)
-			}
-		}
-		selectedChunks, selectedFaqs = keptChunks, keptFaqs
 	}
 	// DROID.md fix-list (status PERLU_TINJAUAN): a review FAQ only appears
 	// ALONGSIDE a surviving document chunk — the chunk cross-checks its
@@ -2023,6 +2119,128 @@ func selectRetrieval(chunks []VectorResult, faqs []FaqVectorResult, threshold fl
 		selectedFaqs = keptFaqs
 	}
 	return selectedChunks, selectedFaqs
+}
+
+// biasOrderChunks stable-sorts gated chunks by their SELECTION score:
+// anchor/uncategorised chunks keep the raw similarity, cross-category
+// chunks scale by softCategoryBias (docs/my_concern.md §3.3). The chunk's
+// Score field itself stays untouched — citations and confidence report the
+// raw similarity; the bias only decides who fits the context budget.
+func biasOrderChunks(chunks []VectorResult, anchor *int64) []VectorResult {
+	selectionScore := func(chunk VectorResult) float64 {
+		if anchor == nil || chunk.CategoryID == nil || *chunk.CategoryID == *anchor {
+			return chunk.Score
+		}
+		return chunk.Score * softCategoryBias
+	}
+	ordered := make([]VectorResult, len(chunks))
+	copy(ordered, chunks)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return selectionScore(ordered[i]) > selectionScore(ordered[j])
+	})
+	return ordered
+}
+
+// biasOrderFaqs is the FAQ twin of biasOrderChunks (same soft-bias rule,
+// applied within one status group so the AKTIF-first DROID.md rule stays).
+func biasOrderFaqs(faqs []FaqVectorResult, anchor *int64) []FaqVectorResult {
+	selectionScore := func(faq FaqVectorResult) float64 {
+		if anchor == nil || faq.CategoryID == nil || *faq.CategoryID == *anchor {
+			return faq.Score
+		}
+		return faq.Score * softCategoryBias
+	}
+	ordered := make([]FaqVectorResult, len(faqs))
+	copy(ordered, faqs)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		return selectionScore(ordered[i]) > selectionScore(ordered[j])
+	})
+	return ordered
+}
+
+// ensureNonAnchorChunks guarantees the docs/my_concern.md §3.3 rule
+// "tetap pertahankan minimal 2 chunk non-anchor bila skornya tinggi":
+// up to two cross-category chunks that cleared the ABSOLUTE admin
+// threshold always ride the context, even when the soft bias sank them
+// below the context cut — weak anchor chunks give way for them. Selection
+// size never grows past contextChunkLimit.
+func ensureNonAnchorChunks(selected, gated []VectorResult, anchor *int64, threshold float64) []VectorResult {
+	if anchor == nil {
+		return selected
+	}
+	strong := make([]VectorResult, 0, 2)
+	for _, chunk := range gated {
+		if chunk.CategoryID != nil && *chunk.CategoryID != *anchor && chunk.Score*100 >= threshold-scoreEpsilon {
+			strong = append(strong, chunk)
+		}
+	}
+	want := 2
+	if len(strong) < want {
+		want = len(strong)
+	}
+	if want == 0 {
+		return selected
+	}
+	present := map[int64]struct{}{}
+	nonAnchorInSelection := 0
+	for _, chunk := range selected {
+		present[chunk.ID] = struct{}{}
+		if chunk.CategoryID != nil && *chunk.CategoryID != *anchor {
+			nonAnchorInSelection++
+		}
+	}
+	for i := nonAnchorInSelection; i < want; i++ {
+		candidate := strong[i]
+		if _, ok := present[candidate.ID]; ok {
+			continue
+		}
+		if len(selected) < contextChunkLimit {
+			selected = append(selected, candidate)
+			continue
+		}
+		replaced := false
+		for j := len(selected) - 1; j >= 0; j-- {
+			back := selected[j]
+			if back.CategoryID == nil || *back.CategoryID == *anchor {
+				selected[j] = candidate
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			break
+		}
+	}
+	return selected
+}
+
+// groupChunksByPasal places chunks of one document sharing a pasal
+// CONTIGUOUSLY (stable by first occurrence — docs/my_concern.md §3.4
+// pasal-level stitching): LLM-1 then reads the whole clause in one breath
+// and the follow-up question about the exception ("kecuali…") is answered
+// in the SAME response.
+func groupChunksByPasal(chunks []VectorResult) []VectorResult {
+	if len(chunks) < 2 {
+		return chunks
+	}
+	type groupKey struct {
+		documentID int64
+		pasal      string
+	}
+	groups := map[groupKey][]VectorResult{}
+	keyOrder := []groupKey{}
+	for _, chunk := range chunks {
+		key := groupKey{chunk.DocumentID, chunk.Pasal}
+		if _, seen := groups[key]; !seen {
+			keyOrder = append(keyOrder, key)
+		}
+		groups[key] = append(groups[key], chunk)
+	}
+	ordered := make([]VectorResult, 0, len(chunks))
+	for _, key := range keyOrder {
+		ordered = append(ordered, groups[key]...)
+	}
+	return ordered
 }
 
 // keywordStopwords keeps common Indonesian question words out of the
@@ -2389,6 +2607,79 @@ func maxInt(a, b int) int {
 	return b
 }
 
+// conversationHistoryBlock renders the last promptHistoryTurns conversation
+// turns for the LLM-1 PROMPT (docs/my_concern.md §3.1 — fix terberdampak
+// untuk target akurasi: prompt generasi tidak lagi hanya memuat pesan
+// terakhir). The block is clearly fenced off from the document context and
+// explicitly NOT an answer source; its only job is reference resolution
+// ("kalau yang tadi gimana?", "batasnya berapa?") so a follow-up is answered
+// in ONE response instead of degenerating into [[FLAG: ask]] and a
+// re-asked question. The just-persisted current question is the newest row
+// and is skipped (it already heads the prompt as "Pertanyaan:").
+//
+// DROID.md fix-list (logger logrus #2): fungsi alur SendMessage mencatat
+// request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) conversationHistoryBlock(conversationID int64, currentMessage string, sessionID string, module string) string {
+	module += " - CONVERSATION HISTORY BLOCK"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversationID,
+		"turns":           promptHistoryTurns,
+	})).Info("")
+	block := u.conversationHistoryBlockRow(conversationID, currentMessage)
+	responseLog := fiber.Map{"chars": len(block)}
+	if block == "" {
+		responseLog["warning"] = "riwayat giliran tidak terbaca, prompt tanpa blok riwayat"
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Warn("")
+		return block
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", responseLog)).Info("")
+	return block
+}
+
+// conversationHistoryBlockRow builds the block without logging —
+// conversationHistoryBlock wraps it.
+func (u *chatUseCase) conversationHistoryBlockRow(conversationID int64, currentMessage string) string {
+	rows, err := u.Repo.LatestMessages(conversationID, promptHistoryTurns*2+1)
+	if err != nil || len(rows) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(rows))
+	for i, row := range rows {
+		// The newest row is the just-persisted current question — it heads
+		// the prompt already (same skip rule as buildEmbedQueryRow).
+		if i == len(rows)-1 && row.Sender == entity.SenderUser && row.Text == currentMessage {
+			continue
+		}
+		speaker := "Cilo"
+		if row.Sender == entity.SenderUser {
+			speaker = "Pengguna"
+		}
+		line := strings.TrimSpace(row.Text)
+		if line == "" {
+			continue
+		}
+		// Keep the TAIL of a long turn: the closing sentences carry the
+		// reference the follow-up hangs on.
+		if len(line) > historyLineMaxChars {
+			line = "…" + line[len(line)-historyLineMaxChars:]
+		}
+		lines = append(lines, speaker+": "+line)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	// Oldest-first rendering, capped from the head so the most recent turns
+	// always survive the budget.
+	joined := strings.Join(lines, "\n")
+	if len(joined) > promptHistoryMaxChars {
+		joined = "…" + joined[len(joined)-promptHistoryMaxChars:]
+		if idx := strings.Index(joined, "\n"); idx >= 0 {
+			joined = joined[idx+1:]
+		}
+	}
+	return "Riwayat percakapan terakhir (hanya untuk memahami rujukan pertanyaan seperti \"yang tadi\"/\"batasnya\" — BUKAN sumber jawaban, jangan mengutipnya):\n" + joined
+}
+
 // logLLMRequest records the exact prompt + system instruction that is about
 // to be sent to LLM-1 (DROID.md fix-list "logger logrus"): one structured
 // "request" line right BEFORE every generate-answer call, so what the model
@@ -2419,15 +2710,18 @@ func (u *chatUseCase) logLLMAnswer(sessionID, module, kind, rawAnswer, answer st
 // LLM-2, search documents + FAQs, apply the threshold, then let LLM-1 compose
 // the answer (or serve the structured fallback below the threshold).
 // embedQuery is the history-enriched embedding text (docs/score.md §3.5) —
-// LLM-1 and the keyword paths keep the original message. conversationCategory
-// is the category the conversation already discussed (history title anchor):
-// the below-threshold fallback offers THAT category's contact card before
-// the default one (DROID.md fix-list: kontak fallback menyesuaikan kategori).
-// askReplay (DROID.md fix-list terbaru) is non-nil when this turn answers a
-// pending clarification yes/no: retrieval/keyword paths then key on the
-// ORIGINAL question and the LLM-1 prompt carries the clarification exchange
-// (yes = confirm & answer, no = a closer ask or refusal).
-func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, embedQuery string, conversationCategory *int64, askReplay *askReplayContext) (cachedAnswer, error) {
+// LLM-1 and the keyword paths keep the original message. conversationID
+// feeds the prompt history block (docs/my_concern.md §3.1: riwayat
+// percakapan masuk prompt supaya pertanyaan lanjutan ber-rujukan dijawab
+// satu kali). conversationCategory is the category the conversation already
+// discussed (history title anchor): the below-threshold fallback offers THAT
+// category's contact card before the default one (DROID.md fix-list: kontak
+// fallback menyesuaikan kategori). askReplay (DROID.md fix-list terbaru) is
+// non-nil when this turn answers a pending clarification yes/no: retrieval/
+// keyword paths then key on the ORIGINAL question and the LLM-1 prompt
+// carries the clarification exchange (yes = confirm & answer, no = a closer
+// ask or refusal).
+func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, embedQuery string, conversationID int64, conversationCategory *int64, askReplay *askReplayContext) (cachedAnswer, error) {
 	// DROID.md fix-list (logger logrus #2): log di dalam fungsi anak
 	// menyertakan induknya — dari SendMessage ("SEND MESSAGE CHAT")
 	// modulnya menjadi "SEND MESSAGE CHAT - GENERATE ANSWER" di sini,
@@ -2527,7 +2821,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// (yes = konfirmasi & jawab, no = ask lebih mendekati / refused).
 		promptMessage = searchMessage + "\n\n" + askReplay.promptBlock()
 	}
-	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module))
+	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module), u.conversationHistoryBlock(conversationID, message, sessionID, module))
 
 	genCtx, cancel := context.WithTimeout(ctx, generationTimeout(settings))
 	defer cancel()
@@ -2537,9 +2831,28 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// jawaban mentah & final (sebelum + sesudah ekstraksi flag) dicatat
 	// sebagai SATU baris "response" gabungan setelahnya.
 	u.logLLMRequest(sessionID, module, "rag", systemInstruction, prompt)
-	gen, err := u.Gemini.GenerateAnswer(genCtx, systemInstruction, prompt, 0.2, 1024)
+	gen, err := u.Gemini.GenerateAnswer(genCtx, systemInstruction, prompt, 0.2, answerMaxOutputTokens)
 	if err != nil {
 		return cachedAnswer{}, fmt.Errorf("gemini generateContent failed: %w", err)
+	}
+	// docs/my_concern.md §3.8 (jawaban multi-bagian terpotong batas token
+	// adalah penyebab langsung "harus bertanya beberapa kali"): saat
+	// finishReason = MAX_TOKENS jawaban DILANJUTKAN otomatis satu kali —
+	// pengguna tidak perlu menanyakan sisa bagiannya di turn berikutnya.
+	// Anggaran output juga dinaikkan 1024 → 2048 (answerMaxOutputTokens).
+	if gen.FinishReason == "MAX_TOKENS" {
+		continuation := prompt + "\n\nJawabanmu sejauh ini (terpotong batas token):\n" + gen.Text +
+			"\n\nLanjutkan jawaban PERSIS dari titik terhentinya — jangan mengulang bagian awal, jangan membuka dengan sapaan; selesaikan semua bagian yang belum selesai, lalu tutup dengan baris flag dan confidence seperti biasa."
+		if cont, cerr := u.Gemini.GenerateAnswer(genCtx, systemInstruction, continuation, 0.2, answerMaxOutputTokens); cerr == nil && strings.TrimSpace(cont.Text) != "" {
+			gen.Text = gen.Text + cont.Text
+			gen.TokensIn += cont.TokensIn
+			gen.TokensOut += cont.TokensOut
+		} else if cerr != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "lanjutan jawaban terpotong gagal, teks terpotong dipakai apa adanya",
+				"error":   cerr.Error(),
+			})).Warn("")
+		}
 	}
 	rawAnswer := gen.Text
 
@@ -2629,7 +2942,10 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// answer tidak 0 atau lebih baik bertanya dulu". Giliran berubah
 		// menjadi pertanyaan klarifikasi (layout flag ask: terjawab, tanpa
 		// sitasi/chips/kartu kontak), bukan penolakan confidence 0.
-		if confidence >= strongRetrievalConfidence {
+		// docs/my_concern.md §4.4 (anggaran klarifikasi maks 1): giliran
+		// RETRY dilarang bertanya lagi — penolakan pada giliran itu tetap
+		// dijawab dengan kartu kontak, bukan klarifikasi kedua.
+		if confidence >= strongRetrievalConfidence && !(askReplay != nil && askReplay.Retry) {
 			return u.buildSpuriousRefusalAsk(searchMessage, confidence, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 		}
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
@@ -2646,6 +2962,16 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// dihitung terjawab, TANPA sitasi, TANPA quick chat/groups, dan
 		// TANPA kartu kontak.
 		askText := stripCitationMarkers(gen.Text, len(matchedChunks))
+		// docs/my_concern.md §4.4 aturan 5 (larangan bertanya ulang): pada
+		// giliran RETRY model sudah dilarang meminta klarifikasi oleh
+		// prompt; bila tetap bertanya, pertanyaannya TIDAK dikirim sebagai
+		// klarifikasi kedua — giliran menjadi jawaban belum-pasti + kartu
+		// kontak (jalur keluar ke PIC), pending ask tidak ditimpa, dan
+		// rantai tanya terputus di sini.
+		if askReplay != nil && askReplay.Retry {
+			retryText := "Mohon maaf, bagian yang Bpk/Ibu maksud belum bisa saya pastikan dari dokumen. " + askText
+			return u.buildRefusedAnswer(retryText, firstCategoryID(matchedChunks, matchedFaqs), confidence, answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
+		}
 		return u.buildAskedAnswer(askText, confidence, answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 	}
 
@@ -2877,7 +3203,10 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	if askReplay != nil {
 		promptMessage = searchMessage + "\n\n" + askReplay.promptBlock()
 	}
-	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module))
+	// Jalur gambar belum membawa blok riwayat (docs/my_concern.md memusat
+	// perbaikan prompt riwayat pada jalur teks; prompt tanpa teks diganti
+	// seluruhnya di bawah sehingga riwayat tidak relevan di sana).
+	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module), "")
 	if strings.TrimSpace(searchMessage) == "" {
 		prompt = "Pengguna mengirimkan gambar ini tanpa pesan teks. Mohon dibantu."
 	}
@@ -3281,6 +3610,18 @@ func answerCacheEligible(message string) bool {
 	return !fileRequestIntent(message)
 }
 
+// cacheableAnswer reports whether a GENERATED answer may enter the global
+// Redis answer cache (docs/my_concern.md §3.10: "cache jawaban menyimpan
+// hasil yang belum tentu lengkap" — jawaban parsial/penolakan/klarifikasi
+// dari satu percakapan tidak boleh diputar ke percakapan lain karena akan
+// mengulangi masalah yang sama dan tampak seperti "bot tidak bisa
+// menjawab"). Only fully ANSWERED, non-clarification turns are cached; a
+// refusal or ask turn always regenerates fresh so the retry machinery
+// (prompt history, adaptive retrieval) can improve it.
+func cacheableAnswer(answer cachedAnswer) bool {
+	return answer.Answered && !answer.IsAsk
+}
+
 // appendContactSupport appends the contact bubble to a live reply and the
 // constant contact-hint paragraph to the stored answer text (history replay
 // detects the trailing paragraph and re-attaches the card). No-op safe when
@@ -3483,6 +3824,52 @@ func askReplyKind(message string) string {
 	}
 }
 
+// sameQuestion reports whether two user questions normalize to the same
+// text (lowercase, whitespace collapsed) — the repeat-question trigger of
+// the clarification budget (docs/my_concern.md §4.4 aturan 5: pengguna
+// yang mengulang pertanyaan yang sama wajib dijawab, bukan ditanya lagi).
+func sameQuestion(a, b string) bool {
+	normalize := func(s string) string {
+		return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
+	}
+	first := normalize(a)
+	return first != "" && first == normalize(b)
+}
+
+// clarificationReplyOpeners are the question shapes that clearly start a
+// NEW knowledge question — such a message is not a clarification reply and
+// keeps the normal flow (the stale clarification then expires naturally).
+var clarificationReplyOpeners = []string{
+	"apa", "apakah", "berapa", "bagaimana", "gimana", "kenapa", "mengapa",
+	"siapa", "kapan", "dimana", "di mana", "kemana", "ke mana", "jelaskan",
+	"tolong jelaskan", "sebutkan", "tolong sebutkan", "list", "daftar",
+}
+
+// isClarificationReply reports whether the message plausibly ANSWERS a
+// pending clarification rather than asking a fresh question: short (≤ 60
+// normalized chars, letters/spaces only) and not opened by a question word
+// (docs/my_concern.md §3.9/§4.4 aturan 4: "maksud saya yang untuk karyawan
+// kontrak" must reach the prompt as clarification context — it used to be
+// discarded because it is neither yes nor no).
+func isClarificationReply(message string) bool {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(message) {
+		if (r >= 'a' && r <= 'z') || r == ' ' {
+			builder.WriteRune(r)
+		}
+	}
+	normalized := strings.Join(strings.Fields(builder.String()), " ")
+	if normalized == "" || len(normalized) > 60 {
+		return false
+	}
+	for _, opener := range clarificationReplyOpeners {
+		if strings.HasPrefix(normalized, opener+" ") || normalized == opener {
+			return false
+		}
+	}
+	return true
+}
+
 // pendingAsk is the Redis-tracked clarification state of a conversation
 // (DROID.md fix-list terbaru): the question that triggered the bot's
 // [[FLAG: ask]] clarifying question plus the ask text itself, so the next
@@ -3625,17 +4012,38 @@ func (u *chatUseCase) clearPendingAskRow(conversationID int64) error {
 // the ORIGINAL question (not the bare "iya"), the embedding query merges
 // the original question with the ask, and the LLM-1 prompt appends the
 // clarification exchange with the follow-up instruction per polarity.
+//
+// docs/my_concern.md §3.9/§4.4 (fix-list terbaru — kebijakan klarifikasi
+// anti "tanya basa-basi"): klarifikasi lama hanya menerima jawaban ya/tidak
+// (≤ 4 kata) sehingga balasan berupa kalimat ("maksud saya yang untuk
+// karyawan kontrak") HILANG TOTAL dan retrieval mulai dari nol — bot bertanya
+// lagi dan terasa seperti interogasi berulang. Kini tiap balasan selama TTL
+// tetap membawa konteks klarifikasi: Freeform (balasan kalimat dipakai untuk
+// menafsirkan pertanyaan asli) dan Retry (pengguna MENGULANG pertanyaan yang
+// sama — sistem wajib berhenti bertanya dan menjawab best-effort). Anggaran
+// klarifikasi maksimal SATU per pertanyaan: giliran yang sudah membawa
+// askReplay tidak boleh menghasilkan klarifikasi kedua.
 type askReplayContext struct {
 	Question string // pertanyaan user sebelum klarifikasi
 	Ask      string // pertanyaan klarifikasi bot ([[FLAG: ask]] turn)
 	Reply    string // jawaban user atas klarifikasi (apa adanya)
 	Affirm   bool   // true = yes (konfirmasi), false = no (tolak)
+	// Freeform marks a SENTENCE reply (not yes/no): the reply disambiguates
+	// the original question instead of confirming a hypothesis.
+	Freeform bool
+	// Retry marks the user REPEATING the original question after the
+	// clarification: asking again is forbidden — answer best-effort.
+	Retry bool
 }
 
 // embedText is the enriched embedding query of an ask reply: the original
 // question plus the clarification asked — both retrieval signals, none of
-// the bare "iya"/"tidak".
+// the bare "iya"/"tidak". A freeform reply carries the disambiguation
+// itself, so it rides along instead of the bot's ask text.
 func (a askReplayContext) embedText() string {
+	if a.Freeform {
+		return strings.TrimSpace(a.Question + " " + a.Reply)
+	}
 	return strings.TrimSpace(a.Question + " " + a.Ask)
 }
 
@@ -3648,10 +4056,31 @@ func (a askReplayContext) promptBlock() string {
 			"\nPengguna menjawab: " + a.Reply +
 			"\nKlarifikasi itu TERJAWAB. Konfirmasi singkat lalu LANGSUNG jawab pertanyaan sebelumnya berdasarkan konteks — jangan tanya ulang."
 	}
+	if a.Freeform {
+		// docs/my_concern.md §4.4 aturan 4: setiap balasan adalah konteks
+		// klarifikasi (tidak disyaratkan ya/tidak) — kalimat pengguna dipakai
+		// menafsirkan pertanyaan aslinya; klarifikasi kedua dilarang
+		// (anggaran satu kali sudah terpakai).
+		return "Riwayat klarifikasi — pertanyaan sebelumnya pengguna: " + a.Question +
+			"\nBot meminta klarifikasi: " + a.Ask +
+			"\nPengguna menjawab: " + a.Reply +
+			"\nGunakan jawaban itu untuk menafsirkan bagian mana dari pertanyaan sebelumnya yang dimaksud, lalu JAWAB pertanyaan itu dari konteks — jangan mengajukan pertanyaan klarifikasi lagi. Bila pesan pengguna ternyata pertanyaan BARU yang tidak berkaitan, jawab pertanyaan baru itu dari konteks."
+	}
+	if a.Retry {
+		// docs/my_concern.md §4.4 aturan 5: pertanyaan yang diulang setelah
+		// klarifikasi wajib dijawab best-effort — DILARANG bertanya lagi.
+		return "Riwayat klarifikasi — pertanyaan sebelumnya pengguna: " + a.Question +
+			"\nBot meminta klarifikasi: " + a.Ask +
+			"\nPengguna tidak menjawab klarifikasi dan MENGULANG pertanyaan yang sama: " + a.Reply +
+			"\nDILARANG mengajukan pertanyaan klarifikasi lagi. Jawab best-effort dari konteks: sampaikan bagian yang PASTI didukung konteks, sebutkan secara eksplisit bagian yang tidak ditemukan di dokumen, lalu tutup dengan [[FLAG: yes]] bila sebagian besar terjawab atau [[FLAG: no]] bila tidak ada dasarnya sama sekali."
+	}
+	// docs/my_concern.md §4.4 aturan 3: jawaban "tidak" atas klarifikasi
+	// dulu memerintahkan "SATU pertanyaan klarifikasi lain" — rantai tanya
+	// tanpa batas. Kini dugaan yang salah langsung dijawab best-effort.
 	return "Riwayat klarifikasi — pertanyaan sebelumnya pengguna: " + a.Question +
 		"\nBot meminta klarifikasi: " + a.Ask +
 		"\nPengguna menjawab: " + a.Reply +
-		"\nDugaan klarifikasi itu SALAH. Ajukan SATU pertanyaan klarifikasi lain yang berbeda dan lebih mendekati maksud pengguna ([[FLAG: ask]]); bila tidak ada kemungkinan lain yang masuk akal, nyatakan kamu tidak dapat menemukan informasinya ([[FLAG: no]])."
+		"\nDugaan klarifikasi itu SALAH. JANGAN mengajukan pertanyaan klarifikasi lain — jawab best-effort dari konteks: sampaikan bagian yang PASTI didukung konteks, nyatakan secara eksplisit bagian yang tidak ditemukan di dokumen, lalu tutup dengan [[FLAG: yes]] bila sebagian besar terjawab atau [[FLAG: no]] bila tidak ada dasarnya sama sekali."
 }
 
 // buildFallbackAnswer composes the unanswered reply (DROID.md flowchart step
@@ -4776,7 +5205,12 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 // DROID.md fix-list: the answer must follow the category "dari data
 // kategori master data dan kategori quick chat" — and is omitted for
 // uncategorised matches.
-func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, categoryLine string) string {
+// buildPrompt assembles the LLM-1 user prompt: the question, the recent
+// conversation history block (docs/my_concern.md §3.1 — follow-ups with
+// references like "kalau yang tadi gimana?" keep their antecedent), the
+// discussed-category and retrieval-confidence lines, then the numbered
+// document context and FAQ blocks.
+func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, categoryLine string, historyBlock string) string {
 	var builder strings.Builder
 
 	// DROID.md fix-list: FAQs are supporting CONTEXT TEXT, never numbered
@@ -4824,6 +5258,15 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 	}
 
 	header := "Pertanyaan: " + message + "\n\n"
+	// docs/my_concern.md §3.1 (riwayat masuk prompt — perbaikan paling
+	// berpengaruh): blok riwayat terpisah jelas dari konteks dokumen,
+	// dilarang menjadi dasar jawaban — fungsinya hanya memecahkan rujukan
+	// ("yang tadi", "kasus itu", "batasnya") dan menyambung pertanyaan
+	// lanjutan supaya LLM-1 tidak memilih bertanya/menolak padahal konteks
+	// dokumennya sudah cukup.
+	if historyBlock != "" {
+		header += historyBlock + "\n\n"
+	}
 	if categoryLine != "" {
 		header += categoryLine + "\n\n"
 	}

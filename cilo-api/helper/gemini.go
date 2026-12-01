@@ -113,6 +113,11 @@ type GeminiGenerateResponse struct {
 				Text string `json:"text"`
 			} `json:"parts"`
 		} `json:"content"`
+		// FinishReason tells the caller how the candidate stopped —
+		// "MAX_TOKENS" means the answer was cut by the output budget
+		// (docs/my_concern.md §3.8: the caller then runs a continuation
+		// pass instead of shipping a truncated multi-part answer).
+		FinishReason string `json:"finishReason,omitempty"`
 	} `json:"candidates"`
 	PromptFeedback *struct {
 		BlockReason string `json:"blockReason"`
@@ -131,10 +136,13 @@ type GeminiGenerateResponse struct {
 // GeminiUsage is the generateContent result plus its token usage so callers
 // can record messages.tokens_in/tokens_out (DROID.md chat flow step 5:
 // "backend mencatat riwayat pesan, metrik latensi, dan token ke database").
+// FinishReason is "MAX_TOKENS" when the reply was cut by the output budget
+// (docs/my_concern.md §3.8) — empty on normal stops.
 type GeminiUsage struct {
-	Text      string
-	TokensIn  int
-	TokensOut int
+	Text         string
+	TokensIn     int
+	TokensOut    int
+	FinishReason string
 }
 
 type GeminiEmbedRequest struct {
@@ -622,6 +630,9 @@ func extractGenerateResult(response GeminiGenerateResponse) GeminiUsage {
 	}
 
 	usage := GeminiUsage{Text: strings.TrimSpace(builder.String())}
+	if len(response.Candidates) > 0 {
+		usage.FinishReason = response.Candidates[0].FinishReason
+	}
 	if response.UsageMetadata != nil {
 		usage.TokensIn = response.UsageMetadata.PromptTokenCount
 		usage.TokensOut = response.UsageMetadata.CandidatesTokenCount

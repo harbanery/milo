@@ -53,8 +53,11 @@ func TestAskReplyKind(t *testing.T) {
 
 // askReplayContext membawa jawaban klarifikasi ke pipeline: embedding
 // memakai pertanyaan asli + teks klarifikasi, dan blok prompt memberi
-// instruksi polaritas (yes = konfirmasi lalu jawab, no = ask lain yang
-// lebih mendekati / refused).
+// instruksi polaritas (yes = konfirmasi lalu jawab). docs/my_concern.md
+// §4.4 (fix-list terbaru, kebijakan klarifikasi): jawaban "no" dan balasan
+// kalimat TIDAK lagi meminta klarifikasi kedua — giliran menjawab
+// best-effort (bagian pasti + bagian yang tidak ditemukan), dan balasan
+// kalimat/freeform dipakai menafsirkan pertanyaan aslinya.
 func TestAskReplayContext(t *testing.T) {
 	base := askReplayContext{
 		Question: "Bagaimana prosedur klaim kesehatan?",
@@ -76,8 +79,33 @@ func TestAskReplayContext(t *testing.T) {
 	no.Reply = "bukan"
 	no.Affirm = false
 	noBlock := no.promptBlock()
-	if !strings.Contains(noBlock, "SALAH") || !strings.Contains(noBlock, "[[FLAG: ask]]") || !strings.Contains(noBlock, "[[FLAG: no]]") {
-		t.Errorf("blok prompt no harus meminta ask lain atau refused, got %q", noBlock)
+	if !strings.Contains(noBlock, "SALAH") || !strings.Contains(noBlock, "JANGAN mengajukan pertanyaan klarifikasi lain") || !strings.Contains(noBlock, "[[FLAG: yes]]") || !strings.Contains(noBlock, "[[FLAG: no]]") {
+		t.Errorf("blok prompt no harus melarang klarifikasi kedua dan meminta jawaban best-effort, got %q", noBlock)
+	}
+
+	// Freeform (balasan kalimat): teks pengguna menjadi sinyal retrieval
+	// dan konteks penafsiran — klarifikasi kedua dilarang.
+	freeform := base
+	freeform.Reply = "maksud saya yang untuk karyawan kontrak"
+	freeform.Affirm = false
+	freeform.Freeform = true
+	if got, want := freeform.embedText(), "Bagaimana prosedur klaim kesehatan? maksud saya yang untuk karyawan kontrak"; got != want {
+		t.Errorf("embedText freeform = %q, ingin %q", got, want)
+	}
+	freeformBlock := freeform.promptBlock()
+	if !strings.Contains(freeformBlock, "maksud saya yang untuk karyawan kontrak") || !strings.Contains(freeformBlock, "jangan mengajukan pertanyaan klarifikasi lagi") {
+		t.Errorf("blok prompt freeform harus memakai balasan pengguna sebagai konteks tanpa klarifikasi kedua, got %q", freeformBlock)
+	}
+
+	// Retry (pertanyaan diulang setelah klarifikasi): DILARANG bertanya,
+	// wajib best-effort + nyatakan bagian yang tidak ditemukan.
+	retry := base
+	retry.Reply = "Bagaimana prosedur klaim kesehatan?"
+	retry.Affirm = false
+	retry.Retry = true
+	retryBlock := retry.promptBlock()
+	if !strings.Contains(retryBlock, "DILARANG mengajukan pertanyaan klarifikasi lagi") || !strings.Contains(retryBlock, "best-effort") {
+		t.Errorf("blok prompt retry harus melarang bertanya dan meminta jawaban best-effort, got %q", retryBlock)
 	}
 }
 

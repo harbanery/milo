@@ -142,9 +142,11 @@ func TestSelectRetrievalKeepsFAQsAndChunksTogether(t *testing.T) {
 // docs/score.md case (DROID.md fix-list: dokumen/FAQ aktif + chunk &
 // embedding ada namun jawaban kadang tidak berasal dari sumbernya): the
 // category anchor must follow the MAJORITY of the selected candidates, not
-// the single top score — one off-topic candidate that happens to score
-// highest must not throw away every chunk of the category the question was
-// actually about.
+// the single top score. docs/my_concern.md §3.3 (fix-list terbaru: soft
+// category bias menggantikan pembuangan keras): the off-topic chunk is no
+// longer DROPPED — it stays but ranks BELOW the on-topic majority (its
+// selection score is scaled by softCategoryBias), so the context is led by
+// the category the question is actually about.
 func TestSelectRetrievalMajorityCategoryAnchor(t *testing.T) {
 	cuti := nextTestID()
 	pesangon := nextTestID()
@@ -155,7 +157,7 @@ func TestSelectRetrievalMajorityCategoryAnchor(t *testing.T) {
 		chunkResult(nextTestID(), 3, "Bab I", "Pasal 1", "pesangon", 0.60),
 		chunkResult(nextTestID(), 8, "Bab II", "Pasal 3", "cuti a", 0.55),
 		chunkResult(nextTestID(), 9, "Bab II", "Pasal 5", "cuti c", 0.51),
-		// A category-less chunk never votes and always survives.
+		// A category-less chunk never votes and always survives unbiased.
 		chunkResult(nextTestID(), 2, "Bab I", "Pasal 2", "tanpa kategori", 0.52),
 	}
 	chunks[0].CategoryID = categoryOf(pesangon)
@@ -164,18 +166,30 @@ func TestSelectRetrievalMajorityCategoryAnchor(t *testing.T) {
 
 	selectedChunks, _ := selectRetrieval(chunks, nil, 50)
 
-	if len(selectedChunks) != 3 {
-		t.Fatalf("majority cuti anchor must keep the 2 cuti chunks + the category-less chunk, got %d", len(selectedChunks))
+	if len(selectedChunks) != 4 {
+		t.Fatalf("soft bias keeps every gated chunk, got %d", len(selectedChunks))
 	}
-	for _, chunk := range selectedChunks {
-		if chunk.CategoryID != nil && *chunk.CategoryID == pesangon {
-			t.Fatal("the off-topic top-scored chunk must be dropped by the majority anchor")
+	if selectedChunks[0].Content != "cuti a" {
+		t.Fatalf("the majority cuti anchor must lead the context ahead of the higher raw score, got %q", selectedChunks[0].Content)
+	}
+	pesangonAt, cutiAt := -1, -1
+	for i, chunk := range selectedChunks {
+		if chunk.Content == "pesangon" {
+			pesangonAt = i
 		}
+		if chunk.Content == "cuti a" {
+			cutiAt = i
+		}
+	}
+	if pesangonAt == -1 || cutiAt == -1 || cutiAt > pesangonAt {
+		t.Fatalf("the off-topic chunk must rank BELOW the on-topic chunks (soft bias), got order %+v", selectedChunks)
 	}
 }
 
 // A tie (one candidate per category) resolves to the higher-scored
-// candidate's category — the anchor keeps its own chunk, the other drops.
+// candidate's category — that anchor keeps the top of the selection while
+// the other candidate stays in the context (soft bias, docs/my_concern.md
+// §3.3: pertanyaan lintas kategori tidak lagi kehilangan separuh konteks).
 func TestSelectRetrievalCategoryTieKeepsHigherScore(t *testing.T) {
 	cuti := nextTestID()
 	lembur := nextTestID()
@@ -190,8 +204,11 @@ func TestSelectRetrievalCategoryTieKeepsHigherScore(t *testing.T) {
 
 	selectedChunks, _ := selectRetrieval(chunks, nil, 50)
 
-	if len(selectedChunks) != 1 || *selectedChunks[0].CategoryID != cuti {
-		t.Fatalf("tie must keep the higher-scored cuti chunk, got %+v", selectedChunks)
+	if len(selectedChunks) != 2 {
+		t.Fatalf("tie with soft bias keeps both chunks, got %d", len(selectedChunks))
+	}
+	if *selectedChunks[0].CategoryID != cuti {
+		t.Fatalf("the anchor's cuti chunk must lead the selection, got %+v", selectedChunks)
 	}
 }
 
@@ -287,7 +304,7 @@ func TestBuildPromptNumbersDocumentsOnly(t *testing.T) {
 		{Faq: entity.Faq{Question: "FAQ aktif", Answer: "a", Status: entity.FaqActive}, Score: 0.88},
 	}
 
-	prompt := buildPrompt("pertanyaan?", chunks, faqs, "")
+	prompt := buildPrompt("pertanyaan?", chunks, faqs, "", "")
 
 	if !strings.Contains(prompt, "[FAQ] FAQ aktif") {
 		t.Fatalf("AKTIF FAQ must lead the context as unnumbered text, got %q", prompt)
@@ -320,7 +337,7 @@ func TestBuildPromptCarriesDocumentFileName(t *testing.T) {
 	named.DocumentFileName = "Panduan Cuti 2026 - v2 - 2026-01-15.pdf"
 	plain := chunkResult(documentID, 13, "Bab IV", "Pasal 8", "isi kedua", 0.80)
 
-	prompt := buildPrompt("pertanyaan?", []VectorResult{named, plain}, nil, "")
+	prompt := buildPrompt("pertanyaan?", []VectorResult{named, plain}, nil, "", "")
 
 	if !strings.Contains(prompt, "[1] Panduan Cuti (berkas: Panduan Cuti 2026 - v2 - 2026-01-15.pdf) (halaman 12") {
 		t.Fatalf("the source line must carry the complete file name, got %q", prompt)
@@ -342,7 +359,7 @@ func TestBuildPromptCarriesBabPasalInSourceLabel(t *testing.T) {
 	withAyatHuruf := chunkResult(documentID, 14, "Bab IV", "Pasal 7 ayat (1) huruf a", "isi ketiga", 0.81)
 	withoutStructure := chunkResult(documentID, 13, "", "", "isi kedua", 0.80)
 
-	prompt := buildPrompt("pertanyaan?", []VectorResult{withStructure, withAyatHuruf, withoutStructure}, nil, "")
+	prompt := buildPrompt("pertanyaan?", []VectorResult{withStructure, withAyatHuruf, withoutStructure}, nil, "", "")
 
 	// DROID.md fix-list terbaru ("masih case 'Pasal 2 chunk 26' dan bukan
 	// ayat"): nomor chunk tidak lagi ikut label sumber — LLM-1 pernah
@@ -371,7 +388,7 @@ func TestBuildPromptIncludesCategoryLine(t *testing.T) {
 	}
 	categoryLine := "Kategori pembahasan: Time Management (kategori quick chat: Time Management)"
 
-	prompt := buildPrompt("pertanyaan?", chunks, nil, categoryLine)
+	prompt := buildPrompt("pertanyaan?", chunks, nil, categoryLine, "")
 
 	if !strings.Contains(prompt, categoryLine) {
 		t.Fatalf("the category anchor line must reach the prompt, got %q", prompt)
@@ -384,7 +401,7 @@ func TestBuildPromptIncludesCategoryLine(t *testing.T) {
 		t.Fatalf("layout must be question -> category -> context, got %q", prompt)
 	}
 
-	withoutCategory := buildPrompt("pertanyaan?", chunks, nil, "")
+	withoutCategory := buildPrompt("pertanyaan?", chunks, nil, "", "")
 	if strings.Contains(withoutCategory, "Kategori pembahasan") {
 		t.Fatalf("an uncategorised match must not carry a category line, got %q", withoutCategory)
 	}
@@ -475,10 +492,12 @@ func TestBuildCitationsHidesCrossCategoryChunks(t *testing.T) {
 }
 
 // DROID.md fix-list ("pembahasan CTOD tapi dapat sitasi Peraturan
-// Perusahaan"): selectRetrieval drops cross-category chunks AND FAQs before
-// they reach the prompt, so the answer context and its citations never mix
-// categories. Uncategorised candidates stay.
-func TestSelectRetrievalDropsCrossCategoryCandidates(t *testing.T) {
+// Perusahaan") + docs/my_concern.md §3.3 (soft bias menggantikan
+// pembuangan): cross-category chunks and FAQs are no longer dropped — they
+// rank BELOW the on-category candidates (selection score ×
+// softCategoryBias) so the answer context is LED by the discussed category
+// while genuinely strong cross-category context survives.
+func TestSelectRetrievalSoftBiasRanksCrossCategoryLower(t *testing.T) {
 	ctod := nextTestID()
 	peraturan := nextTestID()
 	categoryOf := func(id int64) *int64 { return &id }
@@ -497,16 +516,14 @@ func TestSelectRetrievalDropsCrossCategoryCandidates(t *testing.T) {
 
 	selectedChunks, selectedFaqs := selectRetrieval(chunks, faqs, 80)
 
-	if len(selectedChunks) != 2 {
-		t.Fatalf("expected on-category + uncategorised chunks, got %d", len(selectedChunks))
+	if len(selectedChunks) != 3 {
+		t.Fatalf("soft bias keeps all three gated chunks, got %d", len(selectedChunks))
 	}
-	for _, chunk := range selectedChunks {
-		if chunk.Content == "b" {
-			t.Fatal("cross-category chunk must be dropped before the prompt")
-		}
+	if selectedChunks[0].Content != "a" || selectedChunks[1].Content != "c" || selectedChunks[2].Content != "b" {
+		t.Fatalf("cross-category chunk must rank below the on-category and uncategorised ones, got %+v", selectedChunks)
 	}
-	if len(selectedFaqs) != 1 || selectedFaqs[0].Question != "FAQ CTOD" {
-		t.Fatalf("cross-category FAQ must be dropped, got %v", selectedFaqs)
+	if len(selectedFaqs) != 2 || selectedFaqs[0].Question != "FAQ CTOD" {
+		t.Fatalf("cross-category FAQ stays but ranks below the on-category FAQ, got %v", selectedFaqs)
 	}
 }
 

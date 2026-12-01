@@ -43,6 +43,38 @@ func TestIsGeminiLocationUnsupported(t *testing.T) {
 	}
 }
 
+// docs/my_concern.md §3.8 (jawaban terpotong batas token): finishReason
+// kandidat pertama diekstrak ke GeminiUsage sehingga pemanggil tahu kapan
+// harus menjalankan continuation pass ("MAX_TOKENS").
+func TestExtractGenerateResultFinishReason(t *testing.T) {
+	response := GeminiGenerateResponse{}
+	response.Candidates = append(response.Candidates, struct {
+		Content struct {
+			Parts []struct {
+				Text string `json:"text"`
+			} `json:"parts"`
+		} `json:"content"`
+		FinishReason string `json:"finishReason,omitempty"`
+	}{})
+	response.Candidates[0].Content.Parts = append(response.Candidates[0].Content.Parts, struct {
+		Text string `json:"text"`
+	}{"jawaban panjang yang terpotong"})
+	response.Candidates[0].FinishReason = "MAX_TOKENS"
+
+	usage := extractGenerateResult(response)
+	if usage.Text != "jawaban panjang yang terpotong" {
+		t.Fatalf("text = %q, want the joined candidate text", usage.Text)
+	}
+	if usage.FinishReason != "MAX_TOKENS" {
+		t.Fatalf("finishReason = %q, want MAX_TOKENS", usage.FinishReason)
+	}
+
+	empty := extractGenerateResult(GeminiGenerateResponse{})
+	if empty.FinishReason != "" {
+		t.Fatalf("finishReason tanpa kandidat = %q, want kosong", empty.FinishReason)
+	}
+}
+
 // docs/score.md §3.4 (opsional reranker LLM-1): ParseRerankReply turns the
 // model's bare ranked number list into 0-based indexes, dropping junk,
 // out-of-range numbers, and duplicates.
