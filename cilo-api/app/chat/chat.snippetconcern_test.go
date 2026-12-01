@@ -55,9 +55,11 @@ func TestPrefixSnippetHeader(t *testing.T) {
 	}
 }
 
-// docs/my_concern.md §3.5 (P6): chip gabungan satu dokumen membawa
-// snippets[] per posisi (teks + halaman + label) dan snippet string-nya
-// diisi baris berskor terbaik, bukan baris pertama.
+// docs/my_concern.md §3.5 (P6) + DROID.md fix-list terbaru ("untuk snippet
+// lebih baik gabungan antar masing-masing data snippets"): chip gabungan
+// satu dokumen membawa snippets[] per posisi (teks + halaman + label) dan
+// snippet string-nya adalah GABUNGAN kutipan semua baris — bukan baris
+// pertama/terbaik saja.
 func TestMergeCitationsByDocumentShipsSnippetList(t *testing.T) {
 	citations := []CitationData{
 		{SourceType: "document", DocumentTitle: "Peraturan Kepegawaian 2026", PageNumber: 3, Pasal: "Pasal 14 ayat (1)", Snippet: "snippet halaman 3", Score: 0.70, Location: "Hal. 3 Pasal 14 ayat (1)"},
@@ -80,8 +82,8 @@ func TestMergeCitationsByDocumentShipsSnippetList(t *testing.T) {
 	if chip.Snippets[2].Page != 14 || chip.Snippets[2].Label != "Pasal 17" {
 		t.Fatalf("snippet posisi terakhir tidak utuh: %+v", chip.Snippets[2])
 	}
-	if chip.Snippet != "snippet halaman 12 terbaik" {
-		t.Fatalf("snippet string harus dari baris berskor terbaik, got %q", chip.Snippet)
+	if want := "snippet halaman 3 … snippet halaman 12 terbaik … snippet halaman 14"; chip.Snippet != want {
+		t.Fatalf("snippet string harus gabungan semua baris, got %q", chip.Snippet)
 	}
 	if chip.Score != 0.91 {
 		t.Fatalf("skor chip = %v, ingin 0.91 (skor terbaik)", chip.Score)
@@ -94,6 +96,27 @@ func TestMergeCitationsByDocumentShipsSnippetList(t *testing.T) {
 	single, _ := mergeCitationsByDocument(citations[:1])
 	if len(single) == 1 && single[0].Snippets != nil {
 		t.Fatalf("baris tunggal tidak membutuhkan snippets[], got %+v", single[0].Snippets)
+	}
+}
+
+// DROID.md fix-list terbaru (gabungan snippet): baris snippet kosong
+// (legacy) dan kutipan duplikat dilipat keluar dari gabungan — urutan
+// dipertahankan, pemisah ellipsis.
+func TestJoinCitationSnippets(t *testing.T) {
+	rows := []CitationData{
+		{Snippet: "  kutipan pertama  "},
+		{Snippet: ""},
+		{Snippet: "kutipan kedua"},
+		{Snippet: "kutipan pertama"}, // duplikat case-insensitive
+	}
+	if got, want := joinCitationSnippets(rows), "kutipan pertama … kutipan kedua"; got != want {
+		t.Fatalf("joinCitationSnippets = %q, ingin %q", got, want)
+	}
+	if got := joinCitationSnippets([]CitationData{{Snippet: ""}, {Snippet: " "}}); got != "" {
+		t.Fatalf("semua kosong = string kosong, got %q", got)
+	}
+	if got := joinCitationSnippets(nil); got != "" {
+		t.Fatalf("tanpa baris = string kosong, got %q", got)
 	}
 }
 
@@ -139,6 +162,47 @@ func TestApplyFaqSnippet(t *testing.T) {
 	applyFaqSnippet(&missing, entity.MessageCitation{FaqID: &faqID}, map[int64]string{})
 	if missing.Snippet != "" {
 		t.Fatalf("FAQ tanpa jawaban tersimpan tetap kosong, got %q", missing.Snippet)
+	}
+}
+
+// DROID.md fix-list terbaru (detail chat — "sitasinya masih terpisah ...
+// apabila dokumen sama maka digabung dan menggunakan snippets ... untuk
+// snippet lebih baik gabungan antar masing-masing data snippets"): replay
+// transkrip memutar baris message_citations SATU CHIP PER BARIS, lalu
+// detail menggabungkan baris satu dokumen menjadi SATU chip — snippets[]
+// per baris, snippet = gabungan kutipannya, dan marker [n] teks jawaban
+// direnumber mengikuti chip baru.
+func TestDetailReplayMergesSameDocumentRows(t *testing.T) {
+	rows := []entity.MessageCitation{
+		{DocumentTitle: "Peraturan Kepegawaian 2026", PageNumber: 3, Bab: "Bab IV", Pasal: "Pasal 14 ayat (1)", Snippet: "Cuti besar setelah 6 tahun masa kerja."},
+		{DocumentTitle: "Peraturan Kepegawaian 2026", PageNumber: 12, Bab: "Bab IV", Pasal: "Pasal 15", Snippet: "Sisa cuti hangus akhir tahun."},
+	}
+
+	citations := make([]CitationData, 0, len(rows))
+	for _, row := range rows {
+		citations = append(citations, citationToData(row))
+	}
+
+	displayText, merged := mergeFileRequestCitations("Cuti besar diatur [1], sementara sisa cuti [2] hangus.", citations)
+
+	if len(merged) != 1 {
+		t.Fatalf("baris satu dokumen harus menjadi satu chip, got %d", len(merged))
+	}
+	chip := merged[0]
+	if len(chip.Snippets) != 2 {
+		t.Fatalf("chip harus membawa snippet per baris, got %d", len(chip.Snippets))
+	}
+	if chip.Snippets[0].Page != 3 || chip.Snippets[0].Label != "Pasal 14 ayat (1)" {
+		t.Fatalf("snippet baris pertama tidak utuh: %+v", chip.Snippets[0])
+	}
+	if want := "Cuti besar setelah 6 tahun masa kerja. … Sisa cuti hangus akhir tahun."; chip.Snippet != want {
+		t.Fatalf("snippet = gabungan kutipan baris, got %q", chip.Snippet)
+	}
+	if want := "Hal. 3 dan 12 Bab IV Pasal 14 ayat (1), Pasal 15"; chip.Location != want {
+		t.Fatalf("location = gabungan posisi baris, got %q", chip.Location)
+	}
+	if want := "Cuti besar diatur [1], sementara sisa cuti [1] hangus."; displayText != want {
+		t.Fatalf("marker [n] harus mengikuti chip gabungan, got %q", displayText)
 	}
 }
 

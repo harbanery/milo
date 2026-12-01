@@ -342,7 +342,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/chat/conversations/:id",
-            "description": "Ganti :id dengan id percakapan. Tanpa kursor = 10 pesan terbaru; kursor memuat 10 pesan lebih tua (window tetap)."
+            "description": "Ganti :id dengan id percakapan. Tanpa kursor = 10 pesan terbaru; kursor memuat 10 pesan lebih tua (window tetap). Sitasi balasan BOT digabung per dokumen saat dibaca: satu chip per dokumen dengan location gabungan, snippets[] per posisi, dan snippet = gabungan kutipannya; marker [n] teks direnumber mengikuti chip baru."
           }
         },
         {
@@ -527,7 +527,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/v1/mobile/conversations/:id",
-            "description": "Sama dengan detail portal: window 10 pesan, kursor opsional memuat pesan lebih tua."
+            "description": "Sama dengan detail portal: window 10 pesan, kursor opsional memuat pesan lebih tua, sitasi BOT digabung per dokumen (snippets[] + snippet gabungan, marker [n] direnumber)."
           }
         },
         {
@@ -865,7 +865,7 @@
             },
             "method": "GET",
             "url": "{{base_url}}/api/v1/mobile/chatbot/conversations/:id",
-            "description": "Window 10 pesan terakhir; kursor opsional memuat pesan lebih tua."
+            "description": "Window 10 pesan terakhir; kursor opsional memuat pesan lebih tua; sitasi BOT digabung per dokumen (snippets[] + snippet gabungan, marker [n] direnumber)."
           },
           "response": [
             {

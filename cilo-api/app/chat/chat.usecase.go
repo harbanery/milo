@@ -5004,6 +5004,38 @@ func distinctTrimmed(values []string) []string {
 	return distinct
 }
 
+// joinCitationSnippets builds the merged document chip's string snippet:
+// the GABUNGAN of every row's quote (DROID.md fix-list terbaru: "untuk
+// snippet lebih baik gabungan antar masing-masing data snippets"). Empty
+// quotes (legacy freezes, FAQ rows) and duplicates fall away, order is
+// kept, and the ellipsis separator marks each position boundary. Each part
+// is already word-safe and budgeted by CitationSnippetMaxRunes, so the
+// join itself is never re-truncated — the merged chip must show every
+// cited span, not just the first.
+func joinCitationSnippets(rows []CitationData) string {
+	parts := make([]string, 0, len(rows))
+	seen := map[string]bool{}
+	for _, row := range rows {
+		text := strings.TrimSpace(row.Snippet)
+		if text == "" {
+			continue
+		}
+		key := strings.ToLower(text)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		parts = append(parts, text)
+	}
+	if len(parts) == 0 {
+		// Every row froze an empty snippet: keep the best row's value so the
+		// chip never regresses to a bare title (its snippet was already
+		// empty anyway).
+		return ""
+	}
+	return strings.Join(parts, " … ")
+}
+
 // mergeCitationsByDocument folds the same-document chips of a file-request
 // reply into ONE chip per document (DROID.md fix-list terbaru !IMPORTANT:
 // "takeout halaman (page_number), bab, pasal, ayat beserta huruf &
@@ -5084,13 +5116,18 @@ func mergeCitationsByDocument(citations []CitationData) ([]CitationData, map[int
 		chip.Bab = helper.Truncate(strings.Join(distinctTrimmed(group.babs), ", "), 255)
 		chip.Pasal = helper.Truncate(strings.Join(distinctTrimmed(group.pasals), ", "), 255)
 		chip.Score = group.best.Score
-		// docs/my_concern.md §3.5 (P6: merge per dokumen mempertahankan
-		// snippet baris pertama saja): the string snippet carries the
-		// BEST-SCORING row's quote, and the snippets[] list ships EVERY
-		// frozen row's quote with its own page and pasal label — one chip
-		// for twelve pages no longer pretends one 300-rune snippet covers
-		// them all.
-		chip.Snippet = group.best.Snippet
+		// docs/my_concern.md §3.5 (P6: merge per dokumen) + DROID.md
+		// fix-list terbaru ("untuk snippet lebih baik gabungan antar
+		// masing-masing data snippets"): the string snippet is the JOIN of
+		// every frozen row's quote (gabungan), not the best row's alone —
+		// plain-text clients read the whole cited span of the document,
+		// while the snippets[] list ships the same quotes with their own
+		// page and pasal labels. Empty rows (legacy freezes) and duplicate
+		// quotes are folded away; each part already honors the
+		// CitationSnippetMaxRunes budget, so the join is not re-truncated —
+		// cutting it would amputate the later positions the merge is
+		// supposed to represent.
+		chip.Snippet = joinCitationSnippets(group.rows)
 		chip.Snippets = make([]CitationSnippetPart, 0, len(group.rows))
 		for _, row := range group.rows {
 			chip.Snippets = append(chip.Snippets, CitationSnippetPart{
@@ -6451,10 +6488,28 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 			messageCitations = []CitationData{}
 		}
 		// DROID.md fix-list: jawaban unanswered (fallback) tidak membawa
-		// citation â€” riwayat pun menyaringnya untuk balasan lama yang
+		// citation — riwayat pun menyaringnya untuk balasan lama yang
 		// masih menyimpan citation kontak.
 		if message.Sender == entity.SenderBot && message.Unanswered {
 			messageCitations = []CitationData{}
+		}
+		// DROID.md fix-list terbaru (detail chat — "sitasinya masih
+		// terpisah ... apabila dokumen sama maka digabung dan menggunakan
+		// snippets"): baris sitasi tersimpan di-replay SATU CHIP PER BARIS
+		// (pre-merge), jadi transkrip menampilkan dokumen yang sama sebagai
+		// beberapa chip terpisah — berbeda dari balasan live-nya. Di detail
+		// percakapan, chip dokumen yang sama digabung menjadi SATU chip
+		// (mergeCitationsByDocument): location memuat semua posisi,
+		// snippets[] membawa kutipan tiap baris dengan label posisinya, dan
+		// snippet adalah GABUNGAN kutipan-kutipan itu. Marker [n] di teks
+		// jawaban direnumber mengikuti posisi chip baru lewat merge yang
+		// sama dengan jalur file request ("[1, 2]" dokumen sama → "[1]"),
+		// sehingga penomoran teks dan daftar chip tetap sinkron; teks
+		// balasan dan bubble-nya memakai hasil renumber itu.
+		if message.Sender == entity.SenderBot && len(messageCitations) > 1 {
+			displayText, mergedCitations := mergeFileRequestCitations(message.Text, messageCitations)
+			message.Text = displayText
+			messageCitations = mergedCitations
 		}
 		// DROID.md fix-list: rating is a boolean (true = puas); the pointer
 		// stays nil for unrated answers so the prompt may still appear.
@@ -6475,8 +6530,11 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		// delivery vehicle, same as the live reply.
 		messageCitations = u.presignCitations(c.Context(), messageCitations, sessionID, module)
 		items = append(items, MessageItem{
-			ID:         message.ID,
-			Sender:     message.Sender,
+			ID:     message.ID,
+			Sender: message.Sender,
+			// Teks tampil memakai hasil renumber marker [n] penggabungan
+			// sitasi di atas — bubble di bawah membangun paragrafnya dari
+			// salinan message yang sama, jadi keduanya konsisten.
 			Text:       message.Text,
 			ImageURL:   messageImageURL,
 			Source:     message.Source,

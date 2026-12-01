@@ -404,7 +404,7 @@
           },
           "snippet": {
             "type": "string",
-            "description": "Kutipan penopang jawaban: window kalimat yang dipilih berdasarkan kecocokan istilah dengan pertanyaan & jawaban (docs/my_concern.md §3.3 — bukan 300 rune pertama chunk), dibuka label lokasinya ('Pasal 4 ayat (1) — ...'), maks 300 rune aman-Unicode di batas kata. Sitasi FAQ lama yang beku-nya kosong diisi jawaban FAQ terkini saat dibaca (§3.6)."
+            "description": "Kutipan penopang jawaban: window kalimat yang dipilih berdasarkan kecocokan istilah dengan pertanyaan & jawaban (docs/my_concern.md §3.3 — bukan 300 rune pertama chunk), dibuka label lokasinya ('Pasal 4 ayat (1) — ...'), maks 300 rune aman-Unicode di batas kata. Pada chip gabungan satu dokumen, snippet adalah GABUNGAN kutipan tiap posisi (disambung pemisah ellipsis — fix-list terbaru 'gabungan antar masing-masing data snippets'), sinkron dengan snippets[]. Sitasi FAQ lama yang beku-nya kosong diisi jawaban FAQ terkini saat dibaca (§3.6)."
           },
           "url": {
             "type": "string",
@@ -420,7 +420,7 @@
           },
           "snippets": {
             "type": "array",
-            "description": "Daftar kutipan per-posisi di balik chip gabungan satu dokumen (permintaan file; §3.5 P6) — tiap entri {text, page, label}. Kosong untuk sitasi baris tunggal (snippet-nya sendiri sudah mewakili).",
+            "description": "Daftar kutipan per-posisi di balik chip gabungan satu dokumen (permintaan file + replay detail percakapan; §3.5 P6) — tiap entri {text, page, label}. Baris satu dokumen di detail chat juga digabung menjadi satu chip dengan daftar ini (fix-list terbaru: 'apabila dokumen sama maka digabung dan menggunakan snippets'). Kosong untuk sitasi baris tunggal (snippet-nya sendiri sudah mewakili).",
             "items": {
               "type": "object",
               "properties": {
@@ -1565,7 +1565,7 @@
           "Portal"
         ],
         "summary": "Detail percakapan",
-        "description": "Transkrip 10 pesan terbaru urut naik; kursor opsional memuat 10 pesan lebih tua. Baris welcome sintetis muncul paling awal bila window menjangkau pesan pertama.",
+        "description": "Transkrip 10 pesan terbaru urut naik; kursor opsional memuat 10 pesan lebih tua. Baris welcome sintetis muncul paling awal bila window menjangkau pesan pertama. Sitasi balasan BOT digabung per dokumen saat dibaca (fix-list terbaru: 'apabila dokumen sama maka digabung dan menggunakan snippets'): satu chip per dokumen dengan location gabungan, snippets[] per posisi, dan snippet = gabungan kutipannya; marker [n] pada teks direnumber mengikuti chip baru.",
         "security": [
           {
             "userBearer": []
