@@ -3,6 +3,7 @@ package helper
 import (
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -34,45 +35,60 @@ func TestSplitLongParagraphCutsAtBoundary(t *testing.T) {
 		t.Fatalf("pieces = %d, want >= 2", len(pieces))
 	}
 
-	// Walk the windows with their true offsets: piece i>0 starts overlap
-	// runes before the previous cut, so the shared prefix is exactly
-	// ChunkOverlapChars and the reconstruction must equal the paragraph —
-	// the boundary back-off must never drop content.
-	offset := 0
+	// docs/my_concern.md §3.2 rule 5: stored contents carry NO overlap —
+	// concatenating every piece must rebuild the paragraph exactly (no
+	// loss, no duplication), and every piece must open at a sentence
+	// boundary (the previous piece's cut) and close on one.
 	var rebuilt []rune
 	for i, piece := range pieces {
-		if i > 0 {
-			offset -= ChunkOverlapChars
-		}
-		pr := []rune(piece)
-		end := offset + len(pr)
+		pr := []rune(piece.content)
 
 		// No mid-word END: the last rune is sentence punctuation (not a
 		// dangling "b." item marker) or the paragraph's next rune is
 		// whitespace (the last piece ends at the paragraph's end).
+		end := len(rebuilt) + len(pr)
 		last := pr[len(pr)-1]
 		if len(pr) >= 2 {
 			secondLast := pr[len(pr)-2]
 			if secondLast >= 'a' && secondLast <= 'z' && last == '.' {
-				t.Errorf("piece %d ends on a dangling item marker: %q", i, tailRunes(piece, 12))
+				t.Errorf("piece %d ends on a dangling item marker: %q", i, tailRunes(piece.content, 12))
 			}
 		}
 		if !strings.ContainsRune(".;:", last) {
 			if end < len(runes) && !isSpaceRune(runes[end]) {
-				t.Errorf("piece %d ends mid-word: %q", i, tailRunes(piece, 24))
+				t.Errorf("piece %d ends mid-word: %q", i, tailRunes(piece.content, 24))
 			}
 		}
 
-		if i == 0 {
-			rebuilt = append(rebuilt, pr...)
-		} else {
-			shared := ChunkOverlapChars
-			if len(pr) < shared {
-				shared = len(pr)
+		// Pieces after the first open at the previous cut — a sentence
+		// boundary — never mid-sentence (P2: snippet fragments).
+		if i > 0 && len(pr) > 0 && len(rebuilt) > 0 {
+			first := pr[0]
+			if unicode.IsLower(first) && !strings.ContainsRune(".;:", runes[len(rebuilt)-1]) {
+				t.Errorf("piece %d opens mid-sentence: %q", i, string(pr[:min(24, len(pr))]))
 			}
-			rebuilt = append(rebuilt, pr[shared:]...)
 		}
-		offset = end
+
+		// The seed is overlap-only context for the EMBED text (rule 5): it
+		// duplicates the paragraph's runes right before the piece starts,
+		// is word-start aligned, and never exceeds the overlap budget.
+		if i > 0 {
+			if piece.seed != "" {
+				seedRunes := []rune(piece.seed)
+				if len(seedRunes) > ChunkOverlapChars {
+					t.Errorf("piece %d seed = %d runes, want <= %d", i, len(seedRunes), ChunkOverlapChars)
+				}
+				if len(seedRunes) <= len(rebuilt) {
+					if prefix := string(rebuilt[len(rebuilt)-len(seedRunes):]); prefix != piece.seed {
+						t.Errorf("piece %d seed %q is not the paragraph tail %q", i, piece.seed, prefix)
+					}
+				}
+			}
+		} else if piece.seed != "" {
+			t.Errorf("first piece seed = %q, want empty (nothing precedes it)", piece.seed)
+		}
+
+		rebuilt = append(rebuilt, pr...)
 	}
 	if string(rebuilt) != para {
 		t.Errorf("windows lost or duplicated content:\nrebuilt %q\nsource  %q", string(rebuilt), para)
@@ -85,16 +101,16 @@ func TestSplitLongParagraphCutsAtBoundary(t *testing.T) {
 func TestSplitLongParagraphHugeWordFallback(t *testing.T) {
 	para := strings.Repeat("a", ChunkMaxChars*3)
 	pieces := splitLongParagraph(para, ChunkMaxChars, ChunkOverlapChars)
-	if len(pieces) != 4 {
-		t.Fatalf("pieces = %d, want 4 (%d x full window + tail)", len(pieces), 3)
+	if len(pieces) != 3 {
+		t.Fatalf("pieces = %d, want 3 (%d x full window, no stored overlap)", len(pieces), 3)
 	}
 	for i, piece := range pieces {
-		if piece == "" {
+		if piece.content == "" {
 			t.Errorf("piece %d is empty", i)
 		}
 	}
-	if !strings.HasSuffix(para, pieces[len(pieces)-1]) {
-		t.Errorf("last piece is not the paragraph tail: %q", pieces[len(pieces)-1])
+	if !strings.HasSuffix(para, pieces[len(pieces)-1].content) {
+		t.Errorf("last piece is not the paragraph tail: %q", pieces[len(pieces)-1].content)
 	}
 }
 

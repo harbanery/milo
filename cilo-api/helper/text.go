@@ -6,6 +6,15 @@ import (
 	"strings"
 )
 
+// CitationSnippetMaxRunes is the ONE budget shared by every snippet the
+// API ships — the chat citation snippet, the merged document chip, the
+// FAQ snippet, and the retrieval-preview snippet (docs/my_concern.md §3.7
+// P5: "batas snippet tidak konsisten: 300 rune vs 200 byte"). Every cut
+// goes through TruncateWords, which is rune-safe (a multi-byte glyph is
+// never sliced in half) and backs off to a word boundary with an
+// ellipsis.
+const CitationSnippetMaxRunes = 300
+
 // EscapeLike escapes LIKE/ILIKE wildcard characters in user input.
 func EscapeLike(input string) string {
 	input = strings.ReplaceAll(input, `\`, `\\`)
@@ -52,10 +61,11 @@ func isSpaceRune(r rune) bool {
 }
 
 // JoinChunkContents concatenates the raw contents of chunks that belong to
-// ONE quoted paragraph, dropping the duplicated tail/head the chunker seeds
-// (ChunkOverlapChars runes of overlap). Without this, a citation snippet of
-// two consecutive chunks repeats the same ~150 runes (DROID.md fix-list:
-// snippet diperbaiki).
+// ONE quoted paragraph, dropping the duplicated tail/head overlap of
+// LEGACY chunks (documents ingested before docs/my_concern.md §3.2 stored
+// the 150-rune overlap inside the content; chunks ingested since carry no
+// overlap in Content, so this dedup is a no-op for them and the join is a
+// clean concatenation).
 func JoinChunkContents(contents []string, overlap int) string {
 	joined := ""
 	for _, raw := range contents {

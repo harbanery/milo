@@ -61,6 +61,11 @@ type ChatRepository interface {
 	CreateCitations(citations []entity.MessageCitation) error
 	ListCitationsByMessageIDs(messageIDs []int64) ([]entity.MessageCitation, error)
 
+	// FaqAnswersByIDs maps FAQ ids to their current answer text — the
+	// runtime snippet fill for legacy FAQ citations whose frozen snippet is
+	// empty (docs/my_concern.md §3.6 P7). Read-only, no schema change.
+	FaqAnswersByIDs(faqIDs []int64) (map[int64]string, error)
+
 	// SaveFeedback upserts the helpful/not-helpful rating of a BOT message
 	// (DROID.md fix-list: fitur feedback; one row per message — a second
 	// vote updates the rating instead of failing).
@@ -1055,6 +1060,31 @@ func (r *chatRepository) DocumentRefsByChunkIDs(chunkIDs []int64) (map[int64]Doc
 			FileName: row.FileName,
 			MimeType: row.MimeType,
 		}
+	}
+	return result, nil
+}
+
+// FaqAnswersByIDs maps FAQ ids to their current answer text — the runtime
+// fill for LEGACY FAQ citation rows replayed from message_citations whose
+// snippet column froze empty (docs/my_concern.md §3.6 P7: "sitasi FAQ tidak
+// punya snippet — terlihat seperti data hilang"). Read-only: no schema is
+// touched, the fill is recomputed per read exactly like the citation URL.
+func (r *chatRepository) FaqAnswersByIDs(faqIDs []int64) (map[int64]string, error) {
+	result := map[int64]string{}
+	if len(faqIDs) == 0 {
+		return result, nil
+	}
+
+	rows := []struct {
+		ID     int64  `gorm:"column:id"`
+		Answer string `gorm:"column:answer"`
+	}{}
+	err := r.DB.Raw(`SELECT id, answer FROM cilo.faqs WHERE id IN ?`, faqIDs).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.ID] = row.Answer
 	}
 	return result, nil
 }

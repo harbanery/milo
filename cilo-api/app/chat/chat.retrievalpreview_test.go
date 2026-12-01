@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
+	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
 // DROID.md fix-list (endpoint Postman & Swagger untuk nilai akurasi/confidence
@@ -41,8 +42,12 @@ func TestPreviewDocumentThresholdAndSnippet(t *testing.T) {
 		preview.Bab != "Bab II" || preview.Pasal != "Pasal 3" || preview.Version != "v1.2" {
 		t.Errorf("metadata chunk tidak terbawa utuh: %+v", preview)
 	}
-	if runes := utf8.RuneCountInString(preview.Snippet); runes != 201 || !strings.HasSuffix(preview.Snippet, "…") {
-		t.Errorf("snippet panjang harus dipotong ke 200 karakter + elipsis, dapat %d karakter", runes)
+	// docs/my_concern.md §3.7 (P5: 300 rune vs 200 byte): snippet preview
+	// kini memakai anggaran CitationSnippetMaxRunes (300) dengan pemotongan
+	// rune-safe per batas kata + elipsis (back-off ke kata membuat jumlah
+	// rune bisa sedikit di bawah anggaran, tidak pernah melebihi).
+	if runes := utf8.RuneCountInString(preview.Snippet); runes > helper.CitationSnippetMaxRunes+1 || !strings.HasSuffix(preview.Snippet, "…") {
+		t.Errorf("snippet panjang harus dipotong maksimal %d rune + elipsis, dapat %d karakter", helper.CitationSnippetMaxRunes, runes)
 	}
 
 	short := previewDocument(VectorResult{ID: 1, Content: "cuti 12 hari", Score: 0.42}, 50, false)

@@ -40,7 +40,7 @@ func TestBuildCitationsMergesSameParagraphChunks(t *testing.T) {
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Batas pengajuan adalah 14 hari kerja.", 0.79),
 	}
 
-	citations, sourceMap := buildCitations(chunks, nil)
+	citations, sourceMap := buildCitations(chunks, nil, "", "")
 
 	if len(citations) != 1 {
 		t.Fatalf("same-paragraph chunks must merge into 1 citation, got %d", len(citations))
@@ -58,8 +58,8 @@ func TestBuildCitationsMergesSameParagraphChunks(t *testing.T) {
 		t.Fatalf("merged citation must keep the paragraph location, got page=%d bab=%q pasal=%q",
 			citations[0].PageNumber, citations[0].Bab, citations[0].Pasal)
 	}
-	if citations[0].Snippet != "Klaim kesehatan wajib menyertakan kuitansi asli. Batas pengajuan adalah 14 hari kerja." {
-		t.Fatalf("merged citation must join the chunk contents, got %q", citations[0].Snippet)
+	if citations[0].Snippet != "Pasal 8 — Klaim kesehatan wajib menyertakan kuitansi asli. Batas pengajuan adalah 14 hari kerja." {
+		t.Fatalf("merged citation must join the chunk contents behind its location label (docs/my_concern.md §3.9), got %q", citations[0].Snippet)
 	}
 }
 
@@ -73,7 +73,7 @@ func TestBuildCitationsSplitsDifferentParagraphs(t *testing.T) {
 		chunkResult(documentID, 15, "Bab V", "Pasal 2", "Cuti tahunan diberikan 12 hari.", 0.77),
 	}
 
-	citations, _ := buildCitations(chunks, nil)
+	citations, _ := buildCitations(chunks, nil, "", "")
 
 	if len(citations) != 2 {
 		t.Fatalf("different-paragraph chunks must stay separate, got %d citations", len(citations))
@@ -100,7 +100,7 @@ func TestBuildCitationsMixesFAQAndDocuments(t *testing.T) {
 		{Faq: entity.Faq{Question: "Berapa batas pengajuan?", Answer: "14 hari kerja.", Status: entity.FaqNeedsReview}, Score: 0.74},
 	}
 
-	citations, _ := buildCitations(chunks, nil)
+	citations, _ := buildCitations(chunks, nil, "", "")
 
 	if len(citations) != 1 {
 		t.Fatalf("expected the 1 document citation only, got %d", len(citations))
@@ -234,7 +234,7 @@ func TestRenumberCitationMarkersSingleCitation(t *testing.T) {
 	offTopic.CategoryID = categoryOf(other)
 	chunks = append(chunks, offTopic)
 
-	citations, sourceMap := buildCitations(chunks, categoryOf(anchor))
+	citations, sourceMap := buildCitations(chunks, categoryOf(anchor), "", "")
 	if len(citations) != 1 {
 		t.Fatalf("expected the merged paragraph as the only citation, got %d", len(citations))
 	}
@@ -265,7 +265,7 @@ func TestRenumberCitationMarkersMixedSources(t *testing.T) {
 	offTopic.CategoryID = categoryOf(other)
 	chunks = append(chunks, offTopic)
 
-	citations, sourceMap := buildCitations(chunks, categoryOf(anchor))
+	citations, sourceMap := buildCitations(chunks, categoryOf(anchor), "", "")
 	if len(citations) != 2 {
 		t.Fatalf("expected 2 document citations (cross-category hidden), got %d", len(citations))
 	}
@@ -476,7 +476,7 @@ func TestBuildCitationsHidesCrossCategoryChunks(t *testing.T) {
 	uncategorised := chunkResult(nextTestID(), 5, "Bab II", "Pasal 2", "c", 0.76)
 	chunks = append(chunks, uncategorised)
 
-	citations, sourceMap := buildCitations(chunks, categoryOf(anchor))
+	citations, sourceMap := buildCitations(chunks, categoryOf(anchor), "", "")
 
 	if len(citations) != 2 {
 		t.Fatalf("expected on-category + uncategorised chunk citations only, got %d", len(citations))
@@ -557,7 +557,7 @@ func TestSumberLabelNormalizedToPlainMarker(t *testing.T) {
 		chunkResult(nextTestID(), 12, "Bab IV", "Pasal 8", "a", 0.82),
 		chunkResult(nextTestID(), 15, "Bab V", "Pasal 2", "b", 0.77),
 	}
-	_, sourceMap := buildCitations(chunks, nil)
+	_, sourceMap := buildCitations(chunks, nil, "", "")
 
 	if got := renumberCitationMarkers("Lihat [Sumber 1-2] ya.", sourceMap, 2); got != "Lihat [1, 2] ya." {
 		t.Fatalf("renumber must normalize [Sumber n] first, got %q", got)
@@ -591,7 +591,7 @@ func TestFinalizeAnswerCitationsFaqAnswerNeedsNoCitations(t *testing.T) {
 	answer := "Jawaban dari FAQ [1] sesuai dokumen."
 
 	// AKTIF FAQ: no citations at all, markers stripped.
-	text, citations, discussed := finalizeAnswerCitations(answer, chunks, []FaqVectorResult{activeFaq}, false, 0.91, 50)
+	text, citations, discussed := finalizeAnswerCitations(answer, chunks, []FaqVectorResult{activeFaq}, false, 0.91, 50, "Bagaimana prosedur klaim?")
 	if len(citations) != 0 {
 		t.Fatalf("AKTIF FAQ answer must carry no citations, got %d", len(citations))
 	}
@@ -604,7 +604,7 @@ func TestFinalizeAnswerCitationsFaqAnswerNeedsNoCitations(t *testing.T) {
 
 	// PERLU_TINJAUAN FAQ (fix-list terbaru: tinjauan left the no-citation
 	// rule): the document citations stay and the marker survives.
-	text, citations, discussed = finalizeAnswerCitations(answer, chunks, []FaqVectorResult{reviewFaq}, false, 0.91, 50)
+	text, citations, discussed = finalizeAnswerCitations(answer, chunks, []FaqVectorResult{reviewFaq}, false, 0.91, 50, "Bagaimana prosedur klaim?")
 	if len(citations) != 1 || citations[0].SourceType != "document" {
 		t.Fatalf("PERLU_TINJAUAN answer must keep its document citations, got %+v", citations)
 	}
@@ -617,7 +617,7 @@ func TestFinalizeAnswerCitationsFaqAnswerNeedsNoCitations(t *testing.T) {
 
 	// Document-only answers above the threshold keep their citation and
 	// the renumbered marker.
-	text, citations, discussed = finalizeAnswerCitations("Jawaban dokumen [1].", chunks, nil, false, 0.82, 50)
+	text, citations, discussed = finalizeAnswerCitations("Jawaban dokumen [1].", chunks, nil, false, 0.82, 50, "pertanyaan dokumen")
 	if len(citations) != 1 || citations[0].SourceType != "document" {
 		t.Fatalf("document-only answer must cite the document, got %+v", citations)
 	}
@@ -629,13 +629,13 @@ func TestFinalizeAnswerCitationsFaqAnswerNeedsNoCitations(t *testing.T) {
 	}
 
 	// A keyword-rescued chunk answers without citations or markers.
-	text, citations, _ = finalizeAnswerCitations("Jawaban rescue [1].", chunks, nil, true, 0.5, 50)
+	text, citations, _ = finalizeAnswerCitations("Jawaban rescue [1].", chunks, nil, true, 0.5, 50, "pertanyaan rescue")
 	if len(citations) != 0 || strings.Contains(text, "[1]") {
 		t.Fatalf("rescued answer must ship without citations or markers, got %d citations and %q", len(citations), text)
 	}
 
 	// A below-threshold document match answers without citations too.
-	text, citations, _ = finalizeAnswerCitations("Jawaban lemah [1].", chunks, nil, false, 0.4, 50)
+	text, citations, _ = finalizeAnswerCitations("Jawaban lemah [1].", chunks, nil, false, 0.4, 50, "pertanyaan lemah")
 	if len(citations) != 0 || strings.Contains(text, "[1]") {
 		t.Fatalf("below-threshold answer must ship without citations or markers, got %d citations and %q", len(citations), text)
 	}
@@ -654,7 +654,7 @@ func TestFinalizeAnswerCitationsTakesOutUncitedCitations(t *testing.T) {
 		chunkResult(documentID, 15, "Bab V", "Pasal 2", "Cuti tahunan diberikan 12 hari.", 0.77),
 	}
 	text, citations, _ := finalizeAnswerCitations(
-		"Jumlah cuti tahunan adalah paling sedikit **12 hari kerja** [1].", twoChunks, nil, false, 0.82, 50)
+		"Jumlah cuti tahunan adalah paling sedikit **12 hari kerja** [1].", twoChunks, nil, false, 0.82, 50, "berapa jatah cuti tahunan?")
 	if len(citations) != 1 {
 		t.Fatalf("answer citing only [1] of 2 citations must ship 1 citation, got %d", len(citations))
 	}
@@ -669,7 +669,7 @@ func TestFinalizeAnswerCitationsTakesOutUncitedCitations(t *testing.T) {
 	// citation is taken out and the marker renumbered to [1, 2].
 	threeChunks := append(twoChunks, chunkResult(documentID, 20, "Bab VI", "Pasal 4", "Lembur maksimal 18 jam per pekan.", 0.75))
 	text, citations, _ = finalizeAnswerCitations(
-		"Cuti tahunan minimal 12 hari [1]. Lembur maksimal 18 jam per pekan [1, 3].", threeChunks, nil, false, 0.82, 50)
+		"Cuti tahunan minimal 12 hari [1]. Lembur maksimal 18 jam per pekan [1, 3].", threeChunks, nil, false, 0.82, 50, "berapa cuti tahunan dan batas lembur?")
 	if len(citations) != 2 {
 		t.Fatalf("answer citing [1, 3] of 3 citations must ship 2 citations, got %d", len(citations))
 	}
@@ -693,7 +693,7 @@ func TestFinalizeAnswerCitationsKeepsAllWithoutMarkers(t *testing.T) {
 		chunkResult(documentID, 15, "Bab V", "Pasal 2", "Cuti tahunan diberikan 12 hari.", 0.77),
 	}
 
-	text, citations, _ := finalizeAnswerCitations("Jawaban ringkas tanpa penanda nomor.", chunks, nil, false, 0.82, 50)
+	text, citations, _ := finalizeAnswerCitations("Jawaban ringkas tanpa penanda nomor.", chunks, nil, false, 0.82, 50, "pertanyaan ringkas")
 	if len(citations) != 2 {
 		t.Fatalf("answer without markers must keep every selected citation, got %d", len(citations))
 	}

@@ -1,0 +1,169 @@
+package chat
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/sirupsen/logrus"
+
+	"github.com/cilo-chatbot/cilo-api/entity"
+)
+
+// docs/my_concern.md §3.3 (P1/P12): buildCitations kini memilih window
+// kalimat yang mendukung jawaban, bukan 300 rune pertama chunk.
+func TestBuildCitationsSnippetWindowSupportsAnswer(t *testing.T) {
+	documentID := nextTestID()
+	intro := "Pasal 14 menetapkan ketentuan umum kepegawaian yang berlaku bagi seluruh karyawan tetap maupun kontrak di lingkungan perusahaan. "
+	supporting := "Pegawai tetap berhak atas cuti besar setelah 6 tahun masa kerja tanpa potongan gaji dan tanpa kehilangan jenjang kenaikan pangkatnya. "
+	trailing := "Sisa cuti tahunan yang tidak diambil oleh pegawai hangus pada akhir tahun berjalan tanpa dapat diganti dengan uang."
+	chunks := []VectorResult{
+		chunkResult(documentID, 12, "Bab IV", "Pasal 14", intro+supporting+trailing, 0.82),
+	}
+
+	citations, _ := buildCitations(chunks, nil, "kapan cuti besar bisa diambil?", "cuti besar setelah 6 tahun masa kerja")
+
+	if len(citations) != 1 {
+		t.Fatalf("expected 1 citation, got %d", len(citations))
+	}
+	snippet := citations[0].Snippet
+	if !strings.Contains(snippet, "cuti besar setelah 6 tahun") {
+		t.Fatalf("snippet harus memuat kalimat penopang jawaban, got %q", snippet)
+	}
+	if strings.Contains(snippet, "ketentuan umum kepegawaian") {
+		t.Fatalf("kalimat pengantar tidak boleh memakan anggaran snippet, got %q", snippet)
+	}
+}
+
+// docs/my_concern.md §3.9 (P11): snippet membawa header lokasinya sendiri,
+// kecuali kutipannya sudah dibuka label itu.
+func TestPrefixSnippetHeader(t *testing.T) {
+	if got, want := prefixSnippetHeader("Pegawai berhak atas cuti besar.", "Pasal 14 ayat (1)", "Bab IV"), "Pasal 14 ayat (1) — Pegawai berhak atas cuti besar."; got != want {
+		t.Fatalf("header = %q, ingin %q", got, want)
+	}
+	if got := prefixSnippetHeader("Pasal 14 ayat (1) menetapkan cuti besar.", "Pasal 14 ayat (1)", "Bab IV"); got != "Pasal 14 ayat (1) menetapkan cuti besar." {
+		t.Fatalf("kutipan yang sudah dibuka label tidak digandakan, got %q", got)
+	}
+	if got, want := prefixSnippetHeader("Ketentuan tanpa pasal.", "", "BAB II"), "BAB II — Ketentuan tanpa pasal."; got != want {
+		t.Fatalf("fallback bab = %q, ingin %q", got, want)
+	}
+	if got := prefixSnippetHeader("Ketentuan polos.", "", ""); got != "Ketentuan polos." {
+		t.Fatalf("dokumen tanpa label tetap polos, got %q", got)
+	}
+	if got := prefixSnippetHeader("", "Pasal 1", ""); got != "" {
+		t.Fatalf("snippet kosong tetap kosong, got %q", got)
+	}
+}
+
+// docs/my_concern.md §3.5 (P6): chip gabungan satu dokumen membawa
+// snippets[] per posisi (teks + halaman + label) dan snippet string-nya
+// diisi baris berskor terbaik, bukan baris pertama.
+func TestMergeCitationsByDocumentShipsSnippetList(t *testing.T) {
+	citations := []CitationData{
+		{SourceType: "document", DocumentTitle: "Peraturan Kepegawaian 2026", PageNumber: 3, Pasal: "Pasal 14 ayat (1)", Snippet: "snippet halaman 3", Score: 0.70, Location: "Hal. 3 Pasal 14 ayat (1)"},
+		{SourceType: "document", DocumentTitle: "Peraturan Kepegawaian 2026", PageNumber: 12, Pasal: "Pasal 15", Snippet: "snippet halaman 12 terbaik", Score: 0.91, Location: "Hal. 12 Pasal 15"},
+		{SourceType: "document", DocumentTitle: "Peraturan Kepegawaian 2026", PageNumber: 14, Pasal: "Pasal 17", Snippet: "snippet halaman 14", Score: 0.75, Location: "Hal. 14 Pasal 17"},
+	}
+
+	merged, remap := mergeCitationsByDocument(citations)
+
+	if len(merged) != 1 {
+		t.Fatalf("tiga baris satu dokumen menjadi satu chip, got %d", len(merged))
+	}
+	chip := merged[0]
+	if len(chip.Snippets) != 3 {
+		t.Fatalf("chip harus membawa 3 snippet posisi, got %d", len(chip.Snippets))
+	}
+	if chip.Snippets[0].Page != 3 || chip.Snippets[0].Label != "Pasal 14 ayat (1)" || chip.Snippets[0].Text != "snippet halaman 3" {
+		t.Fatalf("snippet posisi pertama tidak utuh: %+v", chip.Snippets[0])
+	}
+	if chip.Snippets[2].Page != 14 || chip.Snippets[2].Label != "Pasal 17" {
+		t.Fatalf("snippet posisi terakhir tidak utuh: %+v", chip.Snippets[2])
+	}
+	if chip.Snippet != "snippet halaman 12 terbaik" {
+		t.Fatalf("snippet string harus dari baris berskor terbaik, got %q", chip.Snippet)
+	}
+	if chip.Score != 0.91 {
+		t.Fatalf("skor chip = %v, ingin 0.91 (skor terbaik)", chip.Score)
+	}
+	if remap[1] != 1 || remap[2] != 1 || remap[3] != 1 {
+		t.Fatalf("semua baris memetakan ke chip yang sama, got %v", remap)
+	}
+
+	// Single-row citation: no snippets[] needed — its own snippet says it.
+	single, _ := mergeCitationsByDocument(citations[:1])
+	if len(single) == 1 && single[0].Snippets != nil {
+		t.Fatalf("baris tunggal tidak membutuhkan snippets[], got %+v", single[0].Snippets)
+	}
+}
+
+// docs/my_concern.md §3.7 P10 (deep link): fragmen "#page=N" menempel pada
+// URL presign; tanpa halaman/tanpa URL tidak ada fragmen.
+func TestWithPageFragment(t *testing.T) {
+	if got, want := withPageFragment("https://minio.local/bucket/doc.pdf?X-Amz-Signature=abc", 12), "https://minio.local/bucket/doc.pdf?X-Amz-Signature=abc#page=12"; got != want {
+		t.Fatalf("withPageFragment = %q, ingin %q", got, want)
+	}
+	if got := withPageFragment("https://minio.local/bucket/doc.pdf", 0); got != "https://minio.local/bucket/doc.pdf" {
+		t.Fatalf("halaman 0 tidak menempel fragmen, got %q", got)
+	}
+	if got := withPageFragment("", 12); got != "" {
+		t.Fatalf("URL kosong tetap kosong, got %q", got)
+	}
+}
+
+// docs/my_concern.md §3.6 (P7): sitasi FAQ lama dengan snippet beku kosong
+// diisi jawaban FAQ terkini saat dibaca; baris ber-snippet tidak diubah.
+func TestApplyFaqSnippet(t *testing.T) {
+	faqID := nextTestID()
+	answers := map[int64]string{faqID: "Pegawai mengajukan cuti besar paling lambat 30 hari sebelumnya melalui form SDM."}
+
+	filled := citationToData(entity.MessageCitation{FaqID: &faqID, DocumentTitle: "Cuti besar?"})
+	applyFaqSnippet(&filled, entity.MessageCitation{FaqID: &faqID}, answers)
+	if !strings.Contains(filled.Snippet, "30 hari sebelumnya") {
+		t.Fatalf("snippet FAQ harus terisi jawaban FAQ, got %q", filled.Snippet)
+	}
+
+	kept := citationToData(entity.MessageCitation{FaqID: &faqID, DocumentTitle: "Cuti besar?", Snippet: "jawaban lama"})
+	applyFaqSnippet(&kept, entity.MessageCitation{FaqID: &faqID, Snippet: "jawaban lama"}, answers)
+	if kept.Snippet != "jawaban lama" {
+		t.Fatalf("snippet beku tidak boleh ditimpa, got %q", kept.Snippet)
+	}
+
+	document := citationToData(entity.MessageCitation{DocumentTitle: "Peraturan", Snippet: "kutipan"})
+	applyFaqSnippet(&document, entity.MessageCitation{}, answers)
+	if document.Snippet != "kutipan" {
+		t.Fatalf("sitasi dokumen tidak tersentuh, got %q", document.Snippet)
+	}
+
+	missing := citationToData(entity.MessageCitation{FaqID: &faqID, DocumentTitle: "FAQ?"})
+	applyFaqSnippet(&missing, entity.MessageCitation{FaqID: &faqID}, map[int64]string{})
+	if missing.Snippet != "" {
+		t.Fatalf("FAQ tanpa jawaban tersimpan tetap kosong, got %q", missing.Snippet)
+	}
+}
+
+// docs/my_concern.md §3.7 (P9): presignCitations jujur soal ketersediaan
+// tautan dan menempel deep link halaman — penyimpanan tidak aktif pun
+// (public pass-through) tetap melaporkan url_available.
+func TestPresignCitationsReportsAvailability(t *testing.T) {
+	u := &chatUseCase{Log: logrus.New()}
+	citations := []CitationData{
+		{SourceType: "document", DocumentTitle: "Peraturan", URL: "https://res.cloudinary.com/demo/peraturan.pdf", PageNumber: 7},
+		{SourceType: "document", DocumentTitle: "Tanpa tautan"},
+	}
+
+	resolved := u.presignCitations(context.Background(), citations, "test-session", "TEST")
+
+	if resolved[0].URLAvailable != true {
+		t.Fatalf("tautan publik harus url_available=true, got %v (url %q)", resolved[0].URLAvailable, resolved[0].URL)
+	}
+	if !strings.HasSuffix(resolved[0].URL, "#page=7") {
+		t.Fatalf("tautan harus membawa deep link halaman, got %q", resolved[0].URL)
+	}
+	if resolved[0].URLExpiresAt != "" {
+		t.Fatalf("tautan permanen tidak membawa url_expires_at, got %q", resolved[0].URLExpiresAt)
+	}
+	if resolved[1].URLAvailable != false {
+		t.Fatalf("tanpa tautan harus url_available=false, got %v", resolved[1].URLAvailable)
+	}
+}

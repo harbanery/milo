@@ -403,11 +403,32 @@
             "description": "Label chip sitasi."
           },
           "snippet": {
-            "type": "string"
+            "type": "string",
+            "description": "Kutipan penopang jawaban: window kalimat yang dipilih berdasarkan kecocokan istilah dengan pertanyaan & jawaban (docs/my_concern.md §3.3 — bukan 300 rune pertama chunk), dibuka label lokasinya ('Pasal 4 ayat (1) — ...'), maks 300 rune aman-Unicode di batas kata. Sitasi FAQ lama yang beku-nya kosong diisi jawaban FAQ terkini saat dibaca (§3.6)."
           },
           "url": {
             "type": "string",
-            "description": "URL unduh dokumen (hanya sitasi dokumen). Dokumen MinIO dikirim sebagai URL presign (bertanda tangan, berlaku 24 jam, ditandatangani ulang tiap respons) — bucket privat tanpa token akan denied. Blok sitasi pada respons live hanya dikirim bila pengguna meminta sitasi/dokumen (flag sitasi), termasuk permintaan berkasnya itu sendiri (\"kirim file-nya\", \"lampirkan PDF-nya\") — sitasi adalah wahana pengiriman dokumennya, bukan bubble/lampiran."
+            "description": "URL unduh dokumen (hanya sitasi dokumen). Dokumen MinIO dikirim sebagai URL presign (bertanda tangan, berlaku 24 jam, ditandatangani ulang tiap respons) — bucket privat tanpa token akan denied; URL presign membawa fragmen '#page=N' agar viewer membuka langsung halaman sitasinya (§3.7 P10). Blok sitasi pada respons live hanya dikirim bila pengguna meminta sitasi/dokumen (flag sitasi), termasuk permintaan berkasnya itu sendiri (\"kirim file-nya\", \"lampirkan PDF-nya\") — sitasi adalah wahana pengiriman dokumennya, bukan bubble/lampiran."
+          },
+          "url_available": {
+            "type": "boolean",
+            "description": "true bila citation membawa tautan yang bisa dibuka; false berarti 'dokumen sementara tidak dapat dibuka, coba lagi' — bukan tombol mati diam-diam (§3.7 P9)."
+          },
+          "url_expires_at": {
+            "type": "string",
+            "description": "Waktu kedaluwarsa lease presign MinIO (RFC3339, UTC; kosong untuk URL Cloudinary permanen) — klien tahu kapan harus meminta tautan segar (§3.7)."
+          },
+          "snippets": {
+            "type": "array",
+            "description": "Daftar kutipan per-posisi di balik chip gabungan satu dokumen (permintaan file; §3.5 P6) — tiap entri {text, page, label}. Kosong untuk sitasi baris tunggal (snippet-nya sendiri sudah mewakili).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": { "type": "string" },
+                "page": { "type": "integer" },
+                "label": { "type": "string" }
+              }
+            }
           },
           "score": {
             "type": "number"
@@ -1156,8 +1177,10 @@
                             "document_type": "pdf",
                             "location": "Hal. 3 BAB II Pasal 4 ayat (1) dan (2)",
                             "title": "SOP Cuti Karyawan 2026",
-                            "snippet": "(1) Sisa cuti tahunan karyawan dapat dilihat pada portal HCIS ...\n(2) Cuti tahunan yang tidak terpakai hangus pada akhir tahun berjalan.",
-                            "url": "https://minio.kci.local/c-office/documents/sop-cuti-2026.pdf?X-Amz-Signature=abcdef0123456789",
+                            "snippet": "Pasal 4 ayat (1) — (1) Sisa cuti tahunan karyawan dapat dilihat pada portal HCIS ...",
+                            "url": "https://minio.kci.local/c-office/documents/sop-cuti-2026.pdf?X-Amz-Signature=abcdef0123456789#page=3",
+                            "url_available": true,
+                            "url_expires_at": "2026-11-15T10:30:00Z",
                             "score": 0.92
                           }
                         ],
@@ -1721,8 +1744,10 @@
                             "document_type": "pdf",
                             "location": "Hal. 6 BAB III Pasal 7 ayat (1) huruf a dan b",
                             "title": "SOP Cuti Karyawan 2026",
-                            "snippet": "(1) Pegawai mengajukan cuti melahirkan dengan mengisi formulir HCIS ...\na. Melampirkan surat keterangan dokter ...\nb. Diajukan paling lambat 30 hari sebelum tanggal cuti ...",
-                            "url": "https://minio.kci.local/c-office/documents/sop-cuti-2026.pdf?X-Amz-Signature=abcdef0123456789",
+                            "snippet": "Pasal 7 ayat (1) huruf a — (1) Pegawai mengajukan cuti melahirkan dengan mengisi formulir HCIS ... a. Melampirkan surat keterangan dokter ... b. Diajukan paling lambat 30 hari sebelum tanggal cuti ...",
+                            "url": "https://minio.kci.local/c-office/documents/sop-cuti-2026.pdf?X-Amz-Signature=abcdef0123456789#page=6",
+                            "url_available": true,
+                            "url_expires_at": "2026-11-15T10:30:00Z",
                             "score": 0.91
                           }
                         ],

@@ -182,27 +182,39 @@ func (s *Storage) ResolveDocumentURL(ctx context.Context, fileURL string) (strin
 // link instead of rendering a dead URL. Presigning happens per read with
 // citationPresignTTL — nothing long-lived is persisted or cached.
 func (s *Storage) ResolveCitationURL(ctx context.Context, fileURL string) string {
+	url, _ := s.ResolveCitationLink(ctx, fileURL)
+	return url
+}
+
+// ResolveCitationLink is ResolveCitationURL with the link's liveness
+// reported (docs/my_concern.md §3.7 P9/P10: "indikator URL gagal" +
+// "url_expires_at"): the second return is the expiry instant of the
+// presigned MinIO lease (now + citationPresignTTL), nil for permanent
+// pass-through URLs (Cloudinary) and for URLs that failed to resolve. The
+// caller decides how honest to be about a link that may go stale while the
+// chat sits open on the user's screen.
+func (s *Storage) ResolveCitationLink(ctx context.Context, fileURL string) (string, *time.Time) {
 	fileURL = strings.TrimSpace(fileURL)
 	if fileURL == "" {
-		return ""
+		return "", nil
 	}
 	if s == nil || s.Minio == nil {
 		// Without the minio provider only public URLs (Cloudinary) stay
 		// usable; minio object references degrade to "" (hidden link).
 		if IsMinioObjectURL(fileURL) || IsBareObjectKey(fileURL) {
-			return ""
+			return "", nil
 		}
-		return fileURL
+		return fileURL, nil
 	}
 	if !IsMinioObjectURL(fileURL) && !IsBareObjectKey(fileURL) {
 		signed, matched, err := s.Minio.PresignEndpointURL(ctx, fileURL, citationPresignTTL)
 		if !matched {
-			return fileURL
+			return fileURL, nil
 		}
 		if err != nil {
-			return ""
+			return "", nil
 		}
-		return signed
+		return signed, expiryFromNow(citationPresignTTL)
 	}
 	ref := fileURL
 	if IsBareObjectKey(fileURL) {
@@ -210,7 +222,13 @@ func (s *Storage) ResolveCitationURL(ctx context.Context, fileURL string) string
 	}
 	resolved, err := s.Minio.ResolveObjectURL(ctx, ref, citationPresignTTL)
 	if err != nil {
-		return ""
+		return "", nil
 	}
-	return resolved
+	return resolved, expiryFromNow(citationPresignTTL)
+}
+
+// expiryFromNow stamps a presign lease's end time (UTC).
+func expiryFromNow(ttl time.Duration) *time.Time {
+	expiry := time.Now().Add(ttl).UTC()
+	return &expiry
 }

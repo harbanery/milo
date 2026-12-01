@@ -7,13 +7,14 @@ import (
 	"unicode/utf8"
 )
 
-// Chunking targets (docs/score.md §3.2): accumulate paragraphs up to ~800
-// characters (sweet spot 600–900 untuk dokumen kepegawaian ber-pasal;
-// >1500 membuat vektor "rata-rata" banyak topik, <400 terlalu pendek untuk
-// konteks LLM-1), carrying 150 characters (~19%) of overlap from the
-// previous chunk tail.
+// Chunking targets (docs/score.md §3.2 + docs/my_concern.md §3.2): legal
+// documents chunk at ~600 characters — a pasal's body rarely exceeds it,
+// so one chunk stops straddling 3–4 ayat (the P3 mislabelled-location
+// root); smaller units degrade LLM-1's context. The overlap no longer
+// lives in the STORED content (only in the embedded text, see EmbedPrefix)
+// so a citation snippet never opens on a mid-sentence fragment (P2).
 const (
-	ChunkMaxChars     = 800
+	ChunkMaxChars     = 600
 	ChunkOverlapChars = 150
 )
 
@@ -26,16 +27,35 @@ const (
 //	             field and stripped from Content). 0 = unknown page
 //	             (docx/xlsx/txt carry no page concept).
 //	Bab        — last "BAB <roman|number>" heading seen before the chunk
-//	             opens, canonical "BAB II" / "BAB 3" ("" before the first).
-//	Pasal      — last "Pasal <number>" heading seen, canonical "Pasal 12",
-//	             plus the ayat/huruf sub-levels in effect where the chunk
-//	             opens (DROID.md fix-list terbaru: "ayat beserta huruf") —
-//	             e.g. "Pasal 8 ayat (1) huruf a" ("" before the first).
+//	             closes, canonical "BAB II" / "BAB 3" ("" before the first).
+//	Pasal      — the "Pasal <number>" heading the chunk lives under PLUS
+//	             every ayat/huruf sub-level its CONTENT walks through
+//	             (docs/my_concern.md §3.1 P3: one stamp for a multi-ayat
+//	             chunk mislabelled the citation) — e.g. "Pasal 8 ayat (1)
+//	             huruf a" or the range "Pasal 8 ayat (1) dan (2)" ("" before
+//	             the first).
+//	EmbedPrefix — the chunker's overlap context (the previous chunk's tail
+//	             runes) carried into the EMBEDDED text only — never into
+//	             Content, so stored chunks (and the snippets quoting them)
+//	             always open at a sentence/paragraph start
+//	             (docs/my_concern.md §3.2 rule 5).
 type ChunkMeta struct {
-	Content    string
-	PageNumber int
-	Bab        string
-	Pasal      string
+	Content     string
+	PageNumber  int
+	Bab         string
+	Pasal       string
+	EmbedPrefix string
+}
+
+// EmbedBody returns the text handed to the embedding model: the overlap
+// context first, then the clean stored content (docs/my_concern.md §3.2
+// rule 5 + §3.9 P11: the embedded text keeps the continuity the vector
+// search needs, while the displayed content stays fragment-free).
+func (m ChunkMeta) EmbedBody() string {
+	if m.EmbedPrefix == "" {
+		return m.Content
+	}
+	return m.EmbedPrefix + " " + m.Content
 }
 
 var (
@@ -254,21 +274,32 @@ func LatestHeadingInText(text string, limit int) (bab, pasal string) {
 	return covered.bab, covered.pasalLabel()
 }
 
-// ChunkTextWithMeta splits plain text into overlapping chunks (same
-// boundaries as ChunkText) while tracking the location each chunk starts at:
-// page markers are consumed into PageNumber, and BAB/Pasal headings (with
-// their ayat/huruf sub-levels, fix-list terbaru "ayat beserta huruf") carry
-// forward until the next heading changes them. A chunk spanning a boundary
-// keeps the metadata of where it OPENS — that is where its first cited
-// sentence lives.
+// ChunkTextWithMeta splits plain text into chunks while tracking the
+// location each chunk covers (docs/my_concern.md §3.2):
+//
+//   - page markers are consumed into PageNumber (stripped from the text);
+//   - a chunk NEVER crosses a BAB/Pasal heading — the heading first
+//     flushes whatever is open, so one chunk lives inside one pasal
+//     (rule 1: "pecah lebih dulu di batas struktur");
+//   - the Pasal label is the RANGE of ayat/huruf the chunk's content
+//     actually walks through (§3.1: "Pasal 14 ayat (1)–(3)"), built by
+//     citationRange over the chunk's own paragraphs;
+//   - paragraphs accumulate up to ChunkMaxChars; an oversized paragraph is
+//     split into sentence-aligned windows whose overlap rides ONLY in
+//     EmbedPrefix (rule 5: stored Content never opens on a fragment);
+//   - a size flush seeds the next chunk's EmbedPrefix with the previous
+//     chunk's tail words (embedding continuity), a structural flush never
+//     seeds across the pasal boundary.
 func ChunkTextWithMeta(text string) []ChunkMeta {
 	var chunks []ChunkMeta
-	var current []string   // paragraphs accumulated into the current chunk
-	currentLen := 0        // approximate rune length of current (incl. separators)
-	state := ChunkMeta{}   // running location (page/bab/pasal)
-	loc := chunkLocation{} // running heading state feeding state.Pasal
-	stamp := ChunkMeta{}   // location frozen when the current chunk opened
-	opened := false        // whether the current chunk has its stamp frozen
+	var current []string       // paragraphs accumulated into the current chunk
+	currentLen := 0            // approximate rune length of current (incl. separators)
+	state := ChunkMeta{}       // running location (page/bab/pasal)
+	loc := chunkLocation{}     // running heading state feeding state.Pasal
+	openPage := 0              // page frozen when the current chunk opened
+	opened := false            // whether the current chunk is open
+	covered := citationRange{} // ayat/huruf range covered by the open chunk
+	seed := ""                 // EmbedPrefix of the chunk being built
 
 	flush := func() {
 		if currentLen == 0 {
@@ -276,12 +307,42 @@ func ChunkTextWithMeta(text string) []ChunkMeta {
 		}
 		s := strings.TrimSpace(strings.Join(current, "\n\n"))
 		if s != "" {
-			stamp.Content = s
-			chunks = append(chunks, stamp)
+			bab, pasal := covered.bab, covered.pasalLabel()
+			if bab == "" {
+				bab = loc.bab
+			}
+			if pasal == "" {
+				pasal = loc.pasalLabel()
+			}
+			chunks = append(chunks, ChunkMeta{
+				Content:     s,
+				PageNumber:  openPage,
+				Bab:         bab,
+				Pasal:       pasal,
+				EmbedPrefix: seed,
+			})
 		}
 		current = current[:0]
 		currentLen = 0
 		opened = false
+		seed = ""
+	}
+
+	open := func() {
+		if opened {
+			return
+		}
+		opened = true
+		openPage = state.PageNumber
+		// Seed the covered range with the heading in effect where the chunk
+		// opens, then let every accumulated paragraph widen it.
+		covered = citationRange{bab: loc.bab, pasal: loc.pasal}
+		if loc.ayat != "" {
+			covered.ayat = []string{loc.ayat}
+		}
+		if loc.huruf != "" {
+			covered.huruf = []string{loc.huruf}
+		}
 	}
 
 	for _, para := range strings.Split(text, "\n") {
@@ -289,23 +350,33 @@ func ChunkTextWithMeta(text string) []ChunkMeta {
 		if para == "" {
 			continue
 		}
+		isHeading := babHeadingRegex.MatchString(para) || pasalHeadingRegex.MatchString(para)
 		para = scanChunkMeta(para, &state, &loc)
 		if para == "" {
 			continue // page marker: metadata only
 		}
 		n := utf8.RuneCountInString(para)
 
-		// Oversized paragraph: flush, then hard-split into overlapping
-		// windows — each window carries the location of the split.
+		// Structural boundary first (docs/my_concern.md §3.2 rule 1): a
+		// BAB/Pasal heading closes the open chunk so a chunk never spans
+		// two pasal — and never carries a cross-pasal overlap seed.
+		if isHeading && currentLen > 0 {
+			flush()
+		}
+
+		// Oversized paragraph: flush, then hard-split into sentence-aligned
+		// windows — each window carries the location of the split and the
+		// overlap rides in EmbedPrefix only.
 		if n > ChunkMaxChars {
 			flush()
 			for _, piece := range splitLongParagraph(para, ChunkMaxChars, ChunkOverlapChars) {
-				if piece = strings.TrimSpace(piece); piece != "" {
+				if piece.content = strings.TrimSpace(piece.content); piece.content != "" {
 					chunks = append(chunks, ChunkMeta{
-						Content:    piece,
-						PageNumber: state.PageNumber,
-						Bab:        state.Bab,
-						Pasal:      state.Pasal,
+						Content:     piece.content,
+						PageNumber:  state.PageNumber,
+						Bab:         state.Bab,
+						Pasal:       state.Pasal,
+						EmbedPrefix: piece.seed,
 					})
 				}
 			}
@@ -319,28 +390,19 @@ func ChunkTextWithMeta(text string) []ChunkMeta {
 		if currentLen > 0 && currentLen+sep+n > ChunkMaxChars {
 			flush()
 			if len(chunks) > 0 {
-				// Word-safe seed: the previous chunk ends at a paragraph
-				// boundary, but its last runes can START mid-word — open the
-				// new chunk at a word start instead (still an exact suffix,
-				// so JoinChunkContents deduplicates it).
-				tail := tailWords(chunks[len(chunks)-1].Content, ChunkOverlapChars)
-				if tail != "" {
-					current = append(current, tail)
-					currentLen = utf8.RuneCountInString(tail) + 2
-				}
+				// Embedding continuity (rule 5): the previous chunk's tail
+				// rides along in the EMBED text only — the stored Content
+				// of this chunk opens at a paragraph start, never on the
+				// previous chunk's fragment.
+				seed = tailWords(chunks[len(chunks)-1].Content, ChunkOverlapChars)
 			}
 			sep = 0
 			if currentLen > 0 {
 				sep = 2
 			}
 		}
-		if !opened {
-			// The chunk opens here (possibly with the overlap seed only):
-			// freeze the running location. The seeded tail came from the
-			// previous chunk's end, so it must not keep the old stamp.
-			stamp = ChunkMeta{PageNumber: state.PageNumber, Bab: state.Bab, Pasal: state.Pasal}
-			opened = true
-		}
+		open()
+		covered.update(para)
 		current = append(current, para)
 		currentLen += sep + n
 	}
@@ -364,36 +426,48 @@ func ChunkText(text string) []string {
 	return chunks
 }
 
+// paragraphPiece is one window of an oversized paragraph: Content opens at
+// the previous window's CUT (a sentence/word boundary), so the stored chunk
+// — and every snippet quoting it — never starts mid-sentence
+// (docs/my_concern.md §3.2 rule 5); Seed carries the overlap runes that
+// ride along in the EMBED text only, keeping the vector search's continuity.
+type paragraphPiece struct {
+	content string
+	seed    string
+}
+
 // splitLongParagraph slices an oversized paragraph into windows of at most
-// max runes; consecutive windows share `overlap` runes of context. The cut
-// backs off to a sentence boundary (period/semicolon/colon, skipping
-// single-letter item markers like "a.") and then to a word boundary so a
-// window never ends mid-word — DROID.md fix-list terbaru: "pastikan jawaban
-// tidak terpotong ... karena ada nomor sitasi": LLM-1 quotes the chunk
+// max runes. The cut backs off to a sentence boundary (period/semicolon/
+// colon, skipping single-letter item markers like "a.") and then to a word
+// boundary so a window never ends mid-word — LLM-1 quotes the chunk
 // verbatim, so a chunk cut mid-word ("...suami/istri yang men") becomes an
-// answer that stops mid-word right before its [1] marker. A window with no
-// boundary within reach (one huge word) still hard-cuts at max so the split
-// always progresses; the next window starts `overlap` runes before the cut
-// so the duplicate join (JoinChunkContents) keeps removing the shared tail.
-func splitLongParagraph(p string, max, overlap int) []string {
+// answer that stops mid-word right before its [1] marker. The NEXT window's
+// content starts exactly at the cut (no overlap duplication in stored
+// content); its Seed holds the last `overlap` runes before the cut (word
+// start aligned). A window with no boundary within reach (one huge word)
+// still hard-cuts at max so the split always progresses.
+func splitLongParagraph(p string, max, overlap int) []paragraphPiece {
 	if overlap >= max { // safety: never step backwards
 		overlap = 0
 	}
 	runes := []rune(p)
-	var pieces []string
+	var pieces []paragraphPiece
 	start := 0
+	seed := ""
 	for start < len(runes) {
 		end := start + max
 		if end >= len(runes) {
-			pieces = append(pieces, string(runes[start:]))
+			pieces = append(pieces, paragraphPiece{content: string(runes[start:]), seed: seed})
 			break
 		}
 		cut := cutBoundary(runes, start, end)
-		pieces = append(pieces, string(runes[start:cut]))
-		start = cut - overlap
-		if start < 0 {
-			start = 0
+		pieces = append(pieces, paragraphPiece{content: string(runes[start:cut]), seed: seed})
+		seedStart := cut - overlap
+		if seedStart < start {
+			seedStart = start
 		}
+		seed = tailWords(string(runes[seedStart:cut]), overlap)
+		start = cut
 	}
 	return pieces
 }
@@ -453,9 +527,7 @@ func tailRunes(s string, n int) string {
 }
 
 // tailWords returns the last n runes of s minus any leading partial word,
-// so the overlap seed opens at a word start. The seed stays an exact suffix
-// of s (only its length shrinks), keeping JoinChunkContents' duplicate
-// removal intact.
+// so the EmbedPrefix seed opens at a word start (readable embedding text).
 func tailWords(s string, n int) string {
 	seed := tailRunes(s, n)
 	if idx := strings.IndexFunc(seed, isSpaceRune); idx >= 0 {

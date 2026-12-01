@@ -1872,9 +1872,13 @@ func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, mo
 		documentRefs = map[int64]DocumentRef{}
 	}
 	replayed := make([]CitationData, 0, len(citations))
+	// docs/my_concern.md §3.6 (P7): legacy FAQ rows with an empty snippet
+	// get their current answer text at read time.
+	faqAnswers := u.faqAnswersForCitations(citations, sessionID, module)
 	for _, citation := range citations {
 		data := citationToData(citation)
 		enrichCitationFromDocument(&data, citation.ChunkID, documentRefs)
+		applyFaqSnippet(&data, citation, faqAnswers)
 		replayed = append(replayed, data)
 	}
 	// DROID.md fix-list terbaru (flag sitasi): jawaban tersimpan dari
@@ -2984,7 +2988,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// dokumen menyusul; the FAQ itself never enters the citation list).
 	var citations []CitationData
 	var discussedCategory *int64
-	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, rescued, confidence, threshold)
+	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, rescued, confidence, threshold, message)
 	// DROID.md fix-list terbaru (permintaan file — ini termasuk flag
 	// sitasi): giliran ber-basis FAQ AKTIF memang menjawab tanpa sitasi
 	// dokumen, tetapi permintaan berkas meminta dokumennya ITU SENDIRI —
@@ -3315,7 +3319,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// the image itself may be the question).
 	var citations []CitationData
 	var discussedCategory *int64
-	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold)
+	gen.Text, citations, discussedCategory = finalizeAnswerCitations(gen.Text, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold, message)
 	// DROID.md fix-list terbaru (permintaan file — ini termasuk flag
 	// sitasi): sama seperti jalur teks — permintaan berkas pada giliran
 	// ber-basis FAQ AKTIF tetap membawa sitasi dokumennya.
@@ -4919,11 +4923,12 @@ func mergeCitationsByDocument(citations []CitationData) ([]CitationData, map[int
 		return citations, remap
 	}
 	type mergedCitation struct {
-		base   CitationData
+		base   CitationData   // identity of the first row (title/version/url)
+		best   CitationData   // highest-scoring row (its snippet ships)
+		rows   []CitationData // every frozen row, for the snippets[] list
 		babs   []string
 		pasals []string
 		pages  []int
-		rows   int
 	}
 	groups := []*mergedCitation{}
 	index := map[string]*mergedCitation{}
@@ -4938,17 +4943,17 @@ func mergeCitationsByDocument(citations []CitationData) ([]CitationData, map[int
 		}
 		group, seen := index[key]
 		if !seen {
-			group = &mergedCitation{base: citation}
+			group = &mergedCitation{base: citation, best: citation}
 			index[key] = group
 			ordinal[group] = len(groups)
 			groups = append(groups, group)
 		}
+		group.rows = append(group.rows, citation)
 		group.babs = append(group.babs, citation.Bab)
 		group.pasals = append(group.pasals, citation.Pasal)
 		group.pages = append(group.pages, citation.PageNumber)
-		group.rows++
-		if citation.Score > group.base.Score {
-			group.base.Score = citation.Score
+		if citation.Score > group.best.Score {
+			group.best = citation
 		}
 	}
 	merged := make([]CitationData, 0, len(groups))
@@ -4958,7 +4963,7 @@ func mergeCitationsByDocument(citations []CitationData) ([]CitationData, map[int
 		// buildCitations/citationToData); from TWO rows on the document's
 		// positions merge — a document without bab/pasal labels (e.g. a
 		// circular letter) counts its cited PAGES, not its pasal labels.
-		if group.rows < 2 {
+		if len(group.rows) < 2 {
 			if chip.Location == "" { // safety net for hand-built chips
 				chip.Location = citationLocationLine(group.babs, group.pasals, group.pages)
 			}
@@ -4968,6 +4973,22 @@ func mergeCitationsByDocument(citations []CitationData) ([]CitationData, map[int
 		chip.Location = citationLocationLine(group.babs, group.pasals, group.pages)
 		chip.Bab = helper.Truncate(strings.Join(distinctTrimmed(group.babs), ", "), 255)
 		chip.Pasal = helper.Truncate(strings.Join(distinctTrimmed(group.pasals), ", "), 255)
+		chip.Score = group.best.Score
+		// docs/my_concern.md §3.5 (P6: merge per dokumen mempertahankan
+		// snippet baris pertama saja): the string snippet carries the
+		// BEST-SCORING row's quote, and the snippets[] list ships EVERY
+		// frozen row's quote with its own page and pasal label — one chip
+		// for twelve pages no longer pretends one 300-rune snippet covers
+		// them all.
+		chip.Snippet = group.best.Snippet
+		chip.Snippets = make([]CitationSnippetPart, 0, len(group.rows))
+		for _, row := range group.rows {
+			chip.Snippets = append(chip.Snippets, CitationSnippetPart{
+				Text:  row.Snippet,
+				Page:  row.PageNumber,
+				Label: row.Pasal,
+			})
+		}
 		merged = append(merged, chip)
 	}
 	// Every group ships exactly one chip, so the group ordinal IS the new
@@ -5053,7 +5074,7 @@ func fileRequestCitations(citations []CitationData, chunks []VectorResult, faqs 
 	if bestActiveFaq(faqs) == nil {
 		return citations
 	}
-	rebuilt, _ := buildCitations(chunks, discussedCategory)
+	rebuilt, _ := buildCitations(chunks, discussedCategory, "", "")
 	return rebuilt
 }
 
@@ -5090,7 +5111,11 @@ func (u *chatUseCase) buildFileRequestAnswer(chunks []VectorResult, faqs []FaqVe
 		return cachedAnswer{}, false
 	}
 	discussedCategory := firstCategoryID(chunks, faqs)
-	citations, _ := buildCitations(chunks, discussedCategory)
+	// The file-request conversion is deterministic (no LLM text to echo)
+	// — the snippet windows fall back to the leading sentence of each
+	// chunk (docs/my_concern.md §3.3: empty query/answer scores every
+	// sentence alike).
+	citations, _ := buildCitations(chunks, discussedCategory, "", "")
 	if len(citations) == 0 {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 			"converted": false,
@@ -5390,7 +5415,7 @@ type paragraphKey struct {
 // (1-based; 0 = the source produced no displayed citation, e.g. a merged
 // duplicate chunk or a hidden one). renumberCitationMarkers uses it so the
 // [n] markers inside the answer text always match the citation list.
-func buildCitations(chunks []VectorResult, anchorCategory *int64) ([]CitationData, map[int]int) {
+func buildCitations(chunks []VectorResult, anchorCategory *int64, query string, answer string) ([]CitationData, map[int]int) {
 	type documentCitation struct {
 		first    VectorResult // title/version/url/page/bab/pasal template
 		contents []string     // raw contents of the merged chunks
@@ -5428,28 +5453,37 @@ func buildCitations(chunks []VectorResult, anchorCategory *int64) ([]CitationDat
 	citations := make([]CitationData, 0, len(order))
 	for _, key := range order {
 		group := merged[key]
-		// DROID.md fix-list ("snippet ... juga tolong diperbaiki"): the
-		// snippet joins the paragraph's chunk contents WITHOUT repeating the
-		// chunker's 150-rune overlap, and the 300-rune cut backs off to a
-		// word boundary with an ellipsis so the quote never stops mid-word.
+		// DROID.md fix-list ("snippet ... juga tolong diperbaiki") +
+		// docs/my_concern.md §3.3 (P1/P2/P12): the snippet joins the
+		// paragraph's chunk contents, then picks the SENTENCE WINDOW that
+		// best supports the delivered answer (question + answer term
+		// overlap) instead of blindly quoting the first 300 runes — the
+		// quote always opens and closes at sentence boundaries and lands
+		// on the part that actually answers.
 		joined := helper.JoinChunkContents(group.contents, helper.ChunkOverlapChars)
-		snippet := helper.TruncateWords(joined, 300)
-		if snippet == "" {
-			snippet = helper.TruncateWords(group.first.DocumentTitle, 300)
-		}
-		// DROID.md fix-list ("sitasi akurat dengan jawaban yang diterima"):
-		// a chunk carries the BAB/Pasal of where it OPENS, but one chunk can
-		// span several headings — re-stamp the citation with the heading in
-		// effect inside the quoted snippet so bab/pasal match the text the
-		// user actually reads (fallback: the chunk's stored metadata).
+		snippet := helper.SnippetWindow(joined, query, answer, helper.CitationSnippetMaxRunes)
+		// DROID.md fix-list ("sitasi akurat dengan jawaban yang diterima") +
+		// docs/my_concern.md §3.4 (P4): the chunk's stored label is the
+		// RANGE it covers; the re-stamp walks the QUOTED snippet itself, so
+		// the displayed location always describes the text the user
+		// actually reads (fallback: the chunk's stored metadata when the
+		// quote carries no heading — documents without legal structure).
 		bab, pasal := group.first.Bab, group.first.Pasal
-		if refinedBab, refinedPasal := helper.LatestHeadingInText(joined, len([]rune(snippet))); refinedBab != "" || refinedPasal != "" {
+		if refinedBab, refinedPasal := helper.LatestHeadingInText(snippet, 0); refinedBab != "" || refinedPasal != "" {
 			if refinedBab != "" {
 				bab = refinedBab
 			}
 			if refinedPasal != "" {
 				pasal = refinedPasal
 			}
+		}
+		// docs/my_concern.md §3.9 (P11: the embedded text carries the
+		// location header, the displayed quote did not — it read like a
+		// random mid-document excerpt): prefix the quote with its own
+		// location label, mirroring the embedding's header.
+		snippet = prefixSnippetHeader(snippet, pasal, bab)
+		if snippet == "" {
+			snippet = helper.TruncateWords(group.first.DocumentTitle, helper.CitationSnippetMaxRunes)
 		}
 		citations = append(citations, CitationData{
 			SourceType:      "document",
@@ -5475,6 +5509,26 @@ func buildCitations(chunks []VectorResult, anchorCategory *int64) ([]CitationDat
 		})
 	}
 	return citations, sourceMap
+}
+
+// prefixSnippetHeader prepends the citation's location label to its quote
+// (docs/my_concern.md §3.9 P11) — "Pasal 8 ayat (1) — <quote>" — unless the
+// quote already opens with the label (the heading paragraph itself is part
+// of the joined content). Documents without a pasal fall back to the BAB
+// label; label-less documents keep the bare quote.
+func prefixSnippetHeader(snippet string, pasal string, bab string) string {
+	snippet = strings.TrimSpace(snippet)
+	if snippet == "" {
+		return ""
+	}
+	label := strings.TrimSpace(pasal)
+	if label == "" {
+		label = strings.TrimSpace(bab)
+	}
+	if label == "" || strings.HasPrefix(strings.ToLower(snippet), strings.ToLower(label)) {
+		return snippet
+	}
+	return label + " — " + snippet
 }
 
 // citationMarkerRegex matches an optional leading space plus a bracketed
@@ -5660,13 +5714,17 @@ func stripCitationMarkers(text string, maxSource int) string {
 //     (buildCitations) with the [n] markers renumbered to the final list.
 //   - A below-threshold/zero match or a keyword-rescued chunk answers
 //     without citations (markers stripped).
-func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVectorResult, rescued bool, confidence, threshold float64) (string, []CitationData, *int64) {
+//
+// `query` (the user's raw question) reaches buildCitations so each
+// citation's snippet window picks the sentences that support the ANSWER
+// and echo the QUESTION (docs/my_concern.md §3.3).
+func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVectorResult, rescued bool, confidence, threshold float64, query string) (string, []CitationData, *int64) {
 	if bestActiveFaq(faqs) != nil {
 		return stripCitationMarkers(text, len(chunks)), []CitationData{}, firstCategoryID(chunks, faqs)
 	}
 	if !rescued && confidence*100 >= threshold {
 		discussedCategory := firstCategoryID(chunks, faqs)
-		citations, sourceMap := buildCitations(chunks, discussedCategory)
+		citations, sourceMap := buildCitations(chunks, discussedCategory, query, text)
 		// DROID.md fix-list (sitasi takeout): the displayed citations come
 		// FROM the bot's response — when the answer's [n] markers reference
 		// only part of the built citations (even same-category ones that
@@ -5838,6 +5896,18 @@ func withCitations(data []CitationData) []CitationData {
 	return data
 }
 
+// withPageFragment appends the PDF deep-link fragment "#page=N" to a
+// citation URL (docs/my_concern.md §3.7 P10): standard viewers (Chrome,
+// Adobe, Flutter pdfx/syncfusion) honor it and open the cited page
+// directly. The fragment sits after the presign query string and never
+// participates in the signature, so the link keeps working.
+func withPageFragment(url string, page int) string {
+	if url == "" || page <= 0 {
+		return url
+	}
+	return url + fmt.Sprintf("#page=%d", page)
+}
+
 // presignCitations rewrites every citation's document URL into a fresh
 // signed download link (DROID.md fix-list minio: the admin stores
 // documents.file_url as an UNSIGNED "http://<endpoint>/<bucket>/<key>"
@@ -5854,20 +5924,35 @@ func (u *chatUseCase) presignCitations(ctx context.Context, citations []Citation
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
 		"citations": len(citations),
 	})).Info("")
-	if u.Storage == nil || len(citations) == 0 {
+	if len(citations) == 0 {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 			"citations": len(citations),
 			"presigned": false,
-			"reason":    "penyimpanan tidak aktif atau tanpa sitasi",
+			"reason":    "tanpa sitasi",
 		})).Info("")
 		return citations
 	}
 	presigned := 0
 	for i := range citations {
 		if citations[i].URL == "" {
+			citations[i].URLAvailable = false
 			continue
 		}
-		citations[i].URL = u.Storage.ResolveCitationURL(ctx, citations[i].URL)
+		// ResolveCitationLink also reports the presign lease's expiry
+		// (docs/my_concern.md §3.7: url_expires_at — nil for permanent
+		// Cloudinary URLs and for a nil storage provider's public
+		// pass-through) so the client can refresh instead of caching a
+		// stale link; unresolvable minio references degrade to "".
+		url, expiresAt := u.Storage.ResolveCitationLink(ctx, citations[i].URL)
+		// docs/my_concern.md §3.7 P10 (deep link halaman): the PDF page is
+		// already known — append "#page=N" so the viewer opens straight at
+		// the cited page instead of the cover of a 200-page regulation (a
+		// fragment never joins the presign signature).
+		citations[i].URL = withPageFragment(url, citations[i].PageNumber)
+		citations[i].URLAvailable = citations[i].URL != ""
+		if expiresAt != nil {
+			citations[i].URLExpiresAt = expiresAt.UTC().Format(time.RFC3339)
+		}
 		presigned++
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
@@ -6227,9 +6312,13 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 	}
 
 	citationsByMessage := map[int64][]CitationData{}
+	// docs/my_concern.md §3.6 (P7): legacy FAQ rows froze an empty snippet —
+	// their current answer text fills it at read time.
+	faqAnswers := u.faqAnswersForCitations(citations, sessionID, module)
 	for _, citation := range citations {
 		data := citationToData(citation)
 		enrichCitationFromDocument(&data, citation.ChunkID, documentRefs)
+		applyFaqSnippet(&data, citation, faqAnswers)
 		citationsByMessage[citation.MessageID] = append(citationsByMessage[citation.MessageID], data)
 	}
 
@@ -6636,10 +6725,10 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 // score_percent (2 decimals) and the passes_threshold flag from the SAME
 // percent-scale comparison selectRetrieval applies (docs/score.md §1).
 func previewDocument(chunk VectorResult, threshold float64, selected bool) RetrievalPreviewDocument {
-	snippet := strings.TrimSpace(chunk.Content)
-	if len(snippet) > 200 {
-		snippet = snippet[:200] + "…"
-	}
+	// docs/my_concern.md §3.7 (P5: "300 rune vs 200 byte"): the preview
+	// snippet shares the citation budget and the rune-safe cut, so no
+	// multi-byte glyph ever arrives half-sliced.
+	snippet := helper.TruncateWords(strings.TrimSpace(chunk.Content), helper.CitationSnippetMaxRunes)
 	percent := math.Round(chunk.Score*10000) / 100
 	return RetrievalPreviewDocument{
 		ChunkID:         chunk.ID,
@@ -6725,6 +6814,59 @@ func citationToData(citation entity.MessageCitation) CitationData {
 		data.Title = citation.DocumentTitle
 	}
 	return data
+}
+
+// faqAnswersForCitations loads the CURRENT answers of legacy FAQ citation
+// rows whose frozen snippet is empty (docs/my_concern.md §3.6 P7) — the
+// runtime fill recomputed per read, exactly like the citation URL. A lookup
+// failure only degrades (empty map + warning): the transcript still ships.
+func (u *chatUseCase) faqAnswersForCitations(citations []entity.MessageCitation, sessionID string, module string) map[int64]string {
+	answers := map[int64]string{}
+	faqIDs := make([]int64, 0, len(citations))
+	for _, citation := range citations {
+		if citation.FaqID != nil && strings.TrimSpace(citation.Snippet) == "" {
+			faqIDs = append(faqIDs, *citation.FaqID)
+		}
+	}
+	if len(faqIDs) == 0 {
+		return answers
+	}
+	module += " - FAQ SNIPPET"
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"faqs": len(faqIDs),
+	})).Info("")
+	loaded, err := u.Repo.FaqAnswersByIDs(faqIDs)
+	if err != nil {
+		// Degraded-but-continuing (DROID.md fix-list logger #4): sitasi FAQ
+		// diputar tanpa snippet — warning terstruktur.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memuat jawaban FAQ untuk snippet sitasi lama",
+			"error":   err.Error(),
+		})).Warn("")
+		return answers
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"faqs":   len(faqIDs),
+		"filled": len(loaded),
+	})).Info("")
+	return loaded
+}
+
+// applyFaqSnippet fills a replayed FAQ citation's empty snippet from the
+// FAQ's current answer (docs/my_concern.md §3.6): the answer IS the
+// supporting quote of a FAQ citation, so the chip stops looking like lost
+// data. Rows that already froze a snippet keep theirs.
+func applyFaqSnippet(data *CitationData, citation entity.MessageCitation, answers map[int64]string) {
+	if data.SourceType != "faq" || data.Snippet != "" || citation.FaqID == nil {
+		return
+	}
+	answer, known := answers[*citation.FaqID]
+	if !known {
+		return
+	}
+	if answer = strings.TrimSpace(answer); answer != "" {
+		data.Snippet = helper.TruncateWords(answer, helper.CitationSnippetMaxRunes)
+	}
 }
 
 // buildHistoryBubbles reconstructs the ordered bubbles of a stored message so

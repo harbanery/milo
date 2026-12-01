@@ -93,6 +93,31 @@ type CitationData struct {
 	Snippet  string  `json:"snippet"`
 	URL      string  `json:"url,omitempty"`
 	Score    float64 `json:"score"`
+	// URLAvailable tells the client whether the citation carries an
+	// openable document link at all (docs/my_concern.md §3.7 P9: an empty
+	// url must not silently render a dead button) — false means "Dokumen
+	// sementara tidak dapat dibuka, coba lagi", not "no document".
+	URLAvailable bool `json:"url_available"`
+	// URLExpiresAt (RFC3339) is when the presigned MinIO lease ends
+	// (docs/my_concern.md §3.7: "url_expires_at" — the client knows when to
+	// request a fresh link instead of caching a stale one). Empty for
+	// permanent pass-through URLs (Cloudinary) and unresolvable links.
+	URLExpiresAt string `json:"url_expires_at,omitempty"`
+	// Snippets lists the per-position quotes behind a MERGED document chip
+	// (docs/my_concern.md §3.5 P6: one 300-rune snippet must not stand in
+	// for twelve pages) — one entry per frozen citation row, each with its
+	// page and pasal label. `snippet` keeps the best-scoring row's quote for
+	// plain-text clients. Empty for single-row citations (their own
+	// snippet already says it all).
+	Snippets []CitationSnippetPart `json:"snippets,omitempty"`
+}
+
+// CitationSnippetPart is one per-position snippet of a merged document
+// citation chip (docs/my_concern.md §3.5).
+type CitationSnippetPart struct {
+	Text  string `json:"text"`
+	Page  int    `json:"page,omitempty"`
+	Label string `json:"label,omitempty"`
 }
 
 // ChatResponse is the POST /v1/chat and POST /v1/mobile/chat payload. The

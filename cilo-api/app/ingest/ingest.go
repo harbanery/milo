@@ -377,16 +377,18 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	text = helper.ReflowText(text)
 	s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": doc.ID, "step": "extract", "chars": len(text)}).Debug("")
 
-	// 3. Chunk (~800 chars, 150 overlap; window cuts back off to a
-	// sentence/word boundary so a chunk never ends mid-word — fix-list
-	// terbaru "pastikan jawaban tidak terpotong ... karena ada nomor
-	// sitasi"). DROID.md fix-list: "untuk
+	// 3. Chunk (~600 chars per docs/my_concern.md §3.2: a chunk never
+	// crosses a Pasal heading and its stored content never carries the
+	// overlap fragment — that rides in EmbedPrefix for the embedding only;
+	// window cuts back off to a sentence/word boundary so a chunk never
+	// ends mid-word — fix-list terbaru "pastikan jawaban tidak terpotong
+	// ... karena ada nomor sitasi"). DROID.md fix-list: "untuk
 	// document chunking, dapatkan page number, bab, dan pasal karena untuk
 	// saat ini hanya content saja yang terisi" — the meta-aware chunker
 	// consumes the PDF "[page N]" markers into PageNumber (stripped from
-	// content) and carries the last BAB/Pasal heading forward per chunk,
-	// with the ayat/huruf sub-levels folded into the Pasal label
-	// (fix-list terbaru: "ayat beserta huruf", "Pasal 7 ayat (1) huruf a").
+	// content) and stamps each chunk with the RANGE of BAB/Pasal/ayat/huruf
+	// its content covers (my_concern §3.1: "Pasal 7 ayat (1) dan (2)"),
+	// so the citation location matches the quoted text.
 	chunks := helper.ChunkTextWithMeta(text)
 	if len(chunks) == 0 {
 		return errors.New("chunking produced no chunks")
@@ -395,11 +397,12 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	embedTexts := make([]string, len(chunks))
 	for i, chunk := range chunks {
 		contents[i] = chunk.Content
-		// docs/score.md §3.7: teks yang dikirim ke LLM-2 diawali judul
-		// dokumen + lokasi BAB/Pasal (kolom content tidak berubah) agar
-		// pertanyaan yang menyebut nama dokumen/pasal menemukan chunk-nya.
-		// LLM-2 membaca prefix ini; kutipan/citation tetap memakai content.
-		embedTexts[i] = chunkEmbedText(doc.Title, chunk.Bab, chunk.Pasal, chunk.Content)
+		// docs/score.md §3.7 + docs/my_concern.md §3.2 rule 5: teks yang
+		// dikirim ke LLM-2 diawali judul dokumen + lokasi BAB/Pasal dan
+		// menyertakan overlap context (EmbedPrefix) agar pertanyaan yang
+		// menyebut nama dokumen/pasal menemukan chunk-nya — kolom content
+		// (dan snippet turunannya) tetap bersih tanpa fragmen kalimat.
+		embedTexts[i] = chunkEmbedText(doc.Title, chunk.Bab, chunk.Pasal, chunk.EmbedBody())
 	}
 	s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": doc.ID, "step": "chunk", "chars": len(text), "chunks": len(chunks)}).Info("")
 
