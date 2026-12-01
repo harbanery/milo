@@ -126,7 +126,7 @@ func TestBuildPromptContextOnlyUnnumbered(t *testing.T) {
 		chunkResult(nextTestID(), 7, "Bab II", "Pasal 2", "utama dua", 0.85),
 	}
 
-	prompt := buildPrompt("berapa cuti?", chunks, nil, "", "")
+	prompt := buildPrompt("berapa cuti?", chunks, nil, "", "", 0.75)
 	if !strings.Contains(prompt, "[konteks tambahan] Laporan Tahunan") {
 		t.Fatalf("chunk ContextOnly harus berlabel [konteks tambahan], got %q", prompt)
 	}

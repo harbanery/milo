@@ -39,11 +39,12 @@ func TestStripNarrativeChunkLabels(t *testing.T) {
 
 // DROID.md fix-list terbaru (baris skor retrieval): model harus tahu seberapa
 // kuat konteksnya cocok dengan pertanyaan supaya [[FLAG: no]] / [[CONF: 0]]
-// tidak dipakai pada konteks yang kuat. Skor >= strongRetrievalConfidence
-// membawa arahan "jangan menolak", skor lemah hanya angka, tanpa konteks =
+// tidak dipakai pada konteks yang kuat. Skor >= strongConfidence (turunan
+// threshold admin lewat minimumConfidenceOf; test ini memakai 0.75) membawa
+// arahan "jangan menolak", skor lemah hanya angka, tanpa konteks =
 // tanpa baris.
 func TestRetrievalConfidenceLine(t *testing.T) {
-	strong := retrievalConfidenceLine([]VectorResult{{Score: 0.88}}, nil)
+	strong := retrievalConfidenceLine([]VectorResult{{Score: 0.88}}, nil, 0.75)
 	if !strings.Contains(strong, "Skor kemiripan konteks terhadap pertanyaan: 88%.") {
 		t.Errorf("baris skor harus memuat persentasenya, got %q", strong)
 	}
@@ -51,7 +52,7 @@ func TestRetrievalConfidenceLine(t *testing.T) {
 		t.Errorf("skor kuat harus membawa arahan jangan-menolak, got %q", strong)
 	}
 
-	weak := retrievalConfidenceLine([]VectorResult{{Score: 0.55}}, nil)
+	weak := retrievalConfidenceLine([]VectorResult{{Score: 0.55}}, nil, 0.75)
 	if !strings.Contains(weak, "55%") {
 		t.Errorf("baris skor lemah tetap memuat angkanya, got %q", weak)
 	}
@@ -59,19 +60,19 @@ func TestRetrievalConfidenceLine(t *testing.T) {
 		t.Errorf("skor lemah tidak membawa arahan jangan-menolak, got %q", weak)
 	}
 
-	if got := retrievalConfidenceLine(nil, nil); got != "" {
+	if got := retrievalConfidenceLine(nil, nil, 0.75); got != "" {
 		t.Errorf("tanpa konteks tidak ada baris skor, got %q", got)
 	}
 
 	// FAQ ikut dihitung: konteks FAQ kuat pun membawa arahan.
-	faqOnly := retrievalConfidenceLine(nil, []FaqVectorResult{{entity.Faq{Status: entity.FaqActive}, 0.9}})
+	faqOnly := retrievalConfidenceLine(nil, []FaqVectorResult{{entity.Faq{Status: entity.FaqActive}, 0.9}}, 0.75)
 	if !strings.Contains(faqOnly, "90%") || !strings.Contains(faqOnly, "TINGGI") {
 		t.Errorf("konteks FAQ kuat harus membawa baris skor + arahan, got %q", faqOnly)
 	}
 
 	// Baris skor sampai ke prompt (antara kategori dan konteks).
 	documentID := nextTestID()
-	prompt := buildPrompt("pertanyaan?", []VectorResult{chunkResult(documentID, 5, "Bab I", "Pasal 1", "isi", 0.82)}, nil, "", "")
+	prompt := buildPrompt("pertanyaan?", []VectorResult{chunkResult(documentID, 5, "Bab I", "Pasal 1", "isi", 0.82)}, nil, "", "", 0.75)
 	if !strings.Contains(prompt, "Skor kemiripan konteks terhadap pertanyaan: 82%") {
 		t.Errorf("prompt harus memuat baris skor retrieval, got %q", prompt)
 	}
@@ -87,7 +88,7 @@ func TestRetrievalConfidenceLine(t *testing.T) {
 func TestBuildSpuriousRefusalAsk(t *testing.T) {
 	u := &chatUseCase{Log: logrus.New()}
 
-	answer := u.buildSpuriousRefusalAsk("kalau sakit 3-4 hari kerja apa saja syarat izinnya?", 0.88, 120, 40, "test-session", "TEST")
+	answer := u.buildSpuriousRefusalAsk("kalau sakit 3-4 hari kerja apa saja syarat izinnya?", 0.88, 0.75, 120, 40, "test-session", "TEST")
 
 	if !answer.IsAsk || !answer.Answered {
 		t.Errorf("konversi harus layout flag ask (answered %v, is_ask %v)", answer.Answered, answer.IsAsk)

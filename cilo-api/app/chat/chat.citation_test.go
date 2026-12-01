@@ -304,7 +304,7 @@ func TestBuildPromptNumbersDocumentsOnly(t *testing.T) {
 		{Faq: entity.Faq{Question: "FAQ aktif", Answer: "a", Status: entity.FaqActive}, Score: 0.88},
 	}
 
-	prompt := buildPrompt("pertanyaan?", chunks, faqs, "", "")
+	prompt := buildPrompt("pertanyaan?", chunks, faqs, "", "", 0.75)
 
 	if !strings.Contains(prompt, "[FAQ] FAQ aktif") {
 		t.Fatalf("AKTIF FAQ must lead the context as unnumbered text, got %q", prompt)
@@ -337,7 +337,7 @@ func TestBuildPromptCarriesDocumentFileName(t *testing.T) {
 	named.DocumentFileName = "Panduan Cuti 2026 - v2 - 2026-01-15.pdf"
 	plain := chunkResult(documentID, 13, "Bab IV", "Pasal 8", "isi kedua", 0.80)
 
-	prompt := buildPrompt("pertanyaan?", []VectorResult{named, plain}, nil, "", "")
+	prompt := buildPrompt("pertanyaan?", []VectorResult{named, plain}, nil, "", "", 0.75)
 
 	if !strings.Contains(prompt, "[1] Panduan Cuti (berkas: Panduan Cuti 2026 - v2 - 2026-01-15.pdf) (halaman 12") {
 		t.Fatalf("the source line must carry the complete file name, got %q", prompt)
@@ -359,7 +359,7 @@ func TestBuildPromptCarriesBabPasalInSourceLabel(t *testing.T) {
 	withAyatHuruf := chunkResult(documentID, 14, "Bab IV", "Pasal 7 ayat (1) huruf a", "isi ketiga", 0.81)
 	withoutStructure := chunkResult(documentID, 13, "", "", "isi kedua", 0.80)
 
-	prompt := buildPrompt("pertanyaan?", []VectorResult{withStructure, withAyatHuruf, withoutStructure}, nil, "", "")
+	prompt := buildPrompt("pertanyaan?", []VectorResult{withStructure, withAyatHuruf, withoutStructure}, nil, "", "", 0.75)
 
 	// DROID.md fix-list terbaru ("masih case 'Pasal 2 chunk 26' dan bukan
 	// ayat"): nomor chunk tidak lagi ikut label sumber — LLM-1 pernah
@@ -388,7 +388,7 @@ func TestBuildPromptIncludesCategoryLine(t *testing.T) {
 	}
 	categoryLine := "Kategori pembahasan: Time Management (kategori quick chat: Time Management)"
 
-	prompt := buildPrompt("pertanyaan?", chunks, nil, categoryLine, "")
+	prompt := buildPrompt("pertanyaan?", chunks, nil, categoryLine, "", 0.75)
 
 	if !strings.Contains(prompt, categoryLine) {
 		t.Fatalf("the category anchor line must reach the prompt, got %q", prompt)
@@ -401,7 +401,7 @@ func TestBuildPromptIncludesCategoryLine(t *testing.T) {
 		t.Fatalf("layout must be question -> category -> context, got %q", prompt)
 	}
 
-	withoutCategory := buildPrompt("pertanyaan?", chunks, nil, "", "")
+	withoutCategory := buildPrompt("pertanyaan?", chunks, nil, "", "", 0.75)
 	if strings.Contains(withoutCategory, "Kategori pembahasan") {
 		t.Fatalf("an uncategorised match must not carry a category line, got %q", withoutCategory)
 	}

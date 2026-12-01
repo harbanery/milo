@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
+	"github.com/cilo-chatbot/cilo-api/helper"
 )
 
 // docs/my_concern.md §3.5/§4.2.5 (fix-list terbaru: "satu pertanyaan → satu
@@ -116,7 +117,7 @@ func TestBuildPromptRendersHistoryBlock(t *testing.T) {
 	chunks := []VectorResult{chunkResult(nextTestID(), 3, "Bab I", "Pasal 1", "isi", 0.8)}
 	history := "Riwayat percakapan terakhir (hanya untuk memahami rujukan pertanyaan seperti \"yang tadi\"/\"batasnya\" — BUKAN sumber jawaban, jangan mengutipnya):\nPengguna: berapa jatah cuti tahunan?\nCilo: 12 hari kerja."
 
-	prompt := buildPrompt("kalau yang tadi gimana batasnya?", chunks, nil, "", history)
+	prompt := buildPrompt("kalau yang tadi gimana batasnya?", chunks, nil, "", history, 0.75)
 
 	questionAt := strings.Index(prompt, "Pertanyaan: kalau yang tadi gimana batasnya?")
 	historyAt := strings.Index(prompt, "Riwayat percakapan terakhir")
@@ -131,9 +132,17 @@ func TestBuildPromptRendersHistoryBlock(t *testing.T) {
 
 // docs/my_concern.md §3.10 + docs/my_concern_answer.md Langkah 2: hanya
 // jawaban terjawab non-klarifikasi bermutu yang boleh masuk cache global —
-// penolakan/ask tidak di-cache, dan kini juga jawaban non-RAG, rendah
-// confidence, tanpa dukungan sumber (sitasi/FAQ), atau ber-kartu kontak.
+// penolakan/ask tidak di-cache, dan kini juga jawaban non-RAG, di bawah
+// ambang minimum (turunan threshold admin, minimumConfidenceOf), tanpa
+// dukungan sumber (sitasi/FAQ), atau ber-kartu kontak.
 func TestCacheableAnswer(t *testing.T) {
+	// Threshold admin 85 (system_settings) → minimum 0.85, persis contoh
+	// DROID.md fix-list terbaru ("misalkan value threshold di db 85 maka
+	// nilai dari masing-masing harus 85").
+	minimum := minimumConfidenceOf(helper.AppSettings{Threshold: 85})
+	if minimum != 0.85 {
+		t.Fatalf("minimumConfidenceOf(85) = %v, ingin 0.85", minimum)
+	}
 	admitted := cachedAnswer{
 		Answered:   true,
 		IsAsk:      false,
@@ -141,51 +150,82 @@ func TestCacheableAnswer(t *testing.T) {
 		Confidence: 0.9,
 		Citations:  []CitationData{{DocumentTitle: "SOP Cuti"}},
 	}
-	if ok, reason := cacheableAnswer(admitted); !ok {
+	if ok, reason := cacheableAnswer(admitted, minimum); !ok {
 		t.Errorf("jawaban terjawab bermutu harus bisa di-cache, reason %q", reason)
 	}
 	faqBacked := admitted
 	faqBacked.Citations = nil
 	faqBacked.FaqBacked = true
-	if ok, reason := cacheableAnswer(faqBacked); !ok {
+	if ok, reason := cacheableAnswer(faqBacked, minimum); !ok {
 		t.Errorf("jawaban ber-basis FAQ AKTIF tetap layak di-cache, reason %q", reason)
 	}
-	if ok, _ := cacheableAnswer(cachedAnswer{Answered: false, IsAsk: false}); ok {
+	if ok, _ := cacheableAnswer(cachedAnswer{Answered: false, IsAsk: false}, minimum); ok {
 		t.Error("penolakan tidak boleh di-cache (diputar ulang ke percakapan lain)")
 	}
-	if ok, _ := cacheableAnswer(cachedAnswer{Answered: true, IsAsk: true}); ok {
+	if ok, _ := cacheableAnswer(cachedAnswer{Answered: true, IsAsk: true}, minimum); ok {
 		t.Error("jawaban klarifikasi tidak boleh di-cache")
 	}
-	if ok, reason := cacheableAnswer(cachedAnswer{Answered: true, Source: entity.SourceCache, Confidence: 0.9, Citations: []CitationData{{}}}); ok {
+	if ok, reason := cacheableAnswer(cachedAnswer{Answered: true, Source: entity.SourceCache, Confidence: 0.9, Citations: []CitationData{{}}}, minimum); ok {
 		t.Errorf("jawaban non-RAG tidak boleh di-cache, reason %q", reason)
 	}
 	low := admitted
 	low.Confidence = 0.5
-	if ok, reason := cacheableAnswer(low); ok {
+	if ok, reason := cacheableAnswer(low, minimum); ok {
 		t.Errorf("jawaban confidence rendah tidak boleh di-cache, reason %q", reason)
 	}
-	if lowReason := reasonOf(low); lowReason != "low-confidence" {
+	if lowReason := reasonOf(low, minimum); lowReason != "low-confidence" {
 		t.Errorf("alasan penolakan = %q, ingin low-confidence", lowReason)
+	}
+	// Ambang mengikuti admin: threshold 50 → jawaban 0.6 pun lolos.
+	if ok, reason := cacheableAnswer(low, minimumConfidenceOf(helper.AppSettings{Threshold: 50})); !ok {
+		t.Errorf("ambang turunan threshold 50 harus meloloskan confidence 0.6, reason %q", reason)
 	}
 	unsupported := admitted
 	unsupported.Citations = nil
-	if ok, reason := cacheableAnswer(unsupported); ok {
+	if ok, reason := cacheableAnswer(unsupported, minimum); ok {
 		t.Errorf("jawaban tanpa dukungan sumber tidak boleh di-cache, reason %q", reason)
 	}
 	withCard := admitted
 	withCard.ContactCard = &ContactCardData{CategoryName: "HC"}
-	if ok, reason := cacheableAnswer(withCard); ok {
+	if ok, reason := cacheableAnswer(withCard, minimum); ok {
 		t.Errorf("jawaban ber-kartu kontak tidak boleh di-cache, reason %q", reason)
 	}
 }
 
 // reasonOf is the test-side shortcut of the admission refusal reason.
-func reasonOf(answer cachedAnswer) string {
-	ok, reason := cacheableAnswer(answer)
+func reasonOf(answer cachedAnswer, minConfidence float64) string {
+	ok, reason := cacheableAnswer(answer, minConfidence)
 	if ok {
 		return ""
 	}
 	return reason
+}
+
+// DROID.md fix-list terbaru ("variable apapun terkait threshold, skor atau
+// confidence yang merupakan nilai minimum ... didapat dari threshold di
+// system settings"): minimumConfidenceOf menerjemahkan persentase admin
+// (0-100) ke skala confidence 0-1 — 85 → 0.85, 50 → 0.5 — dan dipakai
+// admission gate cache jawaban serta ambang retrieval-kuat penolakan
+// spurius; minimumRetrievalScore tetap hardcode (lantai junk penyeimbang
+// jendela adaptif, pengecualian "standalone & lebih baik hardcode").
+func TestMinimumConfidenceOf(t *testing.T) {
+	cases := []struct {
+		threshold int
+		want      float64
+	}{
+		{85, 0.85},
+		{50, 0.5},
+		{100, 1},
+		{0, 0},
+	}
+	for _, testCase := range cases {
+		if got := minimumConfidenceOf(helper.AppSettings{Threshold: testCase.threshold}); got != testCase.want {
+			t.Errorf("minimumConfidenceOf(%d) = %v, ingin %v", testCase.threshold, got, testCase.want)
+		}
+	}
+	if minimumRetrievalScore != 35.0 {
+		t.Errorf("minimumRetrievalScore tetap hardcode 35 (lantai junk, bukan ambang kualitas), got %v", minimumRetrievalScore)
+	}
 }
 
 // docs/my_concern.md §4.4 aturan 4/5: deteksi balasan klarifikasi kalimat

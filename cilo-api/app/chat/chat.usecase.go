@@ -38,12 +38,6 @@ const (
 	// menyajikan pengetahuan basi) dan admission gate menolak jawaban
 	// yang belum layak di-share lintas pertanyaan.
 	answerCacheTTL = 30 * time.Minute
-	// cacheMinConfidence is the admission floor of the answer cache
-	// (docs/my_concern_answer.md Langkah 2): only answers whose FINAL
-	// confidence (rata-rata embedding + jawaban LLM-1) reaches 0.80 may
-	// serve other users — below it the answer regenerates per turn so the
-	// retry machinery (prompt history, adaptive retrieval) can improve it.
-	cacheMinConfidence = 0.80
 	// vectorSearchLimit fetches MORE candidates than the context needs
 	// (docs/score.md §3.6: 10–12, bukan 6) — selectRetrieval/contextChunkLimit
 	// does the trimming, so a bigger pool only raises the chance the right
@@ -71,6 +65,14 @@ const (
 	// threshold (docs/my_concern.md §4.2.5 "ambang absolut minimum (mis.
 	// 0.35)"): no candidate ever joins the context below this score,
 	// however close it is to a weak top — that only imports noise.
+	// DROID.md fix-list terbaru (minimum dari system_settings): nilai ini
+	// sengaja TIDAK diturunkan dari threshold admin — pengecualian yang
+	// diizinkan instruksi itu ("kecuali jika ada nilai yang standalone &
+	// lebih baik hardcode"): lantai ini adalah penyeimbang JUNK FLOOR di
+	// bawah ambang adaptif, bukan ambang kualitas; mengikuti threshold
+	// (mis. 85) akan mematok effective = 85 dan membunuh jendela adaptif
+	// yang justru mengizinkan kandidat peringkat 2-5 sedikit di bawah
+	// ambang ikut konteks (docs/my_concern.md §4.2.5).
 	minimumRetrievalScore = 35.0
 	// scoreEpsilon absorbs float64 artifacts when comparing percentage
 	// scores (0.47*100 renders as 46.999…); it must never decide a real
@@ -138,6 +140,26 @@ const (
 	// do).
 	conversationListDefaultPageSize = 10
 )
+
+// minimumConfidenceOf derives every MINIMUM confidence/score gate of the
+// chat flow from the admin's `system_settings.threshold` (DROID.md
+// fix-list terbaru: "tolong untuk variable apapun terkait threshold, skor
+// atau confidence yang merupakan nilai minimum seperti cacheMinConfidence
+// atau lainnya, tolong didapat dari threshold di system settings —
+// misalkan value threshold di db 85 maka nilai dari masing-masing harus
+// 85"): the setting is a 0-100 percentage, the flow compares 0-1
+// confidences, so 85 becomes 0.85 — admin menaikkan threshold, semua
+// ambang minimum ikut naik bersamaan. Dipakai oleh admission gate cache
+// jawaban (cacheableAnswer) dan ambang "retrieval kuat" konversi
+// penolakan spurius (strongConfidence). Nilai yang BUKAN ambang minimum
+// tetap hardcode (pengecualian instruksi yang sama): minimumRetrievalScore
+// (lantai junk, penyeimbang jendela adaptif — lihat komentarnya),
+// relativeScoreWindow (lebar jendela, bukan batas), softCategoryBias /
+// vectorWeight / lexicalWeight (bobot pengurutan), keywordChunkScore
+// (skor nominal hasil rescue, bukan gerbang).
+func minimumConfidenceOf(settings helper.AppSettings) float64 {
+	return float64(settings.Threshold) / 100
+}
 
 // flagInstruction is appended to every context-bearing LLM-1 system prompt
 // (DROID.md fix-list: flag terjawab dari prompt). The model must close its
@@ -1608,7 +1630,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 					u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, genErr))).Error("")
 					return u.buildErrorFallbackFor(genErr, conversation.CategoryID, sessionID, module), false
 				}
-				if admissible, reason := cacheableAnswer(generated); !admissible {
+				if admissible, reason := cacheableAnswer(generated, minimumConfidenceOf(settings)); !admissible {
 					// docs/my_concern_answer.md Langkah 2 (log ADMISSION):
 					// alasan terstruktur kenapa jawaban ini tidak masuk
 					// cache — pemantauan hit-rate vs kualitas.
@@ -2966,6 +2988,10 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// sehingga baris LLM (prompt/answer) mudah dilacak asal fungsinya.
 	module += " - GENERATE ANSWER"
 	threshold := float64(settings.Threshold)
+	// DROID.md fix-list terbaru (minimum dari threshold system_settings):
+	// ambang "retrieval kuat" penolakan spurius = threshold admin (85 di
+	// system_settings → 0.85), lewat minimumConfidenceOf.
+	strongConfidence := minimumConfidenceOf(settings)
 
 	// DROID.md fix-list terbaru (ask replay): jalur pencarian & prompt
 	// memakai pertanyaan ASLI — "iya"/"tidak" sendiri bukan sinyal
@@ -3088,7 +3114,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// (yes = konfirmasi & jawab, no = ask lebih mendekati / refused).
 		promptMessage = searchMessage + "\n\n" + askReplay.promptBlock()
 	}
-	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module), u.conversationHistoryBlock(conversationID, message, sessionID, module))
+	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module), u.conversationHistoryBlock(conversationID, message, sessionID, module), strongConfidence)
 
 	genCtx, cancel := context.WithTimeout(ctx, generationTimeout(settings))
 	defer cancel()
@@ -3204,7 +3230,8 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 			}
 		}
 		// DROID.md fix-list terbaru (penolakan spurius): retrieval kuat
-		// (>= strongRetrievalConfidence) + penolakan LLM-1 = kontradiksi —
+		// (>= strongConfidence, turunan threshold admin) + penolakan LLM-1 =
+		// kontradiksi —
 		// "ketika confidence embedding lebih tinggi harusnya confidence
 		// answer tidak 0 atau lebih baik bertanya dulu". Giliran berubah
 		// menjadi pertanyaan klarifikasi (layout flag ask: terjawab, tanpa
@@ -3212,8 +3239,8 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// docs/my_concern.md §4.4 (anggaran klarifikasi maks 1): giliran
 		// RETRY dilarang bertanya lagi — penolakan pada giliran itu tetap
 		// dijawab dengan kartu kontak, bukan klarifikasi kedua.
-		if confidence >= strongRetrievalConfidence && !(askReplay != nil && askReplay.Retry) {
-			return u.buildSpuriousRefusalAsk(searchMessage, confidence, gen.TokensIn, gen.TokensOut, sessionID, module), nil
+		if confidence >= strongConfidence && !(askReplay != nil && askReplay.Retry) {
+			return u.buildSpuriousRefusalAsk(searchMessage, confidence, strongConfidence, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 		}
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
 		// any [n] source markers LLM-1 copied from the prompt are stripped
@@ -3424,6 +3451,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// "SEND MESSAGE CHAT - GENERATE IMAGE ANSWER".
 	module += " - GENERATE IMAGE ANSWER"
 	threshold := float64(settings.Threshold)
+	// DROID.md fix-list terbaru (minimum dari threshold system_settings):
+	// sama seperti jalur teks — ambang "retrieval kuat" mengikuti admin.
+	strongConfidence := minimumConfidenceOf(settings)
 	matchedChunks := []VectorResult{}
 	matchedFaqs := []FaqVectorResult{}
 	imageRescued := false
@@ -3517,7 +3547,7 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// Jalur gambar belum membawa blok riwayat (docs/my_concern.md memusat
 	// perbaikan prompt riwayat pada jalur teks; prompt tanpa teks diganti
 	// seluruhnya di bawah sehingga riwayat tidak relevan di sana).
-	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module), "")
+	prompt := buildPrompt(promptMessage, matchedChunks, matchedFaqs, u.discussedCategoryLine(matchedChunks, matchedFaqs, sessionID, module), "", strongConfidence)
 	if strings.TrimSpace(searchMessage) == "" {
 		prompt = "Pengguna mengirimkan gambar ini tanpa pesan teks. Mohon dibantu."
 	}
@@ -3597,11 +3627,12 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 			}
 		}
 		// DROID.md fix-list terbaru (penolakan spurius): sama seperti jalur
-		// teks — retrieval kuat + penolakan berubah menjadi pertanyaan
-		// klarifikasi; gambar tanpa teks tidak menjalankan retrieval
-		// (skor 0) sehingga penolakannya tetap jujur.
-		if bestConfidence(matchedChunks, matchedFaqs) >= strongRetrievalConfidence {
-			return u.buildSpuriousRefusalAsk(searchMessage, bestConfidence(matchedChunks, matchedFaqs), gen.TokensIn, gen.TokensOut, sessionID, module), nil
+		// teks — retrieval kuat (>= strongConfidence, turunan threshold
+		// admin) + penolakan berubah menjadi pertanyaan klarifikasi;
+		// gambar tanpa teks tidak menjalankan retrieval (skor 0) sehingga
+		// penolakannya tetap jujur.
+		if bestConfidence(matchedChunks, matchedFaqs) >= strongConfidence {
+			return u.buildSpuriousRefusalAsk(searchMessage, bestConfidence(matchedChunks, matchedFaqs), strongConfidence, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 		}
 		// DROID.md fix-list: refused answers carry no citations — strip the
 		// copied [n] markers, exactly like the text path. The contact card
@@ -3989,8 +4020,12 @@ type answerResult struct {
 //     improve it);
 //   - source RAG (fallback templates and error fallbacks are deterministic
 //     and already cheap — they must not occupy cache space);
-//   - final confidence >= cacheMinConfidence (a low-confidence answer
-//     regenerates instead of being replayed verbatim elsewhere);
+//   - final confidence >= minConfidence (DROID.md fix-list terbaru
+//     "minimum dari threshold system_settings": the floor is the ADMIN's
+//     threshold — minimumConfidenceOf(settings), threshold 85 → 0.85 — so
+//     a stricter admin also caches only strictly proven answers; a
+//     low-confidence answer regenerates instead of being replayed
+//     verbatim elsewhere);
 //   - actual source backing: at least one document citation, or an
 //     AKTIF-FAQ-backed turn (FaqBacked — FAQ answers ship without document
 //     citations BY DESIGN and are exactly the repeated questions the cache
@@ -3998,7 +4033,7 @@ type answerResult struct {
 //   - no contact card (a contact turn is user/category-specific — its
 //     trailing contact paragraph would replay for users it was never
 //     addressed to).
-func cacheableAnswer(answer cachedAnswer) (bool, string) {
+func cacheableAnswer(answer cachedAnswer, minConfidence float64) (bool, string) {
 	if !answer.Answered {
 		return false, "not-answered"
 	}
@@ -4008,7 +4043,7 @@ func cacheableAnswer(answer cachedAnswer) (bool, string) {
 	if answer.Source != entity.SourceRAG {
 		return false, "not-rag"
 	}
-	if answer.Confidence+scoreEpsilon < cacheMinConfidence {
+	if answer.Confidence+scoreEpsilon < minConfidence {
 		return false, "low-confidence"
 	}
 	if len(answer.Citations) == 0 && !answer.FaqBacked {
@@ -5298,12 +5333,12 @@ func (u *chatUseCase) buildAskedAnswer(question string, embeddingConfidence floa
 //
 // DROID.md fix-list terbaru (logger logrus #2/#3): fungsi alur SendMessage
 // mencatat request/response-nya sendiri (modul anak + induk).
-func (u *chatUseCase) buildSpuriousRefusalAsk(question string, embeddingConfidence float64, tokensIn, tokensOut int, sessionID, module string) cachedAnswer {
+func (u *chatUseCase) buildSpuriousRefusalAsk(question string, embeddingConfidence float64, strongConfidence float64, tokensIn, tokensOut int, sessionID, module string) cachedAnswer {
 	module += " - SPURIOUS REFUSAL ASK"
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
 		"question":             question,
 		"confidence_embedding": embeddingConfidence,
-		"strong":               strongRetrievalConfidence,
+		"strong":               strongConfidence,
 	})).Info("")
 	askText := "Sepertinya ada ketentuan terkait hal itu pada dokumen, tetapi saya perlu memastikan dulu maksudnya. Bisa dijelaskan lebih spesifik bagian mana yang ingin diketahui?"
 	answer := u.buildAskedAnswer(askText, embeddingConfidence, flagDefaultConfidence("ask"), tokensIn, tokensOut, sessionID, module)
@@ -5823,8 +5858,10 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 // conversation history block (docs/my_concern.md §3.1 — follow-ups with
 // references like "kalau yang tadi gimana?" keep their antecedent), the
 // discussed-category and retrieval-confidence lines, then the numbered
-// document context and FAQ blocks.
-func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, categoryLine string, historyBlock string) string {
+// document context and FAQ blocks. strongConfidence (minimumConfidenceOf,
+// DROID.md fix-list terbaru "minimum dari threshold system_settings") is
+// the bar the retrieval-confidence line calls "TINGGI".
+func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, categoryLine string, historyBlock string, strongConfidence float64) string {
 	var builder strings.Builder
 
 	// DROID.md fix-list: FAQs are supporting CONTEXT TEXT, never numbered
@@ -5894,36 +5931,39 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 	if categoryLine != "" {
 		header += categoryLine + "\n\n"
 	}
-	if confidenceLine := retrievalConfidenceLine(chunks, faqs); confidenceLine != "" {
+	if confidenceLine := retrievalConfidenceLine(chunks, faqs, strongConfidence); confidenceLine != "" {
 		header += confidenceLine + "\n\n"
 	}
 	return header + "Konteks:\n" + strings.TrimRight(builder.String(), "\n")
 }
 
-// strongRetrievalConfidence marks retrieval scores where the context almost
-// certainly contains the answer (docs/score.md §1: relevant pairs land
-// 0.45–0.80 on the cosine scale, ≥0.85 near-identical). DROID.md fix-list
-// terbaru: pertanyaan "syarat izin yang diperlukan" ditolak LLM-1 dengan
-// confidence answer 0 padahal embedding 0.88, sementara pertanyaan nyaris
-// sama ("perlu disiapkan") dijawab dengan confidence 1 — "ketika confidence
-// embedding lebih tinggi harusnya confidence answer tidak 0 atau lebih baik
-// bertanya dulu". Di atas ambang ini, penolakan model dianggap spurius dan
-// giliran dikonversi menjadi pertanyaan klarifikasi (buildSpuriousRefusalAsk).
-const strongRetrievalConfidence = 0.75
+// strongConfidence (turunan minimumConfidenceOf, DROID.md fix-list terbaru
+// "minimum dari threshold system_settings") menandai skor retrieval tempat
+// konteks hampir pasti memuat jawabannya (docs/score.md §1: pasangan
+// relevan 0.45–0.80 pada skala cosine, ≥0.85 nyaris identik). Nilainya
+// mengikuti threshold yang dipilih admin (threshold 85 → 0.85) — retrieval
+// yang lolos ambang ketat admin PASTI dianggap "kuat", sehingga penolakan
+// model atas konteks itu adalah kontradiksi (kasus fix-list: "syarat izin
+// yang diperlukan" ditolak LLM-1 dengan confidence answer 0 padahal
+// embedding 0.88 — "ketika confidence embedding lebih tinggi harusnya
+// confidence answer tidak 0 atau lebih baik bertanya dulu") dan giliran
+// dikonversi menjadi pertanyaan klarifikasi (buildSpuriousRefusalAsk).
 
 // retrievalConfidenceLine tells LLM-1 how strongly the retrieved context
 // matches the question so it can calibrate its [[FLAG: yes|no|ask]] and
 // [[CONF: x]] (DROID.md fix-list terbaru, same case as
-// strongRetrievalConfidence): the model never sees its retrieval score
+// strongConfidence): the model never sees its retrieval score
 // otherwise, so a strongly-matched context could still be refused with
 // confidence 0. Empty (no line) when no context was retrieved.
-func retrievalConfidenceLine(chunks []VectorResult, faqs []FaqVectorResult) string {
+// strongConfidence (turunan threshold admin, minimumConfidenceOf) decides
+// when the line earns the "TINGGI — jangan menolak" guidance.
+func retrievalConfidenceLine(chunks []VectorResult, faqs []FaqVectorResult, strongConfidence float64) string {
 	if len(chunks) == 0 && len(faqs) == 0 {
 		return ""
 	}
 	score := bestConfidence(chunks, faqs)
 	line := fmt.Sprintf("Skor kemiripan konteks terhadap pertanyaan: %d%%.", int(math.Round(score*100)))
-	if score >= strongRetrievalConfidence {
+	if score >= strongConfidence {
 		line += " Skor ini TINGGI — konteks hampir pasti memuat jawabannya; jangan menolak menjawab ([[FLAG: no]]) bila informasinya ada di konteks: jawab dari konteks, atau ajukan SATU pertanyaan klarifikasi ([[FLAG: ask]]) bila belum yakin bagian mana yang dimaksud."
 	}
 	return line
