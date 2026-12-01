@@ -57,6 +57,14 @@ type ChatRepository interface {
 	// documents & citations of the PREVIOUS message, not a fresh
 	// retrieval).
 	LastCitationsByConversation(conversationID int64) ([]entity.MessageCitation, error)
+	// CitationSourceMessage returns the BOT message that carries the
+	// conversation's most recent citations (docs/my_concern_sitasi.md
+	// Langkah 3): its stored text decides WHICH of those citation rows a
+	// follow-up file request replays — only the positions the message's
+	// own [n] markers reference. Same newest-first ordering as
+	// LastCitationsByConversation; nil when the conversation has no cited
+	// message yet.
+	CitationSourceMessage(conversationID int64) (*entity.Message, error)
 
 	CreateCitations(citations []entity.MessageCitation) error
 	ListCitationsByMessageIDs(messageIDs []int64) ([]entity.MessageCitation, error)
@@ -357,6 +365,33 @@ func (r *chatRepository) LastCitationsByConversation(conversationID int64) ([]en
 		ORDER BY mc.position ASC`, conversationID).
 		Scan(&citations).Error
 	return citations, err
+}
+
+// CitationSourceMessage loads the BOT message whose citations
+// LastCitationsByConversation returns (docs/my_concern_sitasi.md Langkah
+// 3): the replay of a follow-up file request narrows the stored citation
+// rows by the [n] markers of THIS text, so only the documents the
+// previous answer actually discussed are re-sent. The subquery mirrors
+// LastCitationsByConversation's newest-first ordering (created_at DESC,
+// id DESC) so the two always agree on the anchor message.
+func (r *chatRepository) CitationSourceMessage(conversationID int64) (*entity.Message, error) {
+	message := new(entity.Message)
+	err := r.DB.Raw(`
+		SELECT m.*
+		FROM cilo.messages m
+		WHERE m.deleted_at IS NULL
+		  AND m.conversation_id = ?
+		  AND EXISTS (SELECT 1 FROM cilo.message_citations mc
+			WHERE mc.message_id = m.id AND mc.deleted_at IS NULL)
+		ORDER BY m.created_at DESC, m.id DESC
+		LIMIT 1`, conversationID).Scan(message).Error
+	if err != nil {
+		return nil, err
+	}
+	if message.ID == 0 {
+		return nil, nil
+	}
+	return message, nil
 }
 
 // ListMessagesBefore implements the last_message_id cursor (DROID.md item 2):
@@ -913,6 +948,7 @@ func (r *chatRepository) CountUserConversations(nik string, search string) (int6
 //     equals a live quick-chat category name, the same pick the title
 //     builder honors);
 //   - message (topic): conversations.topic.
+//
 // The raw text stored in messages is deliberately NOT searched ("bukan
 // text di db message") — the pick subquery below only compares the OPENING
 // user message with a quick-chat category NAME (exact, trimmed), which is

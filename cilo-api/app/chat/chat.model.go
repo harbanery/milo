@@ -204,6 +204,14 @@ type cachedAnswer struct {
 	// statusnya aktif") — persisted to messages.faq_id so admin analytics
 	// can tell FAQ-answered turns from RAG ones.
 	FaqID *int64 `json:"faq_id,omitempty"`
+	// FaqBacked reports that an AKTIF FAQ held the priority context of the
+	// answer (docs/my_concern_answer.md Langkah 2): such turns ship without
+	// document citations BY DESIGN (finalizeAnswerCitations), so the answer
+	// cache admission gate accepts them on the FAQ's backing instead of
+	// requiring len(Citations) > 0 — FAQ-backed answers are the most
+	// repeated questions and must stay cacheable. Runtime flag only; never
+	// persisted to the messages table.
+	FaqBacked bool `json:"faq_backed,omitempty"`
 	// IsAsk marks an [[FLAG: ask]] turn (DROID.md fix-list terbaru: follow-up
 	// yes/no atas klarifikasi) — the reply was a CLARIFYING QUESTION, so
 	// SendMessage records it as the conversation's pending ask in Redis and
@@ -248,6 +256,16 @@ type VectorResult struct {
 	Pasal            string
 	Content          string
 	Score            float64
+	// ContextOnly marks a chunk injected into the LLM-1 context as
+	// SUPPORTING MATERIAL, not a citable source
+	// (docs/my_concern_sitasi.md Langkah 1 — celah 2): chunks forced into
+	// the context by ensureNonAnchorChunks (strong cross-category
+	// riders) ride the prompt behind an UNNUMBERED [konteks tambahan]
+	// label, so the model can never cite them with a [n] marker and
+	// buildCitations never turns them into a citation chip. Pure runtime
+	// flag — never persisted, no gorm mapping (VectorResult is a query
+	// row, not a table).
+	ContextOnly bool
 }
 
 // WelcomeResponse is the GET /v1/portal/welcome and GET /v1/mobile/welcome

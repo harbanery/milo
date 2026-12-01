@@ -282,6 +282,10 @@ function joinCitationSnippets(rows: CitationRow[]): string {
  * the combined location lists every cited position, snippets[] carries
  * each row's quote with its own page and pasal label, and the flat
  * snippet is the combination of those quotes. Untitled rows stay verbatim.
+ * The grouping key is title + version (docs/my_concern_sitasi.md Langkah
+ * 4): two ACTIVE versions of one title stay TWO chips, mirroring the
+ * Go-side rule — never one mixed chip whose location blends both
+ * versions' pages.
  */
 function mergeMessageCitations(rows: CitationRow[]): Citation[] {
   const groups: { base: CitationRow; rows: CitationRow[] }[] = [];
@@ -290,6 +294,7 @@ function mergeMessageCitations(rows: CitationRow[]): Citation[] {
   for (const row of rows) {
     let key = (row.document_title ?? "").trim().toLowerCase();
     if (!key) key = `\u0000${untitled++}`; // untitled rows cannot be grouped
+    else key += `\u0000${(row.document_version ?? "").trim().toLowerCase()}`;
     const existing = index.get(key);
     if (existing === undefined) {
       index.set(key, groups.length);

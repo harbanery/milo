@@ -28,35 +28,13 @@ func GetKBVersion(ctx context.Context, rdb *redis.Client) string {
 	return version
 }
 
-// BumpKBVersion increments kb_version after new knowledge becomes active and
-// drops every cached answer, so the next question is answered from the fresh
-// knowledge base (cache lama digugurkan, DROID.md §2B).
+// BumpKBVersion increments kb_version after new knowledge becomes active
+// (DROID.md §2B: cache lama digugurkan). docs/my_concern_answer.md
+// Langkah 5: the bump is O(1) INCR only — every cache key already embeds
+// the version (chatbot:ans:v<kb>:...), so the old entries become
+// unreachable the moment the counter moves; no SCAN+DEL sweep is needed
+// and the per-ingest-job cost stops growing with the number of cached
+// answers. The old entries expire on their own TTL.
 func BumpKBVersion(ctx context.Context, rdb *redis.Client) (int64, error) {
-	version, err := rdb.Incr(ctx, KBVersionKey).Result()
-	if err != nil {
-		return version, err
-	}
-	_ = deleteByPrefix(ctx, rdb, AnswerCachePrefix)
-	return version, nil
-}
-
-// deleteByPrefix removes every Redis key matching prefix* via SCAN (safe for
-// production, never KEYS).
-func deleteByPrefix(ctx context.Context, rdb *redis.Client, prefix string) error {
-	var cursor uint64
-	for {
-		keys, next, err := rdb.Scan(ctx, cursor, prefix+"*", 500).Result()
-		if err != nil {
-			return err
-		}
-		if len(keys) > 0 {
-			if err := rdb.Del(ctx, keys...).Err(); err != nil {
-				return err
-			}
-		}
-		cursor = next
-		if cursor == 0 {
-			return nil
-		}
-	}
+	return rdb.Incr(ctx, KBVersionKey).Result()
 }

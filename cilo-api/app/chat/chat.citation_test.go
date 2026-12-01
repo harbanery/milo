@@ -682,22 +682,45 @@ func TestFinalizeAnswerCitationsTakesOutUncitedCitations(t *testing.T) {
 	}
 }
 
-// DROID.md fix-list (sitasi takeout, sisi aman): an answer WITHOUT any [n]
-// marker keeps the full selected citation list — the model summarized the
-// context without numbering, and the multi-source citation rule still
-// applies (takeout only removes citations the response explicitly skipped).
-func TestFinalizeAnswerCitationsKeepsAllWithoutMarkers(t *testing.T) {
+// docs/my_concern_sitasi.md Langkah 2 (celah 1): an answer WITHOUT any [n]
+// marker narrows to the strongest chip per DOCUMENT instead of shipping
+// every selected context chunk — two paragraphs of ONE document collapse
+// into the strongest one (the reply never attributed them), while a
+// genuinely multi-document context keeps ONE chip per document (doc §6
+// case 8: jawaban multi-dokumen tetap multi-dokumen).
+func TestFinalizeAnswerCitationsNarrowsToOnePerDocumentWithoutMarkers(t *testing.T) {
 	documentID := nextTestID()
-	chunks := []VectorResult{
+	sameDoc := []VectorResult{
 		chunkResult(documentID, 12, "Bab IV", "Pasal 8", "Klaim kesehatan wajib menyertakan kuitansi asli.", 0.82),
 		chunkResult(documentID, 15, "Bab V", "Pasal 2", "Cuti tahunan diberikan 12 hari.", 0.77),
 	}
 
-	text, citations, _ := finalizeAnswerCitations("Jawaban ringkas tanpa penanda nomor.", chunks, nil, false, 0.82, 50, "pertanyaan ringkas")
-	if len(citations) != 2 {
-		t.Fatalf("answer without markers must keep every selected citation, got %d", len(citations))
+	text, citations, _ := finalizeAnswerCitations("Jawaban ringkas tanpa penanda nomor.", sameDoc, nil, false, 0.82, 50, "pertanyaan ringkas")
+	if len(citations) != 1 {
+		t.Fatalf("marker-free answer over one document must ship one chip, got %d", len(citations))
+	}
+	if citations[0].PageNumber != 12 {
+		t.Fatalf("the strongest chip of the document must stay, got page %d", citations[0].PageNumber)
 	}
 	if strings.Contains(text, "[") {
 		t.Fatalf("answer without markers must not gain any, got %q", text)
+	}
+
+	// Two documents, no markers: one chip per document — both documents
+	// stay represented (multi-document answers are not collapsed).
+	otherDoc := nextTestID()
+	otherChunk := chunkResult(otherDoc, 30, "Bab I", "Pasal 1", "Izin sakit wajib surat dokter.", 0.79)
+	otherChunk.DocumentTitle = "SOP Izin Sakit"
+	multiDoc := append(append([]VectorResult{}, sameDoc...), otherChunk)
+	_, citations, _ = finalizeAnswerCitations("Jawaban ringkas tanpa penanda nomor.", multiDoc, nil, false, 0.82, 50, "pertanyaan ringkas")
+	if len(citations) != 2 {
+		t.Fatalf("marker-free answer over two documents must ship one chip per document, got %d", len(citations))
+	}
+	titles := map[string]bool{}
+	for _, citation := range citations {
+		titles[citation.DocumentTitle] = true
+	}
+	if len(titles) != 2 {
+		t.Fatalf("both documents must stay represented, got %+v", citations)
 	}
 }

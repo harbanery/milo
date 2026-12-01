@@ -22,6 +22,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -30,7 +31,19 @@ import (
 )
 
 const (
-	answerCacheTTL = 600 * time.Second
+	// answerCacheTTL is the L1 Redis answer-cache lifetime
+	// (docs/my_concern_answer.md Langkah 1): 30 menit — naik dari 10 menit
+	// karena kunci kini menyertakan kb_version (namespace invalidation
+	// menggugurkan entri saat pengetahuan berubah, jadi umur panjang tidak
+	// menyajikan pengetahuan basi) dan admission gate menolak jawaban
+	// yang belum layak di-share lintas pertanyaan.
+	answerCacheTTL = 30 * time.Minute
+	// cacheMinConfidence is the admission floor of the answer cache
+	// (docs/my_concern_answer.md Langkah 2): only answers whose FINAL
+	// confidence (rata-rata embedding + jawaban LLM-1) reaches 0.80 may
+	// serve other users — below it the answer regenerates per turn so the
+	// retry machinery (prompt history, adaptive retrieval) can improve it.
+	cacheMinConfidence = 0.80
 	// vectorSearchLimit fetches MORE candidates than the context needs
 	// (docs/score.md §3.6: 10–12, bukan 6) — selectRetrieval/contextChunkLimit
 	// does the trimming, so a bigger pool only raises the chance the right
@@ -150,6 +163,12 @@ const (
 // mengakses file" atau berhenti pada nama filenya saja; jawabannya adalah
 // narasi sumber + [[FLAG: sitasi]] (fileRequestIntent menjadi jaring
 // pengaman kode bila flag itu lupa ditulis).
+// docs/my_concern_sitasi.md Langkah 6 (aturan sitasi di prompt): setiap
+// klaim faktual dari konteks dokumen wajib membawa nomor [n]-nya, nomor
+// sumber yang tidak ada di konteks dilarang, konteks berlabel [konteks
+// tambahan] tidak boleh disitasi (bahan bacaan saja), dan bila konteks
+// memuat beberapa versi dokumen yang sama hanya versi TERBARU yang boleh
+// disitasi.
 const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persis seperti ini: " +
 	"[[FLAG: yes]] bila kamu BERHASIL menjawab pertanyaan dari konteks/gambar yang diberikan, " +
 	"atau [[FLAG: no]] bila informasi yang diminta benar-benar TIDAK terdapat dalam konteks dan di luar guardrail sehingga kamu tidak dapat menjawabnya. " +
@@ -179,7 +198,10 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"Sebutkan pula halaman dan babnya bila label sumber mencantumkannya, dengan urutan yang sama seperti labelnya — halaman dulu, lalu bab, lalu pasal " +
 	"(mis. \"Menurut SOP Cuti Karyawan 2026 - v2 - 2026-01-15, Hal. 5 Bab II Pasal 7 ayat (1) huruf a, ...\") " +
 	"supaya sebutan lokasinya selalu SAMA dengan lokasi sitasi yang menyertai jawabanmu. " +
-	"Jangan pernah menyebut nomor chunk atau istilah teknis internal pada jawabanmu; bila label sumber hanya mencantumkan pasal tanpa ayat, periksa ISI konteksnya lalu sebutkan ayat (beserta hurufnya) yang mendukung jawabanmu (mis. \"Pasal 2 ayat (1)\"). "
+	"Jangan pernah menyebut nomor chunk atau istilah teknis internal pada jawabanmu; bila label sumber hanya mencantumkan pasal tanpa ayat, periksa ISI konteksnya lalu sebutkan ayat (beserta hurufnya) yang mendukung jawabanmu (mis. \"Pasal 2 ayat (1)\"). " +
+	"Setiap pernyataan faktual dari konteks dokumen HARUS membawa nomor sumber [n] pada bagian jawaban yang bersangkutan, dan jangan PERNAH menulis nomor sumber yang tidak ada pada konteks. " +
+	"Konteks berlabel [konteks tambahan] hanyalah bahan bacaan pendukung — JANGAN menyitasi atau menyebutnya sebagai sumber pada jawabanmu. " +
+	"Bila konteks memuat beberapa versi dokumen yang sama, gunakan dan sitasi HANYA versi TERBARU-nya. "
 
 // answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
 // [[FLAG: ask]] marker.
@@ -461,6 +483,14 @@ type chatUseCase struct {
 	// Storage serves chat image uploads (DROID.md fix-list minio):
 	// Cloudinary when configured, MinIO as the S3-compatible fallback.
 	Storage *helper.Storage
+	// answerGroup collapses CONCURRENT identical cache misses into one
+	// generation (docs/my_concern_answer.md Langkah 4, golang.org/x/sync/
+	// singleflight): the L1 key is shared across conversations for
+	// self-contained questions, so a burst of the same question (shift
+	// start, broadcast) would otherwise fan out into N identical Gemini
+	// calls. Each waiting caller still persists its own conversation's
+	// messages and citations.
+	answerGroup singleflight.Group
 }
 
 // NewChatUseCase wires the chat flow. Threshold/timeout/page_size come from
@@ -893,6 +923,30 @@ func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string
 		data := citationToData(citation)
 		enrichCitationFromDocument(&data, citation.ChunkID, documentRefs)
 		citations = append(citations, data)
+	}
+	// docs/my_concern_sitasi.md Langkah 3 (celah 3): replay permintaan
+	// berkas hanya mengirim DOKUMEN YANG DIBAHAS pesan sebelumnya —
+	// baris sitasi yang di-replay dipersempit mengikuti penanda [n] pada
+	// teks pesan BOT pemilik sitasi itu (CitationSourceMessage +
+	// resolveReferencedCitations), bukan SEMUA baris yang tersimpan
+	// (celah 1/2 pernah membekukan lebih banyak). Teks tanpa penanda
+	// jatuh ke fallback top-1 per dokumen. Gagal memuat pesan sumbernya
+	// hanya mendegradasi ke perilaku lama (warning terstruktur).
+	if len(citations) > 1 {
+		if sourceMessage, err := u.Repo.CitationSourceMessage(conversation.ID); err != nil {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal memuat pesan sumber sitasi, replay memakai seluruh baris tersimpan",
+				"error":   err.Error(),
+			})).Warn("")
+		} else if sourceMessage != nil {
+			total := len(citations)
+			citations = resolveReferencedCitations(sourceMessage.Text, citations)
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"action": "RESOLVE CITATIONS",
+				"total":  total,
+				"kept":   len(citations),
+			})).Info("")
+		}
 	}
 	// DROID.md fix-list terbaru (!IMPORTANT: location gabungan): baris
 	// sitasi yang satu dokumennya digabung menjadi SATU chip — location
@@ -1502,12 +1556,17 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 			answer = u.buildErrorFallbackFor(err, conversation.CategoryID, sessionID, module)
 		}
 	} else {
-		// DROID.md Â§2A: kunci cache = hash pertanyaan + versi pengetahuan
-		// (kb_version). Versi naik setiap dokumen AKTIF (worker ingest) atau
-		// mutasi FAQ, sehingga cache lama otomatis tidak terbaca lagi.
-		// docs/score.md §3.5: hash memakai query embedding yang diperkaya
-		// riwayat — jawaban follow-up tidak tertukar antar konteks.
-		cacheKey := helper.AnswerCachePrefix + "v" + helper.GetKBVersion(c.Context(), u.Redis) + ":" + helper.Sha256Hex(strings.ToLower(embedQuery))
+		// DROID.md Â§2A + docs/my_concern_answer.md Langkah 1: kunci cache =
+		// PERTANYAAN ternormalisasi + versi pengetahuan (kb_version). Versi
+		// naik setiap dokumen AKTIF (worker ingest) atau mutasi FAQ, sehingga
+		// cache lama otomatis tidak terbaca lagi (invalidasi namespace —
+		// BumpKBVersion cukup INCR, tanpa SCAN). Pertanyaan yang berdiri
+		// sendiri (helper.IsSelfContained) memakai hash pertanyaan sehingga
+		// pertanyaan yang sama dari percakapan mana pun berbagi satu entri;
+		// pertanyaan yang bergantung konteks ("kalau yang itu?") tetap
+		// memakai hash query embedding yang diperkaya riwayat — jawaban
+		// follow-up tidak tertukar antar konteks (docs/score.md Â§3.5).
+		cacheKey := answerCacheKey(message, embedQuery, helper.GetKBVersion(c.Context(), u.Redis))
 		// DROID.md fix-list terbaru (!IMPORTANT sitasi antar conversation:
 		// "untuk sitasinya ada yang masih kesimpan dari chat sebelumnya dan
 		// beda conversation ... saat buat conversation baru & topic yang
@@ -1527,24 +1586,52 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 			answer, hit = u.readAnswerCache(c.Context(), cacheKey, sessionID, module)
 		}
 		if !hit {
-			if cacheEligible {
-				if proven := u.lookupProvenAnswer(message, sessionID, module); proven != nil {
-					answer = *proven
-					replayed = true
-					u.writeAnswerCache(context.Background(), cacheKey, *proven, sessionID, module)
+			// docs/my_concern_answer.md Langkah 2/4: penyelesaian satu
+			// cache-miss terpusat di sini — replay proven bila layak,
+			// generate bila tidak, admission gate sebelum write, lalu
+			// singleflight di kunci yang sama supaya permintaan BERSAMAAN
+			// yang identik (pertanyaan sama dari beberapa user sekaligus)
+			// hanya menjalankan SATU generate; setiap pemanggil tetap
+			// menyimpan pesan & sitasi percakapannya sendiri.
+			resolveAnswer := func() (cachedAnswer, bool) {
+				if cacheEligible {
+					if proven := u.lookupProvenAnswer(message, sessionID, module); proven != nil {
+						u.writeAnswerCache(context.Background(), cacheKey, *proven, sessionID, module)
+						return *proven, true
+					}
 				}
-			}
-			if !replayed {
-				answer, err = u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.ID, conversation.CategoryID, nil)
-				if err != nil {
+				generated, genErr := u.generateAnswer(c.Context(), sessionID, module, settings, message, embedQuery, conversation.ID, conversation.CategoryID, nil)
+				if genErr != nil {
 					// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak
 					// lagi memutus request — chat menjawab dengan fallback
 					// error saja; fallback error TIDAK di-cache.
-					u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, err))).Error("")
-					answer = u.buildErrorFallbackFor(err, conversation.CategoryID, sessionID, module)
-				} else if cacheEligible && cacheableAnswer(answer) {
-					u.writeAnswerCache(context.Background(), cacheKey, answer, sessionID, module)
+					u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusBadGateway, genErr))).Error("")
+					return u.buildErrorFallbackFor(genErr, conversation.CategoryID, sessionID, module), false
 				}
+				if admissible, reason := cacheableAnswer(generated); !admissible {
+					// docs/my_concern_answer.md Langkah 2 (log ADMISSION):
+					// alasan terstruktur kenapa jawaban ini tidak masuk
+					// cache — pemantauan hit-rate vs kualitas.
+					u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+						"action":   "ADMISSION",
+						"accepted": false,
+						"reason":   reason,
+					})).Info("")
+				} else if cacheEligible {
+					u.writeAnswerCache(context.Background(), cacheKey, generated, sessionID, module)
+				}
+				return generated, false
+			}
+			if cacheEligible {
+				result, _, _ := u.answerGroup.Do(cacheKey, func() (interface{}, error) {
+					computed, wasReplayed := resolveAnswer()
+					return answerResult{answer: computed, replayed: wasReplayed}, nil
+				})
+				if resolved, ok := result.(answerResult); ok {
+					answer, replayed = resolved.answer, resolved.replayed
+				}
+			} else {
+				answer, replayed = resolveAnswer()
 			}
 		} else {
 			// DROID.md source enum: a cached reply is always tagged CACHE.
@@ -2228,6 +2315,13 @@ func ensureNonAnchorChunks(selected, gated []VectorResult, anchor *int64, thresh
 		if _, ok := present[candidate.ID]; ok {
 			continue
 		}
+		// docs/my_concern_sitasi.md Langkah 1 (celah 2): chunk non-anchor
+		// yang disuntikkan ke konteks adalah BAHAN BACAAN, bukan sumber
+		// yang boleh disitasi — flag ContextOnly membuat buildPrompt
+		// menampilkannya tanpa nomor ([konteks tambahan]) dan
+		// buildCitations tidak pernah mengubahnya menjadi chip sitasi,
+		// sehingga dokumen yang tidak dibahas tidak ikut terkirim.
+		candidate.ContextOnly = true
 		if len(selected) < contextChunkLimit {
 			selected = append(selected, candidate)
 			continue
@@ -2246,6 +2340,116 @@ func ensureNonAnchorChunks(selected, gated []VectorResult, anchor *int64, thresh
 		}
 	}
 	return selected
+}
+
+// versionKey is the comparable form of a document version label
+// (docs/my_concern_sitasi.md Langkah 5): its numeric components in order.
+// "v1" → (1), "v1.2" → (1,2), "v1.10" → (1,10) — correctly GREATER than
+// "v1.9" (numeric, not lexicographic), "2019" → (2019), "2026-01" →
+// (2026,1), "v2 - 2026-01-15" → (2,2026,1,15). A label with no numeric
+// component ("final", "revisi") is NOT comparable — the caller falls back
+// to the document id (a later ingested document has a later id, a
+// created_at proxy that needs no schema change).
+type versionKey [4]int
+
+// versionNumberRegex splits a version label into its numeric runs.
+var versionNumberRegex = regexp.MustCompile(`[^0-9]+`)
+
+// parseVersionKey parses a document version label into its comparable
+// numeric components; ok=false when the label carries no number at all.
+func parseVersionKey(version string) (versionKey, bool) {
+	components := []string{}
+	for _, part := range versionNumberRegex.Split(strings.TrimSpace(version), -1) {
+		if part == "" {
+			continue
+		}
+		if len(part) > 9 { // not a sane version component — refuse to compare
+			return versionKey{}, false
+		}
+		components = append(components, part)
+	}
+	if len(components) == 0 || len(components) > len(versionKey{}) {
+		return versionKey{}, false
+	}
+	var key versionKey
+	for index, component := range components {
+		value, err := strconv.Atoi(component)
+		if err != nil {
+			return versionKey{}, false
+		}
+		key[index] = value
+	}
+	return key, true
+}
+
+// compareVersionKeys orders two version keys lexicographically by their
+// numeric components ("v1.10" (1,10) > "v1.9" (1,9); "v1" < "v1.2").
+// Positive when a is newer, negative when older, 0 when equal.
+func compareVersionKeys(a versionKey, b versionKey) int {
+	for index := range a {
+		if a[index] != b[index] {
+			if a[index] > b[index] {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
+}
+
+// versionGreaterThan reports whether version `a` of document idA is NEWER
+// than version `b` of document idB. Numeric components compare
+// component-wise ("v1.10" > "v1.9"); an equal or non-comparable pair falls
+// back to the document id (later id = later ingested = newer). A
+// comparable label always beats a non-comparable one ("2026" vs "final").
+func versionGreaterThan(a string, idA int64, b string, idB int64) bool {
+	keyA, okA := parseVersionKey(a)
+	keyB, okB := parseVersionKey(b)
+	if okA && okB {
+		if order := compareVersionKeys(keyA, keyB); order != 0 {
+			return order > 0
+		}
+		return idA > idB
+	}
+	if okA != okB {
+		return okA
+	}
+	return idA > idB
+}
+
+// preferLatestVersions keeps, per normalized document title, only the
+// chunks of the NEWEST version (docs/my_concern_sitasi.md Langkah 5 —
+// kasus "versi lama menang"): retrieval used to race v1 against v2 of the
+// same title and an old-version chunk could outscore the new one purely
+// on embedding noise, so the answer cited (or merged) the superseded
+// text. Untitled rows are never grouped (each is its own document); the
+// first occurrence keeps its slot, so the surviving order stays stable.
+// The dropped chunks return as the superseded pool — the caller re-adds
+// them ONLY when the latest-version selection finds nothing at all (the
+// asked passage may genuinely exist only in the old version; see
+// generateAnswer/generateImageAnswer).
+func preferLatestVersions(chunks []VectorResult) (latest []VectorResult, superseded []VectorResult) {
+	slot := map[string]int{} // normalized title -> index within latest
+	for _, chunk := range chunks {
+		title := strings.ToLower(strings.TrimSpace(chunk.DocumentTitle))
+		if title == "" {
+			latest = append(latest, chunk)
+			continue
+		}
+		index, seen := slot[title]
+		if !seen {
+			slot[title] = len(latest)
+			latest = append(latest, chunk)
+			continue
+		}
+		if versionGreaterThan(chunk.DocumentVersion, chunk.DocumentID, latest[index].DocumentVersion, latest[index].DocumentID) {
+			superseded = append(superseded, latest[index])
+			latest[index] = chunk
+		} else {
+			superseded = append(superseded, chunk)
+		}
+	}
+	return latest, superseded
 }
 
 // groupChunksByPasal places chunks of one document sharing a pasal
@@ -2815,9 +3019,38 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// top vector hit is generic but off-topic.
 	chunks = u.rerankCandidates(ctx, searchMessage, chunks, sessionID, module)
 
+	// docs/my_concern_sitasi.md Langkah 5 (kasus "versi lama menang"):
+	// per judul, hanya chunk VERSI TERBARU yang boleh memasuki seleksi —
+	// chunk v1 yang kebetulan lebih mirip embedding-nya tidak lagi
+	// mengalahkan v2. Chunk versi lama disimpan sebagai fallbackPool; bila
+	// seleksi versi terbaru TIDAK menemukan apa pun (pasal yang ditanya
+	// hanya ada di v1), seleksi diulang dengan pool lama supaya pertanyaan
+	// tetap terjawab dari versi lamanya. keywordChunkMatch di bawah tetap
+	// memindai `chunks` utuh (kandidat + versi lama).
+	latestChunks, supersededChunks := preferLatestVersions(chunks)
+	if len(supersededChunks) > 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"action":     "PREFER LATEST VERSIONS",
+			"candidates": len(chunks),
+			"kept":       len(latestChunks),
+			"dropped":    len(supersededChunks),
+		})).Info("")
+	}
+
 	// DROID.md fix-list (multi-source citations): every FAQ and document
 	// chunk above the threshold is cited together; see selectRetrieval.
-	matchedChunks, matchedFaqs := selectRetrieval(chunks, faqs, threshold)
+	matchedChunks, matchedFaqs := selectRetrieval(latestChunks, faqs, threshold)
+	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 && len(supersededChunks) > 0 {
+		matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
+		if len(matchedChunks) > 0 || len(matchedFaqs) > 0 {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"action":  "SUPERSEDED CITATION",
+				"reason":  "seleksi versi terbaru kosong, versi lama dipakai",
+				"dropped": len(supersededChunks),
+				"matched": len(matchedChunks),
+			})).Info("")
+		}
+	}
 
 	// DROID.md fix-list terbaru ("prioritas dari jawaban rag yaitu faq
 	// statusnya aktif, baru jawaban dari sitasi dokumen (faq itu source
@@ -3129,6 +3362,10 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// history title = kategori yang sedang dibahas) — also the anchor
 		// that filters cross-category FAQ citations.
 		CategoryID: discussedCategory,
+		// docs/my_concern_answer.md Langkah 2: jawaban ditopang FAQ AKTIF
+		// (tanpa sitasi dokumen by design) tetap layak masuk cache —
+		// pertanyaan FAQ adalah yang paling sering diulang.
+		FaqBacked: bestActiveFaq(matchedFaqs) != nil,
 		// Contact card of a contact-seeking or criticizing question
 		// (DROID.md fix-list + fix-list terbaru flag kritik).
 		ContactCard: contactCard,
@@ -3237,7 +3474,31 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 			// docs/score.md §3.4: the optional LLM-1 reranker applies to the
 			// image path's accompanying text too.
 			chunks = u.rerankCandidates(ctx, searchMessage, chunks, sessionID, module)
-			matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
+			// docs/my_concern_sitasi.md Langkah 5: same version preference
+			// as the text path — only the newest version per title selects,
+			// the superseded pool returns when the latest-version selection
+			// is empty (keywordChunkMatch below still scans the full pool).
+			latestChunks, supersededChunks := preferLatestVersions(chunks)
+			if len(supersededChunks) > 0 {
+				u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+					"action":     "PREFER LATEST VERSIONS",
+					"candidates": len(chunks),
+					"kept":       len(latestChunks),
+					"dropped":    len(supersededChunks),
+				})).Info("")
+			}
+			matchedChunks, matchedFaqs = selectRetrieval(latestChunks, faqs, threshold)
+			if len(matchedChunks) == 0 && len(matchedFaqs) == 0 && len(supersededChunks) > 0 {
+				matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
+				if len(matchedChunks) > 0 || len(matchedFaqs) > 0 {
+					u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+						"action":  "SUPERSEDED CITATION",
+						"reason":  "seleksi versi terbaru kosong, versi lama dipakai",
+						"dropped": len(supersededChunks),
+						"matched": len(matchedChunks),
+					})).Info("")
+				}
+			}
 			// DROID.md fix-list (citation dokumen belum akurat): the
 			// keyword rescue applies to the image path too.
 			if len(matchedChunks) == 0 && len(matchedFaqs) == 0 {
@@ -3454,6 +3715,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		// history title = kategori yang sedang dibahas) — also the anchor
 		// that filters cross-category FAQ citations.
 		CategoryID: discussedCategory,
+		// docs/my_concern_answer.md Langkah 2: sama seperti jalur teks —
+		// jawaban yang ditopang FAQ AKTIF tetap layak masuk cache.
+		FaqBacked: bestActiveFaq(matchedFaqs) != nil,
 		// Contact card of a contact-seeking question (DROID.md fix-list).
 		ContactCard: contactCard,
 		// Token usage of this multimodal LLM-1 call (DROID.md chat flow
@@ -3684,16 +3948,76 @@ func answerCacheEligible(message string) bool {
 	return !fileRequestIntent(message)
 }
 
+// answerCacheKey builds the Redis key of a text turn's L1 answer cache
+// entry (docs/my_concern_answer.md Langkah 1): a SELF-CONTAINED question
+// hashes its NORMALIZED text (helper.NormalizeQuestion) so the same
+// question from ANY conversation — same user later, or another employee —
+// shares one entry ("pertanyaan yang sama dijawab dari cache"); the
+// history-enriched embedding query no longer pollutes the identity. A
+// context-DEPENDENT question ("kalau yang itu bagaimana?",
+// helper.IsSelfContained == false) keeps the embedQuery-based key: its
+// answer legitimately differs per conversation, so only the same context
+// may replay it. Both shapes embed the knowledge-base version, so a
+// BumpKBVersion rename-spaces every entry away at once.
+func answerCacheKey(message string, embedQuery string, kbVersion string) string {
+	if normalized := helper.NormalizeQuestion(message); normalized != "" && helper.IsSelfContained(message) {
+		return helper.AnswerCachePrefix + "v" + kbVersion + ":q:" + helper.Sha256Hex(normalized)
+	}
+	return helper.AnswerCachePrefix + "v" + kbVersion + ":" + helper.Sha256Hex(strings.ToLower(embedQuery))
+}
+
+// answerResult is the singleflight payload of a cache-miss turn
+// (docs/my_concern_answer.md Langkah 4): the computed answer plus whether
+// it was a PROVEN replay (no tokens) or a fresh generation — the waiting
+// callers of Do need both to bookkeep their own BOT message the same way
+// the caller that actually ran the resolution does.
+type answerResult struct {
+	answer   cachedAnswer
+	replayed bool
+}
+
 // cacheableAnswer reports whether a GENERATED answer may enter the global
-// Redis answer cache (docs/my_concern.md §3.10: "cache jawaban menyimpan
-// hasil yang belum tentu lengkap" — jawaban parsial/penolakan/klarifikasi
-// dari satu percakapan tidak boleh diputar ke percakapan lain karena akan
-// mengulangi masalah yang sama dan tampak seperti "bot tidak bisa
-// menjawab"). Only fully ANSWERED, non-clarification turns are cached; a
-// refusal or ask turn always regenerates fresh so the retry machinery
-// (prompt history, adaptive retrieval) can improve it.
-func cacheableAnswer(answer cachedAnswer) bool {
-	return answer.Answered && !answer.IsAsk
+// Redis answer cache, plus the refusal reason for the ADMISSION log
+// (docs/my_concern_answer.md Langkah 2). Beyond the original rule
+// (docs/my_concern.md §3.10: "cache jawaban menyimpan hasil yang belum
+// tentu lengkap" — jawaban parsial/penolakan/klarifikasi dari satu
+// percakapan tidak boleh diputar ke percakapan lain), the gate now admits
+// only answers that are PROVEN enough to serve another user verbatim:
+//
+//   - fully ANSWERED, non-clarification turns (the original rule — a
+//     refusal or ask turn always regenerates so the retry machinery can
+//     improve it);
+//   - source RAG (fallback templates and error fallbacks are deterministic
+//     and already cheap — they must not occupy cache space);
+//   - final confidence >= cacheMinConfidence (a low-confidence answer
+//     regenerates instead of being replayed verbatim elsewhere);
+//   - actual source backing: at least one document citation, or an
+//     AKTIF-FAQ-backed turn (FaqBacked — FAQ answers ship without document
+//     citations BY DESIGN and are exactly the repeated questions the cache
+//     exists for);
+//   - no contact card (a contact turn is user/category-specific — its
+//     trailing contact paragraph would replay for users it was never
+//     addressed to).
+func cacheableAnswer(answer cachedAnswer) (bool, string) {
+	if !answer.Answered {
+		return false, "not-answered"
+	}
+	if answer.IsAsk {
+		return false, "clarification"
+	}
+	if answer.Source != entity.SourceRAG {
+		return false, "not-rag"
+	}
+	if answer.Confidence+scoreEpsilon < cacheMinConfidence {
+		return false, "low-confidence"
+	}
+	if len(answer.Citations) == 0 && !answer.FaqBacked {
+		return false, "no-source-backing"
+	}
+	if answer.ContactCard != nil {
+		return false, "contact-card"
+	}
+	return true, ""
 }
 
 // appendContactSupport appends the contact bubble to a live reply and the
@@ -5109,6 +5433,21 @@ func joinCitationSnippets(rows []CitationData) string {
 	return strings.Join(parts, " … ")
 }
 
+// citationDocumentKey is the same-document grouping key of
+// mergeCitationsByDocument and topOnePerDocument: normalized title joined
+// with the document VERSION (docs/my_concern_sitasi.md Langkah 4 — kasus
+// versi): two versions of one title are DIFFERENT chips, never one mixed
+// chip — a v1 chip and a v2 chip each keep their own version label so the
+// user can tell which version the answer read. Empty for untitled rows
+// (call sites give those a per-row sentinel key instead).
+func citationDocumentKey(citation CitationData) string {
+	title := strings.ToLower(strings.TrimSpace(citation.DocumentTitle))
+	if title == "" {
+		return ""
+	}
+	return title + "\x00" + strings.ToLower(strings.TrimSpace(citation.DocumentVersion))
+}
+
 // mergeCitationsByDocument folds the same-document chips of a file-request
 // reply into ONE chip per document (DROID.md fix-list terbaru !IMPORTANT:
 // "takeout halaman (page_number), bab, pasal, ayat beserta huruf &
@@ -5125,7 +5464,10 @@ func joinCitationSnippets(rows []CitationData) string {
 // position remap the marker renumbering of a merged reply needs. Only the
 // deterministic file-request paths may merge: a normal RAG answer's [n]
 // markers map to the per-paragraph chips (renumberCitationMarkers), so
-// those keep their one-chip-per-paragraph split.
+// those keep their one-chip-per-paragraph split. The grouping key is
+// title + version (citationDocumentKey, docs/my_concern_sitasi.md Langkah
+// 4): two ACTIVE versions of one title stay two separate chips instead of
+// blending into one whose location mixes both versions' pages.
 func mergeCitationsByDocument(citations []CitationData) ([]CitationData, map[int]int) {
 	remap := map[int]int{}
 	if len(citations) < 2 {
@@ -5150,7 +5492,7 @@ func mergeCitationsByDocument(citations []CitationData) ([]CitationData, map[int
 	ordinal := map[*mergedCitation]int{} // group -> display position - 1
 	untitled := 0
 	for _, citation := range citations {
-		key := strings.ToLower(strings.TrimSpace(citation.DocumentTitle))
+		key := citationDocumentKey(citation)
 		if key == "" {
 			// Untitled chips cannot be grouped — keep them verbatim.
 			key = "\x00" + strconv.Itoa(untitled)
@@ -5215,7 +5557,7 @@ func mergeCitationsByDocument(citations []CitationData) ([]CitationData, map[int
 	// display position — remap every old row to its group's chip.
 	untitled = 0
 	for position, citation := range citations {
-		key := strings.ToLower(strings.TrimSpace(citation.DocumentTitle))
+		key := citationDocumentKey(citation)
 		if key == "" {
 			key = "\x00" + strconv.Itoa(untitled)
 			untitled++
@@ -5250,11 +5592,32 @@ func mergeFileRequestCitations(text string, citations []CitationData) (string, [
 // (citation.Location, fix-list terbaru !IMPORTANT), falling back to the
 // bab/pasal pair with the page number as last resort.
 func fileCitationNarrative(citations []CitationData) string {
+	// docs/my_concern_sitasi.md Langkah 4 (kasus versi): bila daftar sitasi
+	// memuat lebih dari satu versi dokumen yang sama, tiap sebutan judulnya
+	// MENYERTAI VERSINYA ("Menurut SOP Cuti Karyawan, v2 (2026), ...") —
+	// tanpanya pengguna tidak bisa membedakan chip v1 dan v2 yang sama-sama
+	// terkirim.
+	versionCounts := map[string]map[string]bool{}
+	for _, citation := range citations {
+		title := strings.ToLower(strings.TrimSpace(citation.DocumentTitle))
+		if title == "" {
+			continue
+		}
+		if versionCounts[title] == nil {
+			versionCounts[title] = map[string]bool{}
+		}
+		versionCounts[title][strings.ToLower(strings.TrimSpace(citation.DocumentVersion))] = true
+	}
 	parts := make([]string, 0, len(citations))
 	for _, citation := range citations {
 		title := stripNarrativeFileExtensions(strings.TrimSpace(citation.DocumentTitle))
 		if title == "" {
 			continue
+		}
+		if titleKey := strings.ToLower(title); len(versionCounts[titleKey]) > 1 {
+			if version := strings.TrimSpace(citation.DocumentVersion); version != "" {
+				title = fmt.Sprintf("%s, %s", title, version)
+			}
 		}
 		var location []string
 		if citation.Location != "" {
@@ -5475,7 +5838,6 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 	}
 	sourceIndex := 0
 	for _, chunk := range chunks {
-		sourceIndex++
 		// DROID.md fix-list ("nama file/dokumen harus lengkap"): tiap sumber
 		// membawa nama file tersimpan lengkapnya sehingga LLM-1 bisa
 		// menyebutnya naratif ("Menurut <nama file>, ...") saat sitasi
@@ -5502,6 +5864,17 @@ func buildPrompt(message string, chunks []VectorResult, faqs []FaqVectorResult, 
 		if chunk.Pasal != "" {
 			location += ", " + chunk.Pasal
 		}
+		// docs/my_concern_sitasi.md Langkah 1 (celah 2): chunk konteks
+		// tambahan TIDAK diberi nomor — nomor [n] hanya milik sumber yang
+		// boleh disitasi, sehingga LLM-1 tidak pernah bisa menyitasi
+		// dokumen yang cuma menumpang di konteks. buildCitations menghitung
+		// nomor dengan aturan yang sama (melompati ContextOnly), jadi
+		// penomoran prompt dan sourceMap tetap sejajar.
+		if chunk.ContextOnly {
+			fmt.Fprintf(&builder, "[konteks tambahan] %s (%s)\n%s\n\n", sourceName, location, chunk.Content)
+			continue
+		}
+		sourceIndex++
 		fmt.Fprintf(&builder, "[%d] %s (%s)\n%s\n\n", sourceIndex, sourceName, location, chunk.Content)
 	}
 	for _, faq := range reviewFaqs {
@@ -5653,6 +6026,17 @@ func buildCitations(chunks []VectorResult, anchorCategory *int64, query string, 
 	position := map[paragraphKey]int{} // paragraph -> 1-based citation index
 	sourceMap := map[int]int{}
 	for _, chunk := range chunks {
+		// docs/my_concern_sitasi.md Langkah 1 (celah 2): chunk ContextOnly
+		// tidak pernah menjadi sitasi — tidak diberi nomor sumber sama
+		// sekali (bukan sourceMap[n]=0 yang tetap memakan nomor, karena
+		// buildPrompt juga melompatinya saat menghitung [n]) sehingga
+		// penomoran prompt dan sourceMap tetap identik. Markernya pun tidak
+		// pernah tervalidasi (sourceMap tidak punya entri untuk sumber itu)
+		// dan renumberCitationMarkers membuangnya bila LLM-1 mengarang
+		// nomornya.
+		if chunk.ContextOnly {
+			continue
+		}
 		if anchorCategory != nil && chunk.CategoryID != nil && *chunk.CategoryID != *anchorCategory {
 			sourceMap[len(sourceMap)+1] = 0
 			continue
@@ -5919,6 +6303,106 @@ func stripCitationMarkers(text string, maxSource int) string {
 	})
 }
 
+// topOnePerDocument narrows a citation list to its strongest chip per
+// DOCUMENT (docs/my_concern_sitasi.md Langkah 2 — celah 1): used as the
+// fallback when the answer carries NO [n] marker at all, so a
+// marker-free reply no longer ships every context chunk as a citation
+// (dokumen yang tidak dibahas ikut terkirim). The strongest chip is the
+// highest Score; stored/replayed rows carry no score (all 0), in which
+// case the EARLIEST position of the document wins — deterministic either
+// way. Genuinely multi-document lists stay multi-document: one chip per
+// document, never one chip for the whole reply (doc §6 case 8).
+func topOnePerDocument(citations []CitationData) []CitationData {
+	if len(citations) <= 1 {
+		return citations
+	}
+	kept := make([]CitationData, 0, len(citations))
+	best := map[string]int{} // citationDocumentKey -> index in kept
+	for _, citation := range citations {
+		key := citationDocumentKey(citation)
+		if key == "" { // untitled rows are never grouped
+			kept = append(kept, citation)
+			continue
+		}
+		if index, seen := best[key]; seen {
+			if citation.Score > kept[index].Score {
+				kept[index] = citation
+			}
+			continue
+		}
+		best[key] = len(kept)
+		kept = append(kept, citation)
+	}
+	return kept
+}
+
+// resolveReferencedCitations narrows the STORED citation rows of a
+// previous BOT message to the documents its own [n] markers actually
+// reference (docs/my_concern_sitasi.md Langkah 3 — celah 3): a follow-up
+// file request ("kirim file-nya") must replay the documents the previous
+// answer DISCUSSED, not every row frozen on the message (celah 1/2 could
+// freeze more than the reply truly cited). The stored text's markers
+// number the MERGED chip positions (every citation-bearing path
+// renumbers its text through mergeCitationsByDocument before persisting
+// pre-merge rows), so the rows are first regrouped into chips; the
+// markers select the chips, and every ROW of a selected chip stays (the
+// re-merge then rebuilds the same combined location — "Hal. 5 dan 6"
+// must not degrade to "Hal. 5"). A marker-free stored text falls back to
+// the strongest chip per document; untitled rows are never dropped. The
+// result is never empty for a non-empty input.
+func resolveReferencedCitations(text string, rows []CitationData) []CitationData {
+	if len(rows) <= 1 {
+		return rows
+	}
+	merged, remap := mergeCitationsByDocument(rows)
+	referenced := map[int]bool{} // merged chip positions (1-based)
+	if text != "" && strings.Contains(text, "[") {
+		normalized := normalizeSumberLabels(text)
+		citationMarkerRegex.ReplaceAllStringFunc(normalized, func(match string) string {
+			body := match
+			if body[0] == ' ' {
+				body = body[1:]
+			}
+			if numbers, ok := parseCitationNumbers(body[1:len(body)-1], len(merged)); ok {
+				for _, n := range numbers {
+					referenced[n] = true
+				}
+			}
+			return match
+		})
+	}
+	if len(referenced) == 0 {
+		// Marker-free stored text (e.g. the deterministic file-request
+		// narrative "Menurut X, ..."): keep the strongest chip per
+		// DOCUMENT (title — versi duplikat dirapatkan satu, skor chip
+		// tersimpan yang menang) — untitled chips ride along untouched.
+		best := map[string]int{} // normalized title -> best 0-based chip position
+		for position, chip := range merged {
+			title := strings.ToLower(strings.TrimSpace(chip.DocumentTitle))
+			if title == "" {
+				referenced[position+1] = true
+				continue
+			}
+			if current, seen := best[title]; !seen || chip.Score > merged[current].Score {
+				best[title] = position
+			}
+		}
+		for _, position := range best {
+			referenced[position+1] = true
+		}
+	}
+	kept := make([]CitationData, 0, len(rows))
+	for position, row := range rows {
+		if referenced[remap[position+1]] {
+			kept = append(kept, row)
+		}
+	}
+	if len(kept) == 0 {
+		return rows
+	}
+	return kept
+}
+
 // finalizeAnswerCitations applies the DROID.md citation-flag rules to a
 // yes-flagged LLM-1 answer and returns the display text, the citations,
 // and the discussed category (history-title anchor). Shared by the text
@@ -5957,28 +6441,46 @@ func finalizeAnswerCitations(text string, chunks []VectorResult, faqs []FaqVecto
 		// differ from what is discussed), the unreferenced citations are
 		// taken out and the markers renumbered: a reply citing only [1] of
 		// two citations ships ONE citation, and "[1, 3]" (second citation
-		// uncited) becomes "[1, 2]". A reply without any [n] marker keeps
-		// the full selected list (the model summarized the context without
-		// numbering — multi-source citations still apply).
-		if referenced := referencedCitationPositions(text, sourceMap, len(chunks)); len(referenced) > 0 && len(referenced) < len(citations) {
-			kept := make([]CitationData, 0, len(referenced))
-			remap := make(map[int]int, len(citations)) // old display position -> new
-			for index, citation := range citations {
-				if !referenced[index+1] {
-					continue
+		// uncited) becomes "[1, 2]".
+		//
+		// docs/my_concern_sitasi.md Langkah 2 (celah 1): narrowing now
+		// runs on EVERY marker-bearing reply (len(referenced) > 0) — the
+		// old `len(referenced) < len(citations)` guard also passed the
+		// "every citation referenced" case through unchanged, which was
+		// correct, but the no-marker case shipped the WHOLE selected
+		// context as citations: every context chunk (including material
+		// the model never attributed) became a chip, so documents the
+		// conversation never discussed rode along. A reply without any
+		// [n] marker now narrows to topOnePerDocument — one chip per
+		// document (strongest paragraph), keeping a genuinely
+		// multi-document answer multi-document (doc §6 case 8) while a
+		// single-document discussion stops dragging the other documents.
+		referenced := referencedCitationPositions(text, sourceMap, len(chunks))
+		if len(referenced) > 0 {
+			if len(referenced) < len(citations) {
+				kept := make([]CitationData, 0, len(referenced))
+				remap := make(map[int]int, len(citations)) // old display position -> new
+				for index, citation := range citations {
+					if !referenced[index+1] {
+						continue
+					}
+					remap[index+1] = len(kept) + 1
+					kept = append(kept, citation)
 				}
-				remap[index+1] = len(kept) + 1
-				kept = append(kept, citation)
-			}
-			narrowed := make(map[int]int, len(sourceMap))
-			for source, position := range sourceMap {
-				if renewed, ok := remap[position]; ok {
-					narrowed[source] = renewed
-				} else {
-					narrowed[source] = 0
+				narrowed := make(map[int]int, len(sourceMap))
+				for source, position := range sourceMap {
+					if renewed, ok := remap[position]; ok {
+						narrowed[source] = renewed
+					} else {
+						narrowed[source] = 0
+					}
 				}
+				return renumberCitationMarkers(text, narrowed, len(chunks)), kept, discussedCategory
 			}
-			return renumberCitationMarkers(text, narrowed, len(chunks)), kept, discussedCategory
+			return renumberCitationMarkers(text, sourceMap, len(chunks)), citations, discussedCategory
+		}
+		if narrowed := topOnePerDocument(citations); len(narrowed) < len(citations) {
+			return renumberCitationMarkers(text, sourceMap, len(chunks)), narrowed, discussedCategory
 		}
 		return renumberCitationMarkers(text, sourceMap, len(chunks)), citations, discussedCategory
 	}
@@ -6912,7 +7414,14 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 	// selection but never changes the scores — the preview keeps the
 	// retrieval order and only reports whether rerank is on, so a preview
 	// costs exactly one embedding call.
-	matchedChunks, matchedFaqs := selectRetrieval(chunks, faqs, threshold)
+	// docs/my_concern_sitasi.md Langkah 5: the preview mirrors the live
+	// version preference — newest version per title selects, the
+	// superseded pool only returns when that selection is empty.
+	latestChunks, supersededChunks := preferLatestVersions(chunks)
+	matchedChunks, matchedFaqs := selectRetrieval(latestChunks, faqs, threshold)
+	if len(matchedChunks) == 0 && len(matchedFaqs) == 0 && len(supersededChunks) > 0 {
+		matchedChunks, matchedFaqs = selectRetrieval(chunks, faqs, threshold)
+	}
 	selectedChunks := make(map[int64]bool, len(matchedChunks))
 	for _, chunk := range matchedChunks {
 		selectedChunks[chunk.ID] = true

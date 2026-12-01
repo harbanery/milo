@@ -3,6 +3,8 @@ package chat
 import (
 	"strings"
 	"testing"
+
+	"github.com/cilo-chatbot/cilo-api/entity"
 )
 
 // docs/my_concern.md §3.5/§4.2.5 (fix-list terbaru: "satu pertanyaan → satu
@@ -127,19 +129,63 @@ func TestBuildPromptRendersHistoryBlock(t *testing.T) {
 	}
 }
 
-// docs/my_concern.md §3.10: hanya jawaban terjawab non-klarifikasi yang
-// boleh masuk cache global — penolakan/ask tidak di-cache lagi.
+// docs/my_concern.md §3.10 + docs/my_concern_answer.md Langkah 2: hanya
+// jawaban terjawab non-klarifikasi bermutu yang boleh masuk cache global —
+// penolakan/ask tidak di-cache, dan kini juga jawaban non-RAG, rendah
+// confidence, tanpa dukungan sumber (sitasi/FAQ), atau ber-kartu kontak.
 func TestCacheableAnswer(t *testing.T) {
-	answered := cachedAnswer{Answered: true, IsAsk: false}
-	if !cacheableAnswer(answered) {
-		t.Error("jawaban terjawab biasa harus bisa di-cache")
+	admitted := cachedAnswer{
+		Answered:   true,
+		IsAsk:      false,
+		Source:     entity.SourceRAG,
+		Confidence: 0.9,
+		Citations:  []CitationData{{DocumentTitle: "SOP Cuti"}},
 	}
-	if cacheableAnswer(cachedAnswer{Answered: false, IsAsk: false}) {
+	if ok, reason := cacheableAnswer(admitted); !ok {
+		t.Errorf("jawaban terjawab bermutu harus bisa di-cache, reason %q", reason)
+	}
+	faqBacked := admitted
+	faqBacked.Citations = nil
+	faqBacked.FaqBacked = true
+	if ok, reason := cacheableAnswer(faqBacked); !ok {
+		t.Errorf("jawaban ber-basis FAQ AKTIF tetap layak di-cache, reason %q", reason)
+	}
+	if ok, _ := cacheableAnswer(cachedAnswer{Answered: false, IsAsk: false}); ok {
 		t.Error("penolakan tidak boleh di-cache (diputar ulang ke percakapan lain)")
 	}
-	if cacheableAnswer(cachedAnswer{Answered: true, IsAsk: true}) {
+	if ok, _ := cacheableAnswer(cachedAnswer{Answered: true, IsAsk: true}); ok {
 		t.Error("jawaban klarifikasi tidak boleh di-cache")
 	}
+	if ok, reason := cacheableAnswer(cachedAnswer{Answered: true, Source: entity.SourceCache, Confidence: 0.9, Citations: []CitationData{{}}}); ok {
+		t.Errorf("jawaban non-RAG tidak boleh di-cache, reason %q", reason)
+	}
+	low := admitted
+	low.Confidence = 0.5
+	if ok, reason := cacheableAnswer(low); ok {
+		t.Errorf("jawaban confidence rendah tidak boleh di-cache, reason %q", reason)
+	}
+	if lowReason := reasonOf(low); lowReason != "low-confidence" {
+		t.Errorf("alasan penolakan = %q, ingin low-confidence", lowReason)
+	}
+	unsupported := admitted
+	unsupported.Citations = nil
+	if ok, reason := cacheableAnswer(unsupported); ok {
+		t.Errorf("jawaban tanpa dukungan sumber tidak boleh di-cache, reason %q", reason)
+	}
+	withCard := admitted
+	withCard.ContactCard = &ContactCardData{CategoryName: "HC"}
+	if ok, reason := cacheableAnswer(withCard); ok {
+		t.Errorf("jawaban ber-kartu kontak tidak boleh di-cache, reason %q", reason)
+	}
+}
+
+// reasonOf is the test-side shortcut of the admission refusal reason.
+func reasonOf(answer cachedAnswer) string {
+	ok, reason := cacheableAnswer(answer)
+	if ok {
+		return ""
+	}
+	return reason
 }
 
 // docs/my_concern.md §4.4 aturan 4/5: deteksi balasan klarifikasi kalimat
