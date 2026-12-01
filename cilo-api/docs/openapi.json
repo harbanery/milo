@@ -1498,7 +1498,7 @@
             }
           },
           "400": {
-            "description": "Pesan kosong atau body tidak valid"
+            "description": "Pesan kosong atau body tidak valid; pesan pembawa payload serangan (XSS/injeksi model) juga ditolak 400 sebelum panggilan embedding — \"Pesan ditolak: terdeteksi payload serangan (XSS/injeksi model)\" (ditolak, bukan di-sanitize)"
           },
           "502": {
             "description": "Gagal membuat embedding pertanyaan"

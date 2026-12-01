@@ -217,6 +217,15 @@ func (s *Service) processFaqEmbed(ctx context.Context, job Job) error {
 		return nil // nothing to embed; semantic search just skips the row
 	}
 
+	// Attack payload gate (DROID.md fix-list terbaru: FAQ dari ingest worker
+	// pun "bukan di sanitize melainkan ditolak"): an XSS/prompt-injection
+	// payload in the admin-entered question/answer fails the embed job with
+	// a clear reason — the FAQ never reaches the embedding model nor the
+	// RAG context. Fixing it is the admin's job, not ours.
+	if helper.IsAttackPayload(text) {
+		return fmt.Errorf("faq rejected: XSS/model-attack payload in question/answer (kind=%s) — content is refused, not sanitized (DROID.md fix-list)", helper.AttackKind(text))
+	}
+
 	embedCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	// docs/score.md §3.1: FAQ adalah korpus TERSIMPAN — embed dengan
@@ -376,6 +385,19 @@ func (s *Service) ingestDocument(ctx context.Context, doc *entity.Document) erro
 	// passes through unchanged.
 	text = helper.ReflowText(text)
 	s.stepLog("INGEST WORKER - PROCESS JOB - INGEST", "response", fiber.Map{"document_id": doc.ID, "step": "extract", "chars": len(text)}).Debug("")
+
+	// 2c. Attack payload gate (DROID.md fix-list terbaru: "apabila mendapat
+	// baik dari dokumen & faq dari ingest worker ... yang bermaksud untuk
+	// serangan xss atapun serangan yang menyebabkan masalah untuk model
+	// tolong bukan di sanitize melainkan ditolak"): a document carrying an
+	// XSS/prompt-injection payload is REJECTED — the job fails with a clear
+	// reason instead of being cleaned and indexed. A sanitized attack would
+	// still sit in the knowledge base waiting for retrieval to quote it
+	// into an answer, so rejection is the only safe outcome. No chunk,
+	// embedding, or status change happens for this document.
+	if helper.IsAttackPayload(text) {
+		return fmt.Errorf("document rejected: XSS/model-attack payload in extracted text (kind=%s) — content is refused, not sanitized (DROID.md fix-list)", helper.AttackKind(text))
+	}
 
 	// 3. Chunk (~600 chars per docs/my_concern.md §3.2: a chunk never
 	// crosses a Pasal heading and its stored content never carries the

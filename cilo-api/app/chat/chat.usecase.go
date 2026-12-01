@@ -1270,6 +1270,21 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan pesan")
 	}
 
+	// DROID.md fix-list terbaru ("apabila mendapat ... prompt & request
+	// dari user yang bermaksud untuk serangan xss atapun serangan yang
+	// menyebabkan masalah untuk model tolong bukan di sanitize melainkan
+	// ditolak"): a message carrying an XSS/model-attack payload is
+	// REJECTED deterministically — the earliest gate after persistence, so
+	// it precedes shortcut/quick-chat/topic replies (an attack payload must
+	// never match a stored template anyway) and never reaches retrieval,
+	// LLM-1, or the answer cache. The payload is never echoed back; the
+	// reply is the fixed securityRefusalText without chips nor contact
+	// card, and the turn counts as unanswered exactly like the impolite
+	// guardrail. Runs for image turns too: the caption is user text.
+	if helper.IsAttackPayload(message) {
+		return u.replySecurityRefusal(c, sessionID, module, conversation, userMessage, helper.AttackKind(message))
+	}
+
 	// DROID.md flowchart step A.2: an exact active shortcut command ("/xxx")
 	// is answered instantly with the quick-chat template (bypasses cache and
 	// RAG) and increments usage_count. Shortcut commands are text-only.
@@ -4522,6 +4537,14 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 // card.
 const impoliteRefusalText = "Mohon maaf ya, Bpk/Ibu. 🙏 Saya hanya bisa membantu lewat bahasa yang sopan. Ada yang bisa saya bantu seputar kepegawaian?"
 
+// securityRefusalText is the fixed refusal for messages carrying an
+// attack payload (DROID.md fix-list terbaru: "apabila mendapat ... prompt
+// & request dari user yang bermaksud untuk serangan xss atapun serangan
+// yang menyebabkan masalah untuk model tolong bukan di sanitize melainkan
+// ditolak"): short, calm, never echoes the payload, and attaches no chips
+// nor contact card — the payload must not be repeated back to the screen.
+const securityRefusalText = "Mohon maaf, Bpk/Ibu. Pesan yang dikirim terdeteksi mengandung kode atau pola berbahaya sehingga tidak dapat diproses. Silakan kirim ulang pertanyaan seputar layanan kepegawaian dalam teks biasa."
+
 // replyImpoliteRefusal serves the deterministic guardrail refusal for a
 // short abuse-heavy message (DROID.md fix-list terbaru: guardrail
 // diperketat): no LLM call, no retrieval, no cache — the reply is fixed so
@@ -4609,6 +4632,93 @@ func (u *chatUseCase) replyImpoliteRefusal(c *fiber.Ctx, sessionID string, modul
 // (502/timeout): the fallback error bubble names the failure instead of
 // claiming the data is missing.
 const geminiFailureApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Cilo sedang kesulitan menghubungi pusat pengetahuan sekarang. Silakan coba kirimkan pertanyaannya beberapa saat lagi."
+
+// replySecurityRefusal serves the deterministic guardrail refusal for a
+// message carrying an attack payload (DROID.md fix-list terbaru: XSS /
+// injeksi model dari user "bukan di sanitize melainkan ditolak"): no LLM
+// call, no retrieval, no cache — the reply is fixed so the payload is
+// never echoed, evaluated, nor stored anywhere beyond the raw user row
+// that already holds it. The exchange is persisted like any other turn
+// and counts as unanswered (source FALLBACK), exactly like the impolite
+// guardrail.
+func (u *chatUseCase) replySecurityRefusal(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, kind string) error {
+	// DROID.md fix-list (logger logrus #2): same shape as generateAnswer —
+	// "SEND MESSAGE CHAT - REPLY SECURITY REFUSAL".
+	module += " - REPLY SECURITY REFUSAL"
+	started := time.Now()
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversation.ID,
+		"message_id":      userMessage.ID,
+		"attack_kind":     kind,
+	})).Info("")
+	// A guardrail refusal is not an answer to a pending clarification
+	// either — it expires here like every other non-ask path.
+	u.clearPendingAsk(conversation.ID, sessionID, module)
+
+	reply := cachedAnswer{
+		Answer:              securityRefusalText,
+		Answered:            false,
+		Source:              entity.SourceFallback,
+		Confidence:          0,
+		ConfidenceEmbedding: 0,
+		ConfidenceAnswer:    0,
+		Bubbles:             textBubbles(securityRefusalText),
+	}
+
+	assistantMessage := &entity.Message{
+		ConversationID: conversation.ID,
+		Sender:         entity.SenderBot,
+		Text:           reply.Answer,
+		Source:         reply.Source,
+		Confidence:     reply.Confidence,
+		Unanswered:     !reply.Answered,
+		LatencyMs:      int(time.Since(started).Milliseconds()),
+		APICall:        false,
+	}
+	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
+	}
+
+	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, !reply.Answered); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menandai pesan",
+			"error":   err.Error(),
+		})).Warn("")
+	}
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, reply.Answered); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memperbarui statistik percakapan",
+			"error":   err.Error(),
+		})).Warn("")
+	}
+
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": strconv.FormatInt(conversation.ID, 10),
+		"source":          reply.Source,
+		"guardrail":       "security-attack",
+		"attack_kind":     kind,
+	})).Info("")
+	return helper.OK(c, "Jawaban berhasil dibuat", ChatResponse{
+		ConversationID: strconv.FormatInt(conversation.ID, 10),
+		MessageID:      strconv.FormatInt(assistantMessage.ID, 10),
+		Sender:         entity.SenderBot,
+		Answer:         reply.Answer,
+		Text:           reply.Answer,
+		Answered:       reply.Answered,
+		Unanswered:     !reply.Answered,
+		Source:         reply.Source,
+		Confidence:     reply.Confidence,
+		// Guardrail refusal never ran retrieval nor generation, so all
+		// three confidence values stay 0 — same contract as the [[FLAG:
+		// no]] refusal path.
+		ConfidenceEmbedding: reply.ConfidenceEmbedding,
+		ConfidenceAnswer:    reply.ConfidenceAnswer,
+		Bubbles:             reply.Bubbles,
+		Citations:           []CitationData{},
+		CreatedAt:           assistantMessage.CreatedAt,
+	})
+}
 
 func (u *chatUseCase) buildFallbackAnswer(message string, conversationCategory *int64, embeddingConfidence float64, sessionID string, module string) (cachedAnswer, error) {
 	module += " - BUILD FALLBACK ANSWER"
@@ -6610,6 +6720,15 @@ func (u *chatUseCase) RetrievalPreview(c *fiber.Ctx) error {
 	if message == "" {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan tidak boleh kosong"))).Error("")
 		return fiber.NewError(fiber.StatusBadRequest, "Pesan tidak boleh kosong")
+	}
+	// DROID.md fix-list terbaru (XSS/serangan model "bukan di sanitize
+	// melainkan ditolak"): a preview query carrying an attack payload is
+	// rejected with 400 before any embedding call — the same rejection the
+	// chat turn itself receives, so the guard cannot be probed through the
+	// preview route.
+	if helper.IsAttackPayload(message) {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.FailLog(fiber.StatusBadRequest, "Pesan ditolak: terdeteksi payload serangan (XSS/injeksi model)"))).Error("")
+		return fiber.NewError(fiber.StatusBadRequest, "Pesan ditolak: terdeteksi payload serangan (XSS/injeksi model)")
 	}
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{"message": message})).Info("")
 
