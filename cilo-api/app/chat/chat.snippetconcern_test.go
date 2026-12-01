@@ -206,6 +206,49 @@ func TestDetailReplayMergesSameDocumentRows(t *testing.T) {
 	}
 }
 
+// DROID.md fix-list terbaru ("sama seperti send message"): giliran RAG
+// biasa (ber-marker [n]) kini juga menggabungkan chip dokumen yang sama —
+// teks direnumber ke posisi gabungan, baris PRE-MERGE yang dibekukan, dan
+// replay detail menggabungkan ulang menjadi chip + teks yang PERSIS sama
+// dengan pengiriman live.
+func TestRagAnswerMergeFreezeReplayCycle(t *testing.T) {
+	u := &chatUseCase{Log: logrus.New()}
+	unmerged := []CitationData{
+		{SourceType: "document", SourceID: "901", DocumentTitle: "Peraturan Kepegawaian 2026", PageNumber: 3, Bab: "Bab IV", Pasal: "Pasal 14 ayat (1)", Snippet: "Cuti besar setelah 6 tahun masa kerja.", Score: 0.82, Location: "Hal. 3 Bab IV Pasal 14 ayat (1)"},
+		{SourceType: "document", SourceID: "902", DocumentTitle: "Peraturan Kepegawaian 2026", PageNumber: 12, Bab: "Bab IV", Pasal: "Pasal 15", Snippet: "Sisa cuti hangus akhir tahun.", Score: 0.75, Location: "Hal. 12 Bab IV Pasal 15"},
+	}
+
+	// Live (ekor generateAnswer): merge + renumber marker teks.
+	liveText, liveCitations := mergeFileRequestCitations("Cuti besar diatur [1], sementara sisa cuti [2] hangus.", unmerged)
+	if len(liveCitations) != 1 || liveCitations[0].Snippets == nil || len(liveCitations[0].Snippets) != 2 {
+		t.Fatalf("live harus satu chip gabungan ber-snippets[], got %+v", liveCitations)
+	}
+
+	// Freeze PRE-MERGE (kontrak ekor generate yang baru) + replay detail.
+	rows := u.toCitations(nextTestID(), cachedAnswer{Citations: liveCitations, FreezeCitations: unmerged}, "test-session", "TEST")
+	if len(rows) != 2 {
+		t.Fatalf("freeze harus mempertahankan baris pre-merge, got %d baris", len(rows))
+	}
+	replayed := make([]CitationData, 0, len(rows))
+	for _, row := range rows {
+		replayed = append(replayed, citationToData(row))
+	}
+	displayText, merged := mergeFileRequestCitations(liveText, replayed)
+
+	if len(merged) != 1 {
+		t.Fatalf("replay harus satu chip, got %d", len(merged))
+	}
+	if merged[0].Snippet != liveCitations[0].Snippet || merged[0].Location != liveCitations[0].Location {
+		t.Fatalf("chip replay harus identik dengan live, got %+v vs %+v", merged[0], liveCitations[0])
+	}
+	if len(merged[0].Snippets) != 2 || merged[0].Snippets[0].Page != 3 || merged[0].Snippets[1].Page != 12 {
+		t.Fatalf("snippets[] replay utuh: %+v", merged[0].Snippets)
+	}
+	if displayText != liveText {
+		t.Fatalf("teks replay = %q, ingin identik dengan live %q", displayText, liveText)
+	}
+}
+
 // docs/my_concern.md §3.7 (P9): presignCitations jujur soal ketersediaan
 // tautan dan menempel deep link halaman — penyimpanan tidak aktif pun
 // (public pass-through) tetap melaporkan url_available.

@@ -150,7 +150,22 @@ export interface Citation {
    */
   location?: string;
   snippet: string;
+  /**
+   * Per-position quotes behind a merged same-document citation chip
+   * (DROID.md fix-list terbaru: "apabila dokumen sama maka digabung dan
+   * menggunakan snippets") — one entry per frozen citation row with its
+   * own page and pasal label. Present only on merged chips (2+ rows of
+   * one document); the flat `snippet` is the combination of these parts.
+   */
+  snippets?: CitationSnippetPart[];
   position: number;
+}
+
+/** One per-position snippet of a merged same-document citation chip. */
+export interface CitationSnippetPart {
+  text: string;
+  page?: number;
+  label?: string;
 }
 
 export interface Message {

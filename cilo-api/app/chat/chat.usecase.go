@@ -1483,7 +1483,7 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	if image != nil {
 		// Image answers are request-specific: the Redis answer cache is
 		// bypassed (DROID.md chat upload image).
-		answer, err = u.generateImageAnswer(c.Context(), sessionID, module, settings, message, image, embedQuery, askReplay)
+		answer, err = u.generateImageAnswer(c.Context(), sessionID, module, settings, message, image, embedQuery, conversation.CategoryID, askReplay)
 		if err != nil {
 			// DROID.md fix-list: kegagalan Gemini (502/timeout) tidak lagi
 			// memutus request â€” chat menjawab dengan fallback error saja
@@ -1902,8 +1902,20 @@ func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, mo
 	// Lengkap.pdf" → "Menurut Nama Dokumen Lengkap"); jawaban baru sudah
 	// bersih dari sanitizer jalur generate.
 	rowText := stripNarrativeFileExtensions(row.Text)
+	// DROID.md fix-list terbaru ("apabila dokumen sama maka digabung dan
+	// menggunakan snippets ... (sama seperti send message)"): replay proven
+	// menjalankan penggabungan yang sama dengan pengiriman live — chip
+	// dokumen yang sama menjadi SATU chip (snippets[] per posisi + snippet
+	// gabungan), dan marker [n] teks jawaban yang tersimpan direnumber
+	// mengikuti posisi chip baru. Baris PRE-MERGE dibekukan supaya
+	// giliran baru ini pun bisa di-replay ulang dengan hasil identik.
+	replayText, mergedCitations := mergeFileRequestCitations(rowText, replayed)
+	var freezeCitations []CitationData
+	if len(mergedCitations) < len(replayed) {
+		freezeCitations = replayed
+	}
 	return &cachedAnswer{
-		Answer:     rowText,
+		Answer:     replayText,
 		Answered:   true,
 		Source:     entity.SourceCache,
 		Confidence: row.Confidence,
@@ -1913,8 +1925,11 @@ func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, mo
 		// dipertahankan di tabel — skema 14 tabel tetap).
 		ConfidenceEmbedding: row.Confidence,
 		ConfidenceAnswer:    row.Confidence,
-		Bubbles:             textBubbles(rowText),
-		Citations:           replayed,
+		Bubbles:             textBubbles(replayText),
+		Citations:           mergedCitations,
+		// Baris pre-merge saat chip digabung — semua posisi utuh supaya
+		// giliran ini juga di-replay ulang dengan hasil identik.
+		FreezeCitations: freezeCitations,
 	}
 }
 
@@ -2969,10 +2984,10 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		}
 		// DROID.md fix-list: a refused answer ships WITHOUT citations, so
 		// any [n] source markers LLM-1 copied from the prompt are stripped
-		// before the text is displayed. The contact card follows the
-		// DISCUSSED category of the retrieved context (fallback: default).
+		// before the text is displayed. The contact card follows the turn's
+		// discussed category, then the conversation's (fallback: default).
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), confidence, answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
+		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), conversationCategory, confidence, answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 	}
 	if flag == "ask" {
 		// DROID.md fix-list terbaru (flag ask): kurang yakin karena
@@ -2989,7 +3004,7 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// rantai tanya terputus di sini.
 		if askReplay != nil && askReplay.Retry {
 			retryText := "Mohon maaf, bagian yang Bpk/Ibu maksud belum bisa saya pastikan dari dokumen. " + askText
-			return u.buildRefusedAnswer(retryText, firstCategoryID(matchedChunks, matchedFaqs), confidence, answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
+			return u.buildRefusedAnswer(retryText, firstCategoryID(matchedChunks, matchedFaqs), conversationCategory, confidence, answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 		}
 		return u.buildAskedAnswer(askText, confidence, answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 	}
@@ -3021,6 +3036,18 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// remap posisi ("[1, 2]" satu dokumen menjadi "[1]").
 		gen.Text, citations = mergeFileRequestCitations(gen.Text, citations)
 	}
+	// DROID.md fix-list terbaru ("apabila dokumen sama maka digabung dan
+	// menggunakan snippets ... untuk snippet lebih baik gabungan antar
+	// masing-masing data snippets (sama seperti send message)"): penggabungan
+	// satu dokumen TIDAK terbatas pada giliran permintaan berkas — sitasi
+	// RAG biasa pun kini menggabungkan chip dokumen yang sama menjadi SATU
+	// chip (snippets[] per posisi, snippet gabungan), dan marker [n] teks
+	// direnumber mengikuti posisi chip baru. Detail percakapan dan replay
+	// proven menjalankan penggabungan yang sama, jadi tampilan live dan
+	// riwayat identik ("sama seperti send message").
+	if !fileRequested && len(citations) > 1 {
+		gen.Text, citations = mergeFileRequestCitations(gen.Text, citations)
+	}
 	// DROID.md fix-list terbaru (flag sitasi): tanpa [[FLAG: sitasi]]
 	// (pengguna tidak meminta sitasi/dokumen) SITASI TIDAK TAMPIL — penanda
 	// [n] dibuang dari teks (tanpa chip mereka menggantung) dan blok
@@ -3034,17 +3061,18 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// DROID.md fix-list terbaru (!IMPORTANT: "penjelasan sitasi (terutama
 	// halaman, pasal, bab, ayat beserta huruf) yang ada di bubble/chat baru
 	// dan sebelumnya dengan sitasi (terutama location) saat dokumen
-	// dikirimkan masih belum sama"): giliran permintaan berkas membekukan
-	// baris PRE-MERGE ke message_citations ketika teks jawabannya bebas
-	// marker [n] — chip yang tampil memang hasil penggabungan satu dokumen,
-	// tetapi baris pre-merge menjaga SEMUA posisi (halaman, bab, pasal,
-	// ayat, huruf) sehingga permintaan file berikutnya me-replay baris itu
-	// dan menggabungkan ulang location yang PERSIS sama dengan pengiriman
-	// pertama. Teks yang masih membawa marker [n] (sudah dinomori ulang ke
-	// posisi chip gabungan) tetap membekukan daftar gabungan supaya nomor
-	// sitasi teks cocok dengan baris tersimpan.
+	// dikirimkan masih belum sama") + fix-list terbaru ("sama seperti send
+	// message"): setiap giliran yang chip-nya digabung (permintaan berkas
+	// MAUPUN sitasi RAG biasa) membekukan baris PRE-MERGE ke
+	// message_citations — chip yang tampil memang hasil penggabungan satu
+	// dokumen, tetapi baris pre-merge menjaga SEMUA posisi (halaman, bab,
+	// pasal, ayat, huruf). Setiap replay (detail percakapan, permintaan file
+	// berikutnya, replay proven) menjalankan penggabungan yang sama dan
+	// merenumber marker [n] mengikuti remap-nya, sehingga teks jawaban yang
+	// tersimpan (nomornya sudah posisi-gabungan) tetap sinkron dengan baris
+	// pre-merge saat dibaca ulang.
 	var freezeCitations []CitationData
-	if fileRequested && len(citations) > 0 && stripCitationMarkers(gen.Text, len(preMergeCitations)) == gen.Text {
+	if len(preMergeCitations) > len(citations) && len(citations) > 0 {
 		freezeCitations = preMergeCitations
 	}
 
@@ -3063,13 +3091,16 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	bubbles := textBubbles(gen.Text)
 	// DROID.md fix-list (contact card): when the user's message asks to
 	// REACH someone ("untuk menghubungi ke siapa"), the reply carries the
-	// discussed category's contact card (fallback: the default contact
-	// category) as its closing bubble. The [[FLAG: kritik]] marker (fix-
+	// contact card as its closing bubble. The [[FLAG: kritik]] marker (fix-
 	// list terbaru "flag pujian/kritikan") attaches the same card when the
 	// user's message criticizes/complains.
+	// DROID.md fix-list terbaru ("tergantung dari kategori di conversation
+	// tersebut (jika tidak ada kategori maka contact card yang default)"):
+	// kartunya mengikuti kategori giliran ini bila ada, LALU kategori yang
+	// sudah tercatat di percakapan (topic seutuhnya), terakhir default.
 	contactCard := (*ContactCardData)(nil)
 	if contactIntent(message) || feedbackFlag == "kritik" {
-		contactCard = u.contactCardFor(discussedCategory, sessionID, module)
+		contactCard = u.contactCardFor(turnContactCategory(discussedCategory, conversationCategory), sessionID, module)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
 	}
 	// DROID.md fix-list terbaru (flag pujian/kritikan): "jika pujian maka
@@ -3151,7 +3182,7 @@ const imageSystemInstruction = "Kamu adalah Cilo, asisten HR internal perusahaan
 // LLM-1 together; without text (or without matches) the model answers from
 // the image alone. Fallback bubbles do not apply here â€” the image itself
 // gives the model something to answer.
-func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, image *chatImage, embedQuery string, askReplay *askReplayContext) (cachedAnswer, error) {
+func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string, module string, settings helper.AppSettings, message string, image *chatImage, embedQuery string, conversationCategory *int64, askReplay *askReplayContext) (cachedAnswer, error) {
 	// DROID.md fix-list (logger logrus #2): sama dengan generateAnswer —
 	// "SEND MESSAGE CHAT - GENERATE IMAGE ANSWER".
 	module += " - GENERATE IMAGE ANSWER"
@@ -3313,9 +3344,10 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		}
 		// DROID.md fix-list: refused answers carry no citations — strip the
 		// copied [n] markers, exactly like the text path. The contact card
-		// follows the DISCUSSED category (fallback: default).
+		// follows the turn's discussed category, then the conversation's
+		// (fallback: default) — same rule as the text path.
 		refusalText := stripCitationMarkers(gen.Text, len(matchedChunks))
-		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), bestConfidence(matchedChunks, matchedFaqs), answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
+		return u.buildRefusedAnswer(refusalText, firstCategoryID(matchedChunks, matchedFaqs), conversationCategory, bestConfidence(matchedChunks, matchedFaqs), answerConf, gen.TokensIn, gen.TokensOut, sessionID, module), nil
 	}
 	if flag == "ask" {
 		// DROID.md fix-list terbaru (flag ask): pertanyaan klarifikasi di
@@ -3338,11 +3370,21 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// DROID.md fix-list terbaru (permintaan file — ini termasuk flag
 	// sitasi): sama seperti jalur teks — permintaan berkas pada giliran
 	// ber-basis FAQ AKTIF tetap membawa sitasi dokumennya.
+	preMergeCitations := citations
 	if fileRequested {
 		citations = fileRequestCitations(citations, matchedChunks, matchedFaqs, imageRescued, bestConfidence(matchedChunks, matchedFaqs), threshold, discussedCategory)
+		preMergeCitations = citations
 		// DROID.md fix-list terbaru (!IMPORTANT: location gabungan): sama
 		// seperti jalur teks — sitasi satu dokumen digabung menjadi SATU
 		// chip, marker [n] teks direnumber lewat remap posisi.
+		gen.Text, citations = mergeFileRequestCitations(gen.Text, citations)
+	}
+	// DROID.md fix-list terbaru ("sama seperti send message"): sama
+	// seperti jalur teks — sitasi RAG biasa pun menggabungkan chip dokumen
+	// yang sama menjadi SATU chip (snippets[] + snippet gabungan), marker
+	// [n] direnumber mengikuti posisi chip baru, dan baris PRE-MERGE yang
+	// dibekukan supaya replay menggabungkan ulang hasil yang identik.
+	if !fileRequested && len(citations) > 1 {
 		gen.Text, citations = mergeFileRequestCitations(gen.Text, citations)
 	}
 	// DROID.md fix-list terbaru (flag sitasi): aturan yang sama dengan
@@ -3351,6 +3393,13 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	if !wantsSitasi {
 		gen.Text = stripCitationMarkers(gen.Text, len(matchedChunks))
 		citations = nil
+	}
+	// Sama seperti jalur teks: giliran yang chip-nya digabung membekukan
+	// baris PRE-MERGE (semua posisi utuh) — setiap replay menggabungkan
+	// ulang dengan hasil yang identik.
+	var freezeCitations []CitationData
+	if len(preMergeCitations) > len(citations) && len(citations) > 0 {
+		freezeCitations = preMergeCitations
 	}
 
 	// DROID.md fix-list terbaru ("faq itu source RAG juga, !IMPORTANT"):
@@ -3362,12 +3411,15 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// (flag yes) image reply carries NO quick chats / quick chat groups.
 	bubbles := textBubbles(gen.Text)
 	// DROID.md fix-list (contact card): a contact-seeking accompanying
-	// text carries the discussed category's contact card, exactly like the
-	// text path. The [[FLAG: kritik]] marker (fix-list terbaru "flag
-	// pujian/kritikan") attaches the same card to a criticizing message.
+	// text carries the contact card, exactly like the text path. The
+	// [[FLAG: kritik]] marker (fix-list terbaru "flag pujian/kritikan")
+	// attaches the same card to a criticizing message.
+	// DROID.md fix-list terbaru ("tergantung dari kategori di conversation
+	// tersebut"): sama seperti jalur teks — kategori giliran → kategori
+	// percakapan → default.
 	contactCard := (*ContactCardData)(nil)
 	if contactIntent(message) || feedbackFlag == "kritik" {
-		contactCard = u.contactCardFor(discussedCategory, sessionID, module)
+		contactCard = u.contactCardFor(turnContactCategory(discussedCategory, conversationCategory), sessionID, module)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
 	}
 	// DROID.md fix-list terbaru (flag pujian/kritikan): pujian menampilkan
@@ -3395,6 +3447,9 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		ConfidenceAnswer:    answerConf,
 		Bubbles:             bubbles,
 		Citations:           citations,
+		// Baris pre-merge saat chip digabung (sama seperti jalur teks) —
+		// semua posisi utuh untuk replay penggabungan ulang.
+		FreezeCitations: freezeCitations,
 		// Discussed category of the cited context (DROID.md fix-list:
 		// history title = kategori yang sedang dibahas) — also the anchor
 		// that filters cross-category FAQ citations.
@@ -3669,6 +3724,24 @@ func trailingContactHint(text string) (string, bool) {
 //
 // DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
 // mencatat request/response-nya sendiri (modul anak + induk).
+// turnContactCategory picks the category a contact card should follow
+// (DROID.md fix-list terbaru: "apabila user ingin meminta kontak, fallback
+// error, refusal, atau sesuatu yang ada contact card, tolong dikirimkan
+// contact card-nya dan tergantung dari kategori di conversation tersebut
+// (jika tidak ada kategori maka contact card yang default)"): the TURN's
+// discussed category wins — it is recorded as the conversation's category
+// with this very answer (UpdateConversationCategory), so it IS "kategori
+// di conversation tersebut" for the current exchange — then the category
+// the conversation already discussed (the topic of the whole chat, kept
+// on conversations.category_id), and nil when neither exists so
+// contactCardFor falls to the default contact category.
+func turnContactCategory(discussedCategory *int64, conversationCategory *int64) *int64 {
+	if discussedCategory != nil {
+		return discussedCategory
+	}
+	return conversationCategory
+}
+
 func (u *chatUseCase) contactCardFor(categoryID *int64, sessionID string, module string) *ContactCardData {
 	module += " - CONTACT CARD"
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
@@ -5312,7 +5385,7 @@ func (u *chatUseCase) buildFileRequestAnswer(chunks []VectorResult, faqs []FaqVe
 	}, true
 }
 
-func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *int64, embeddingConfidence float64, answerConfidence float64, tokensIn int, tokensOut int, sessionID string, module string) cachedAnswer {
+func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *int64, conversationCategory *int64, embeddingConfidence float64, answerConfidence float64, tokensIn int, tokensOut int, sessionID string, module string) cachedAnswer {
 	// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
 	// mencatat request/response-nya sendiri (modul anak + induk).
 	module += " - BUILD REFUSED ANSWER"
@@ -5345,9 +5418,15 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
 	answerText := refusalText + "\n\n" + chatHint
-	// DROID.md fix-list: the refusal's contact card follows the DISCUSSED
-	// category (fallback: the default contact category) via contactCardFor.
-	contactCard := u.contactCardFor(discussedCategory, sessionID, module)
+	// DROID.md fix-list terbaru ("apabila user ... refusal, atau sesuatu
+	// yang ada contact card, tolong dikirimkan contact card-nya dan
+	// tergantung dari kategori di conversation tersebut (jika tidak ada
+	// kategori maka contact card yang default)"): kartu kontak penolakan
+	// mengikuti kategori giliran (bila retrieval menemukan konteksnya),
+	// LALU kategori yang sudah tercatat di percakapan — sebelumnya jalur
+	// ini langsung jatuh ke default saat giliran tanpa kandidat, padahal
+	// percakapannya punya kategori.
+	contactCard := u.contactCardFor(turnContactCategory(discussedCategory, conversationCategory), sessionID, module)
 	bubbles, answerText = appendContactSupport(bubbles, answerText, contactCard)
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{

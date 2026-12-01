@@ -93,6 +93,24 @@ function CitationList({ citations }: { citations: Citation[] }) {
               {citation.snippet}
             </p>
           ) : null}
+          {/* DROID.md fix-list terbaru ("apabila dokumen sama maka digabung
+              dan menggunakan snippets"): per-posisi kutipan di balik chip
+              gabungan satu dokumen — halaman/label pasalnya masing-masing. */}
+          {citation.snippets && citation.snippets.length > 0 ? (
+            <ul className="mt-1 space-y-1 border-l border-slate-200 pl-2">
+              {citation.snippets.map((part, partIndex) => {
+                const meta = [part.page ? `Hal. ${part.page}` : null, part.label ?? null]
+                  .filter(Boolean)
+                  .join(" · ");
+                return (
+                  <li key={partIndex} className="line-clamp-2 text-[11px] text-slate-400">
+                    {meta ? `${meta} — ` : ""}
+                    {part.text}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </div>
       ))}
     </div>

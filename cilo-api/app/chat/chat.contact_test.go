@@ -5,6 +5,27 @@ import (
 	"testing"
 )
 
+// DROID.md fix-list terbaru ("apabila user ingin meminta kontak, fallback
+// error, refusal, atau sesuatu yang ada contact card, tolong dikirimkan
+// contact card-nya dan tergantung dari kategori di conversation tersebut
+// (jika tidak ada kategori maka contact card yang default)"): kategori
+// kartu kontak = kategori giliran (tercatat sebagai kategori percakapan
+// oleh giliran ini) → kategori yang sudah ada di percakapan → default.
+func TestTurnContactCategory(t *testing.T) {
+	discussed := int64(7)
+	conversation := int64(12)
+
+	if got := turnContactCategory(&discussed, &conversation); got == nil || *got != 7 {
+		t.Errorf("kategori giliran menang, got %v", got)
+	}
+	if got := turnContactCategory(nil, &conversation); got == nil || *got != 12 {
+		t.Errorf("tanpa kategori giliran, kategori percakapan dipakai, got %v", got)
+	}
+	if got := turnContactCategory(nil, nil); got != nil {
+		t.Errorf("keduanya kosong → default (nil), got %v", got)
+	}
+}
+
 // DROID.md fix-list (contact card): a user message that asks to REACH
 // someone ("apabila ada response dari user untuk menghubungi ke siapa")
 // makes the reply carry the related category's contact card —

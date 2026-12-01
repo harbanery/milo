@@ -420,7 +420,7 @@
           },
           "snippets": {
             "type": "array",
-            "description": "Daftar kutipan per-posisi di balik chip gabungan satu dokumen (permintaan file + replay detail percakapan; §3.5 P6) — tiap entri {text, page, label}. Baris satu dokumen di detail chat juga digabung menjadi satu chip dengan daftar ini (fix-list terbaru: 'apabila dokumen sama maka digabung dan menggunakan snippets'). Kosong untuk sitasi baris tunggal (snippet-nya sendiri sudah mewakili).",
+            "description": "Daftar kutipan per-posisi di balik chip gabungan satu dokumen — SEMUA jalur kini menggabungkan chip dokumen yang sama (jawaban RAG, permintaan file, replay proven, dan detail percakapan; §3.5 P6 + fix-list terbaru 'sama seperti send message') — tiap entri {text, page, label}. Kosong untuk sitasi baris tunggal (snippet-nya sendiri sudah mewakili).",
             "items": {
               "type": "object",
               "properties": {
@@ -1875,7 +1875,7 @@
           "Mobile"
         ],
         "summary": "Detail percakapan (mobile)",
-        "description": "Sama dengan detail portal: kursor opsional, window tetap 10 pesan urut naik, welcome sintetis di awal.",
+        "description": "Sama dengan detail portal: kursor opsional, window tetap 10 pesan urut naik, welcome sintetis di awal, sitasi BOT digabung per dokumen (snippets[] + snippet gabungan, marker [n] direnumber).",
         "security": [
           {
             "userBearer": []
