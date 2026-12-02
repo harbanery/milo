@@ -291,3 +291,200 @@ func TestPendingAskKindSerialization(t *testing.T) {
 		t.Fatalf("kind document_pick, got %q", documentPick.Kind)
 	}
 }
+
+// docs/my_concern_sitasi.md §5.5 (perbaikan pendukung C6): noun group
+// regex presence berujung \w* sehingga bentuk berimbuhan -nya ("ada
+// dokumennya?", "apakah ada file-nya?") tetap dikenali sebagai pertanyaan
+// keberadaan dokumen, bukan jatuh ke RAG biasa.
+func TestDocumentPresenceIntentSuffixed(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{"ada dokumennya", "ada dokumennya?", true},
+		{"apakah ada filenya", "apakah ada file-nya?", true},
+		{"adakah berkasnya", "adakah berkasnya soal cuti", true},
+		{"ada dokumen tentang", "ada dokumen tentang cuti?", true},
+		{"pertanyaan biasa", "berapa jatah cuti saya?", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := documentPresenceIntent(tc.in); got != tc.want {
+				t.Errorf("documentPresenceIntent(%q) = %v, ingin %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// docs/my_concern_sitasi.md §5.5 (RecentRows): lookback penuh 16 pesan
+// TANPA dipotong topik (pesan user saat ini dibuang) — pengecualian C4
+// membacanya untuk menemukan pesan BOT bersitasi terakhir meski topik
+// sudah berganti, sementara window topik tetap sempit.
+func TestDeriveTopicWindowRecentRows(t *testing.T) {
+	rows := []entity.Message{
+		{ID: 1, Sender: entity.SenderUser, Text: "Bagaimana prosedur cuti tahunan?"},
+		{ID: 2, Sender: entity.SenderBot, Text: "Prosedur cuti ... [1]"},
+		{ID: 3, Sender: entity.SenderUser, Text: "Sekarang jelaskan absensi harian."},
+		{ID: 4, Sender: entity.SenderBot, Text: "Absensi harian ..."},
+		{ID: 5, Sender: entity.SenderUser, Text: "kirim dokumennya"},
+	}
+	window := deriveTopicWindow(rows, 5, "kirim dokumennya")
+	if len(window.RecentRows) != 4 {
+		t.Fatalf("RecentRows harus memuat lookback penuh tanpa potongan topik, got %d baris", len(window.RecentRows))
+	}
+	if window.RecentRows[len(window.RecentRows)-1].ID != 4 {
+		t.Fatalf("RecentRows tidak boleh memuat pesan user saat ini, baris terakhir ID=%d", window.RecentRows[len(window.RecentRows)-1].ID)
+	}
+	if len(window.Rows) > len(window.RecentRows) {
+		t.Fatalf("window topik (%d) tidak boleh lebih panjang dari lookback (%d)", len(window.Rows), len(window.RecentRows))
+	}
+	// Window topik terpotong ke topik absensi (pesan 3–4), RecentRows
+	// tetap memuat lookback penuh (1–4).
+	if len(window.Rows) != 2 || window.Rows[0].ID != 3 {
+		t.Fatalf("window topik harus terpotong ke topik absensi, got rows len=%d first=%d", len(window.Rows), firstIDOf(window.Rows))
+	}
+}
+
+func firstIDOf(rows []entity.Message) int64 {
+	if len(rows) == 0 {
+		return 0
+	}
+	return rows[0].ID
+}
+
+// docs/my_concern_sitasi.md §5.5 (pertanyaan keberadaan yang merujuk pesan
+// lama): documentReferenceRegex menandai pertanyaan yang merujuk dokumen
+// yang sudah dikirim — dengan word boundary sehingga tetap cocok di akhir
+// kalimat atau sebelum tanda baca.
+func TestDocumentReferenceRegex(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{"dokumen itu akhir kalimat", "apakah ada dokumen itu?", true},
+		{"dokumen tadi", "dokumen tadi masih berlaku nggak", true},
+		{"yang tersebut", "file tersebut bisa dikirim ulang?", true},
+		{"barusan", "lampiran barusan saya belum baca", true},
+		{"sebelumnya", "dokumen sebelumnya beda versi", true},
+		{"yang sama", "kirim lagi dokumen yang sama", true},
+		{"yang kamu kirim", "yang kamu kirim kemarin", true},
+		{"subjek eksplisit", "apakah ada dokumen tentang absensi?", false},
+		{"pertanyaan biasa", "berapa hari cuti tahunan?", false},
+		{"kosong", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := documentReferenceIntent(tc.in); got != tc.want {
+				t.Errorf("documentReferenceIntent(%q) = %v, ingin %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// docs/my_concern_sitasi.md §5.5: kata rujukan masuk
+// DocumentSubjectStopwords — "apakah ada dokumen itu?" bersubjek KOSONG
+// (→ jalur rujukan pesan lama), bukan bersubjek "itu".
+func TestDocumentRequestSubjectReferenceMarkers(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"rujukan itu", "apakah ada dokumen itu?", ""},
+		{"rujukan tadi", "ada dokumen tadi?", ""},
+		{"rujukan tersebut", "apakah ada berkas tersebut", ""},
+		{"rujukan + subjek", "apakah ada dokumen cuti yang tadi?", "cuti"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := documentRequestSubject(tc.in); got != tc.want {
+				t.Errorf("documentRequestSubject(%q) = %q, ingin %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// docs/my_concern_sitasi.md §5.5 (pengecualian C4): lastCitedBotRowOf
+// memilih pesan BOT bersitasi DOKUMEN (chunk_id ≠ NULL) yang paling akhir
+// dari lookback — FAQ/nondokumen tidak dihitung.
+func TestLastCitedBotRowOf(t *testing.T) {
+	chunk := func(id int64) *int64 { return &id }
+	faq := func(id int64) *int64 { return &id }
+	rows := []entity.Message{
+		{ID: 1, Sender: entity.SenderBot, Text: "Cuti [1]"},
+		{ID: 2, Sender: entity.SenderUser, Text: "ok"},
+		{ID: 3, Sender: entity.SenderBot, Text: "Lembur FAQ"},
+		{ID: 4, Sender: entity.SenderBot, Text: "Absensi [1]"},
+	}
+	citations := []entity.MessageCitation{
+		{MessageID: 1, ChunkID: chunk(101)},
+		{MessageID: 3, FaqID: faq(7)}, // FAQ — bukan dokumen
+		{MessageID: 4, ChunkID: chunk(102)},
+		{MessageID: 4, ChunkID: chunk(103)},
+	}
+	sourceRow, rowCitations, ok := lastCitedBotRowOf(rows, citations)
+	if !ok || sourceRow.ID != 4 {
+		t.Fatalf("harus memilih pesan BOT bersitasi dokumen terakhir (ID 4), got ID=%d ok=%v", sourceRow.ID, ok)
+	}
+	if len(rowCitations) != 2 {
+		t.Fatalf("sitasi pesan sumber harus 2 baris, got %d", len(rowCitations))
+	}
+	if _, _, ok := lastCitedBotRowOf(rows, []entity.MessageCitation{{MessageID: 3, FaqID: faq(7)}}); ok {
+		t.Fatal("sitasi FAQ saja tidak boleh dianggap pesan BOT bersitasi dokumen")
+	}
+	if _, _, ok := lastCitedBotRowOf(nil, citations); ok {
+		t.Fatal("lookback kosong harus ok=false")
+	}
+}
+
+// docs/my_concern_sitasi.md §5.5 (pengecualian C6): narratedDocumentTitle
+// membersihkan tangkapan NarrativeSourceRegex menjadi subjek retrieval —
+// dengan/tanpa bold, berhenti di koma/titik, ekstensi dibuang, minimal
+// dua kata (tangkapan satu kata = filler opini).
+func TestNarratedDocumentTitle(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"bold + koma", "Menurut **SOP Cuti Karyawan 2026**, Pasal 7 ayat (1), 12 hari kerja.", "SOP Cuti Karyawan 2026"},
+		{"tanpa bold", "Menurut SOP Cuti Karyawan 2026, 12 hari kerja.", "SOP Cuti Karyawan 2026"},
+		{"bold + titik", "Menurut **Panduan Absensi.** Jam masuk 8.", "Panduan Absensi"},
+		{"ekstensi dibuang", "Menurut **Pedoman Lembur.pdf**, besarnya 1x.", "Pedoman Lembur"},
+		{"satu kata ditolak", "Menurut saya, cuti 12 hari.", ""},
+		{"tanpa narasi", "Cuti tahunan berjumlah 12 hari kerja.", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := narratedDocumentTitle(tc.in); got != tc.want {
+				t.Errorf("narratedDocumentTitle(%q) = %q, ingin %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// docs/my_concern_sitasi.md §5.5 (pengecualian C6): lastNarratedBotRowOf
+// memindai lookback dari termuda dan mengembalikan pesan BOT pertama yang
+// menarasikan sumber + judulnya — sinyal "dokumen pernah disebut" dibaca
+// dari teks, bukan hanya chip.
+func TestLastNarratedBotRowOf(t *testing.T) {
+	rows := []entity.Message{
+		{ID: 1, Sender: entity.SenderUser, Text: "berapa jatah cuti?"},
+		{ID: 2, Sender: entity.SenderBot, Text: "Menurut **SOP Cuti Karyawan 2026**, Pasal 7, 12 hari kerja."},
+		{ID: 3, Sender: entity.SenderUser, Text: "kirim dokumennya"},
+		{ID: 4, Sender: entity.SenderBot, Text: "Menurut **Panduan Absensi**, jam masuk 8."},
+	}
+	sourceRow, title, ok := lastNarratedBotRowOf(rows)
+	if !ok || sourceRow.ID != 4 || title != "Panduan Absensi" {
+		t.Fatalf("harus pesan BOT narasi terbaru (ID 4, 'Panduan Absensi'), got ID=%d title=%q ok=%v", sourceRow.ID, title, ok)
+	}
+	// Narasi user tidak dihitung.
+	if _, _, ok := lastNarratedBotRowOf(rows[:1]); ok {
+		t.Fatal("pesan user tidak boleh dianggap narasi BOT")
+	}
+	if _, _, ok := lastNarratedBotRowOf(nil); ok {
+		t.Fatal("lookback kosong harus ok=false")
+	}
+}
