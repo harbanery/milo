@@ -682,12 +682,12 @@ func TestFinalizeAnswerCitationsTakesOutUncitedCitations(t *testing.T) {
 	}
 }
 
-// docs/my_concern_sitasi.md Langkah 2 (celah 1): an answer WITHOUT any [n]
-// marker narrows to the strongest chip per DOCUMENT instead of shipping
-// every selected context chunk — two paragraphs of ONE document collapse
-// into the strongest one (the reply never attributed them), while a
-// genuinely multi-document context keeps ONE chip per document (doc §6
-// case 8: jawaban multi-dokumen tetap multi-dokumen).
+// docs/my_concern_part3.md §3.2 (C1, menggantikan aturan lama "satu chip
+// per dokumen"): an answer WITHOUT any [n] marker narrows to the documents
+// it actually NARRATES — a name-free reply ships the SINGLE strongest chip
+// across documents (top-1 GLOBAL, citationNarrativeDocLimit = 1), a reply
+// naming a document keeps that document, and an explicit semua/daftar
+// request (documentEnumerate on the query) keeps every candidate.
 func TestFinalizeAnswerCitationsNarrowsToOnePerDocumentWithoutMarkers(t *testing.T) {
 	documentID := nextTestID()
 	sameDoc := []VectorResult{
@@ -706,15 +706,34 @@ func TestFinalizeAnswerCitationsNarrowsToOnePerDocumentWithoutMarkers(t *testing
 		t.Fatalf("answer without markers must not gain any, got %q", text)
 	}
 
-	// Two documents, no markers: one chip per document — both documents
-	// stay represented (multi-document answers are not collapsed).
+	// Two documents, no markers, no narrated names → TOP-1 GLOBAL: only the
+	// strongest chip ships (C1: default jumlah chip = 1).
 	otherDoc := nextTestID()
 	otherChunk := chunkResult(otherDoc, 30, "Bab I", "Pasal 1", "Izin sakit wajib surat dokter.", 0.79)
 	otherChunk.DocumentTitle = "SOP Izin Sakit"
 	multiDoc := append(append([]VectorResult{}, sameDoc...), otherChunk)
 	_, citations, _ = finalizeAnswerCitations("Jawaban ringkas tanpa penanda nomor.", multiDoc, nil, false, 0.82, 50, "pertanyaan ringkas")
-	if len(citations) != 2 {
-		t.Fatalf("marker-free answer over two documents must ship one chip per document, got %d", len(citations))
+	if len(citations) != 1 {
+		t.Fatalf("marker-free name-free answer must ship the single strongest chip, got %d", len(citations))
+	}
+	if citations[0].DocumentTitle != "Panduan Cuti" {
+		t.Fatalf("the strongest chip (0.82) must win, got %+v", citations[0])
+	}
+
+	// The answer NARRATES one document by name (tanpa [n]) → hanya dokumen
+	// yang disebut yang ikut (docs/my_concern_part3.md §3.2 baris 3).
+	_, citations, _ = finalizeAnswerCitations("Menurut SOP Izin Sakit, izin sakit wajib surat dokter.", multiDoc, nil, false, 0.82, 50, "pertanyaan ringkas")
+	if len(citations) != 1 || citations[0].DocumentTitle != "SOP Izin Sakit" {
+		t.Fatalf("narrated document must be the one shipped, got %+v", citations)
+	}
+
+	// User eksplisit minta SEMUA (C2) → semua kandidat tetap ikut
+	// (pencapaian per paragraf satu dokumen menyusul digabung oleh
+	// mergeFileRequestCitations di jalur generate — di sini di level chip
+	// buildCitations: 2 paragraf Panduan Cuti + 1 chip SOP Izin Sakit).
+	_, citations, _ = finalizeAnswerCitations("Jawaban ringkas tanpa penanda nomor.", multiDoc, nil, false, 0.82, 50, "tampilkan semua dokumen terkait izin")
+	if len(citations) != 3 {
+		t.Fatalf("enumerate request must keep every candidate chip, got %d", len(citations))
 	}
 	titles := map[string]bool{}
 	for _, citation := range citations {

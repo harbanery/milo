@@ -211,18 +211,15 @@ func TestResolveReferencedCitations(t *testing.T) {
 		t.Fatalf("marker [1, 2] harus mempertahankan semua baris, got %+v", kept)
 	}
 
-	// Teks tanpa penanda + dua versi dokumen sama → chip TERKUAT per
-	// dokumen (v2 skornya lebih tinggi → v1 gugur).
+	// Teks tanpa penanda + dua versi dokumen sama → TOP-1 GLOBAL
+	// (docs/my_concern_part3.md §5.3: chip terkuat LINTAS dokumen, bukan
+	// per dokumen) — v2 (skor tertinggi) menang, sisanya gugur.
 	versioned := append(append([]CitationData{}, rows...),
 		CitationData{DocumentTitle: "SOP Cuti", DocumentVersion: "v2", PageNumber: 20, Snippet: "versi baru", Score: 0.9},
 	)
 	kept = resolveReferencedCitations("Menurut SOP Cuti, demikian.", versioned)
-	titles := map[string]int{}
-	for _, row := range kept {
-		titles[row.DocumentTitle+"\x00"+row.DocumentVersion]++
-	}
-	if titles["SOP Cuti\x00v1"] != 0 || titles["SOP Cuti\x00v2"] != 1 || titles["Laporan Tahunan\x00v1"] != 1 {
-		t.Fatalf("tanpa penanda: satu versi terkuat per dokumen, got %+v", titles)
+	if len(kept) != 1 || kept[0].DocumentVersion != "v2" {
+		t.Fatalf("tanpa penanda: chip terkuat lintas dokumen (SOP Cuti v2), got %+v", kept)
 	}
 
 	// Penanda di luar jangkauan tidak boleh mengosongkan hasil.

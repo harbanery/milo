@@ -136,7 +136,7 @@ func TestPendingAskWithoutRedis(t *testing.T) {
 	if got := u.loadPendingAsk(42, "test-session", "TEST"); got != nil {
 		t.Errorf("loadPendingAsk tanpa Redis = %+v, ingin nil", got)
 	}
-	u.storePendingAsk(42, "q", "a", "test-session", "TEST")
+	u.storePendingAsk(42, "q", "a", "", "test-session", "TEST")
 	u.clearPendingAsk(42, "test-session", "TEST")
 	if key := pendingAskKey(42); key != "chatbot:ask:42" {
 		t.Errorf("pendingAskKey = %q, ingin chatbot:ask:42", key)

@@ -32,11 +32,20 @@ func TestFileRequestIntent(t *testing.T) {
 		{"tunjukkan dokumen", "tunjukkan dokumennya", true},
 		{"minta file", "aku minta filenya saja", true},
 		{"tampilkan dokumen", "tolong tampilkan dokumen lembur", true},
+		{"mau lihat dokumen", "aku mau lihat dokumennya dong", true},
 		{"pertanyaan pengetahuan", "berapa hari cuti tahunan?", false},
 		{"kirim tanpa benda berkas", "cara kirim laporan ke HR?", false},
 		{"sapaan", "selamat pagi", false},
 		{"kontak saja", "kirim ke email saya ya", false},
 		{"kosong", "", false},
+		// docs/my_concern_part3.md §5.1 (false positive lama): kata
+		// `minta|mau` dulu match SEMUA makna sehingga "saya mau tanya
+		// dokumen …" salah klasifikasi permintaan berkas — kini hanya frasa
+		// spesifik (minta/mau + kata benda berkas atau kata kerja
+		// pengambilan) yang match.
+		{"mau tanya dokumen", "saya mau tanya dokumen cuti tahunan", false},
+		{"minta tanya dokumen", "minta tanya soal dokumen absensi ya", false},
+		{"mau tanya tentang dokumen", "aku mau tanya tentang dokumen lembur", false},
 	}
 
 	for _, tc := range cases {
