@@ -1963,6 +1963,36 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
 	}
 
+	// docs/my_concern_greetings.md Opsi A (gate identitas + jawaban
+	// deterministik): pertanyaan identitas bot ("kamu siapa?", "kamu cilo
+	// atau civa?", "apa itu cilo?") adalah pertanyaan branding chatbot,
+	// bukan pertanyaan pengetahuan — dijawab teks perkenalan statis TANPA
+	// panggilan Gemini sama sekali (0 embed/rerank/generate), konsisten di
+	// giliran mana pun, dan giliran dihitung TERJAWAB sehingga metrik
+	// unanswered tidak lagi tercemar pertanyaan identitas. Guard askReplay:
+	// balasan klarifikasi tidak boleh tertelan gate ini ("kamu siapa?"
+	// bukan jawaban ya/tidak, jadi guard ini praktis selalu terpenuhi).
+	if image == nil && askReplay == nil && isBotIdentityQuestion(message) {
+		return u.replyIdentity(c, sessionID, module, conversation, userMessage)
+	}
+
+	// docs/my_concern_greetings.md Opsi B (perluas gate basa-basi & lepas
+	// ketergantungan sitasi): small talk MURNI — kabar ("apa kabar",
+	// "bagaimana kabarmu"), terima kasih, acknowledgment ("oke", "sip"),
+	// dan fragmen pembatalan ("belum ada", "nggak jadi") — tidak butuh
+	// konteks RAG sama sekali, jadi dijawab konversasional di giliran mana
+	// pun TANPA syarat window punya sitasi (syarat lama membuat percakapan
+	// baru tanpa jawaban RAG menjatuhkan basa-basi ke fallback "data tidak
+	// tersedia"). Frasa lanjutan kontekstual ("ada lagi", "itu saja",
+	// "topik lain") sengaja TIDAK masuk daftar ini — mereka merujuk
+	// jawaban RAG sebelumnya dan tetap memakai syarat sitasi di bawah
+	// (docs/my_concern_greetings.md §6). Guard askReplay: balasan
+	// klarifikasi ("benar", "oke", "iya") tidak boleh tertelan jalur ini —
+	// blok pending ask di atas sudah lebih dulu menandai askReplay.
+	if image == nil && askReplay == nil && isPureSmallTalk(message) {
+		return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
+	}
+
 	// docs/my_concern_part3.md §3.3/§5.2 (C5): topic window = rentang pesan
 	// BERURUTAN yang nyambung dalam satu topik, dihitung ulang dari pesan
 	// tersimpan (tanpa state/DB baru). Semua keputusan berbasis riwayat di
@@ -2082,6 +2112,35 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 	// latency (cache lookup / vector search / LLM call), token usage, and
 	// whether an external API call happened at all.
 	started := time.Now()
+
+	// docs/my_concern_greetings.md Opsi C (guard fragmen pendek): pesan
+	// pendek yang SELURUH katanya kata kosong/basa-basi ("belum ada civa",
+	// "udah dong", "gitu aja") tanpa satu pun kata tanya maupun kata
+	// domain — bukan intent dokumen/berkas (dua gate di atas sudah
+	// mengembalikan sebelum titik ini) — tidak dikirim ke jalur RAG:
+	// embedding atas fragmen begitu lemah hampir pasti gagal ambang dan
+	// melahirkan fallback yang meng-echo fragmen sebagai "topik data"
+	// (docs/my_concern_greetings.md §1). Kata domain ("cuti", "gaji")
+	// BUKAN kata kosong — pesan domain pendek tetap ke jalur RAG seperti
+	// semula. Guard askReplay: balasan klarifikasi bebas dari guard ini.
+	if image == nil && askReplay == nil && isShortNonKnowledgeFragment(message) {
+		return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
+	}
+
+	// docs/my_concern_greetings.md Opsi E (klasifikasi intent via LLM):
+	// pesan pendek TANPA kata tanya yang lolos semua gate deterministik
+	// di atas adalah zona ambigu — satu panggilan klasifikasi kecil
+	// ("apakah pesan ini perlu pencarian basis pengetahuan?") menangkap
+	// parafrase basa-basi yang tidak terdaftar SEBELUM embedding
+	// dijalankan. PENGETAHUAN (atau klasifikasi gagal — fail-open ke
+	// status quo) → lanjut RAG; OBROLAN → jalur conversational.
+	// Pertanyaan ber-kata-tanya, intent dokumen/berkas, dan balasan
+	// klarifikasi tidak diklasifikasi ulang — sudah jelas jalurnya.
+	if image == nil && askReplay == nil && intentClassifyEligible(message) {
+		if !u.messageNeedsKnowledge(c.Context(), message, settings, sessionID, module) {
+			return u.replyConversational(c, sessionID, module, settings, conversation, userMessage)
+		}
+	}
 
 	// docs/score.md §3.5: the embedding query rides the last conversation
 	// turns so dangling follow-ups keep their antecedent; LLM-1 and the
@@ -4487,6 +4546,13 @@ const (
 	fallbackApologyFormat = "Mohon maaf ya, Bpk/Ibu. 🙏 Data atau informasi mengenai %q saat ini belum tersedia di sistem basis data Cilo."
 	fallbackQuickChatHint = "Kamu bisa coba tanyakan seputar {quick_chat_groups}! 😊"
 	fallbackContactHint   = "Jika informasi yang Anda cari memerlukan konfirmasi khusus dari bagian Human Capital, Anda dapat langsung mengajukan tiket ke tim SDM."
+	// fallbackMisunderstandingApology is the NON-KNOWLEDGE apology
+	// (docs/my_concern_greetings.md Opsi D): a small-talk/fragment/identity
+	// message that slipped past the gates and failed retrieval must not be
+	// echoed back as a missing "data topic" — the user never asked for
+	// data. Generic, never quotes the message, and the quick-chat hint +
+	// contact card that follow still guide the user to a real question.
+	fallbackMisunderstandingApology = "Mohon maaf ya, Bpk/Ibu. 🙏 Sepertinya saya belum menangkap maksud pesannya. Bisa dijelaskan kembali pertanyaannya dengan lebih spesifik seputar kepegawaian?"
 )
 
 // quickChatHintPrefix is the fixed lead-in of fallbackQuickChatHint before
@@ -5641,6 +5707,280 @@ func (a askReplayContext) promptBlock() string {
 // management?" â€” are answered by LLM-1 without retrieved context and without
 // citations (only once the conversation already showed a cited reply). Very
 // random questions match neither list and keep the fallback flow.
+// normalizeLettersOnly is the shared normalization of the deterministic
+// gates (the same lowercase/letters-only shape as isGreeting and
+// isConversationalFollowUp): lowercase, only ASCII letters and inner
+// spaces survive, whitespace collapsed — so "Halo, Cilo?" and "halo cilo"
+// normalize identically. Digits drop along with punctuation (the gates
+// compare words, not numbers).
+func normalizeLettersOnly(message string) string {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(message) {
+		if (r >= 'a' && r <= 'z') || r == ' ' {
+			builder.WriteRune(r)
+		}
+	}
+	return strings.Join(strings.Fields(builder.String()), " ")
+}
+
+// botIdentityPhrases are the bot-identity questions
+// (docs/my_concern_greetings.md Opsi A): "kamu siapa?" is a branding
+// question of the chatbot itself — never a knowledge question — matched as
+// substrings of a short normalized message.
+var botIdentityPhrases = []string{
+	"kamu siapa", "siapa kamu", "siapakah kamu", "kamu ini siapa", "siapa nih",
+	"apa itu cilo", "siapa cilo", "siapakah cilo", "kenalan cilo",
+	"apa itu civa", "siapa civa", "siapakah civa",
+	"kamu cilo atau civa", "cilo atau civa", "civa atau cilo",
+	"kamu cilo", "kamu civa", "apakah kamu cilo", "apakah kamu civa",
+	"kamu bot apa", "kamu robot apa", "apakah kamu bot", "apakah kamu robot",
+	"kamu manusia atau bot", "kamu bot atau manusia", "manusia atau robot",
+	"kamu robot", "kamu ai apa", "apakah kamu ai",
+	"apa nama kamu", "siapa nama kamu", "namamu siapa", "nama kamu siapa",
+	"siapa namamu", "namamu apa",
+	"perkenalkan dirimu", "perkenalkan diri kamu", "kenalkan dirimu",
+	"kenalkan diri kamu", "perkenalan diri", "kenalin dirimu",
+	"siapa yang menjawab", "siapa yang membalas", "siapa yang chat",
+	"ngobrol dengan siapa", "ngobrol sama siapa", "chat sama siapa",
+	"who are you", "what are you", "are you a bot", "are you a robot",
+	"are you human", "whats your name", "what is your name",
+}
+
+// isBotIdentityQuestion reports whether the message asks about the BOT
+// ITSELF (docs/my_concern_greetings.md Opsi A) — "kamu siapa?", "apa itu
+// Cilo?", "kamu Cilo atau Civa?" — a branding question answered
+// deterministically (replyIdentity) instead of running the RAG pipeline.
+// Short messages only: identity questions never run long, and a longer
+// message that merely embeds an identity phrase inside a real question
+// keeps the retrieval flow.
+func isBotIdentityQuestion(message string) bool {
+	normalized := normalizeLettersOnly(message)
+	if normalized == "" || len(normalized) > 60 {
+		return false
+	}
+	if len(strings.Split(normalized, " ")) > 6 {
+		return false
+	}
+	for _, phrase := range botIdentityPhrases {
+		if strings.Contains(normalized, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// smallTalkWellBeingPhrases are the how-are-you shapes of pure small talk
+// (docs/my_concern_greetings.md Opsi B): well-being questions are answered
+// conversationally on ANY turn — their reply never cites documents, so the
+// window-citations requirement of the contextual follow-up gate never
+// applied to them meaningfully. Matched as the WHOLE message (softeners
+// stripped), never as a substring — "apa kabar cuti saya" is a knowledge
+// question, not small talk.
+var smallTalkWellBeingPhrases = []string{
+	"apa kabar", "apa kabarnya", "apa kabar mu", "bagaimana kabar",
+	"bagaimana kabarmu", "bagaimana kabar mu", "gimana kabar",
+	"gimana kabarnya", "gimana kabarmu", "kabarmu", "kabarnya", "kabare",
+	"kabar kamu", "kabar mu", "kabar anda", "kabar", "kabarin",
+	"baik saja", "baik baik saja", "how are you", "how are u",
+}
+
+// smallTalkPhrases are the exact (softener-stripped) shapes of pure small
+// talk (docs/my_concern_greetings.md Opsi B): thanks and the cancel/
+// acknowledgment fragments the old contextual list did not carry
+// ("belum ada", "nggak jadi") — the doc's §2 case where a bare "belum ada"
+// fell through to RAG and was echoed by the fallback as a data topic.
+var smallTalkPhrases = []string{
+	"terima kasih", "thank you", "matursuwun", "matur suwun", "makasih banyak",
+	"belum ada", "sudah tidak ada", "nggak jadi", "tidak jadi", "gak jadi",
+	"ga jadi", "ngak jadi", "batal", "cancel", "gpp", "gapapa",
+	"tidak apa apa", "nggak apa apa", "tak apa apa", "yaudah", "ya sudah",
+}
+
+// smallTalkTokens are single words that carry the pure small-talk intent on
+// their own when the whole message is just tokens plus softeners ("sip",
+// "oke deh", "makasih ya kak"). Closing continuation words ("cukup",
+// "sekian", "selesai") are deliberately NOT tokens — a closing like "cukup
+// sekian" is a contextual continuation phrase (the citations gate of
+// isConversationalFollowUp) and only reaches the conversational path as an
+// all-filler fragment via isShortNonKnowledgeFragment.
+var smallTalkTokens = map[string]struct{}{
+	"makasih": {}, "mksh": {}, "thanks": {}, "thank": {}, "thx": {}, "trims": {},
+	"ok": {}, "oke": {}, "okeh": {}, "okee": {}, "sip": {}, "sipp": {},
+	"siap": {}, "noted": {}, "baik": {}, "paham": {}, "mengerti": {},
+	"benar": {}, "bener": {}, "mantap": {}, "good": {}, "bagus": {},
+	"great": {}, "nice": {}, "done": {}, "sudah": {}, "udah": {},
+	"iya": {}, "ya": {}, "yes": {}, "yoi": {}, "kabar": {}, "batal": {},
+	"cancel": {}, "gpp": {}, "gapapa": {}, "yaudah": {}, "haha": {},
+	"wkwk": {}, "hehe": {}, "lol": {},
+}
+
+// smallTalkFillerTokens are softeners ignored around the phrase/token
+// match ("makasih ya kak" → "makasih").
+var smallTalkFillerTokens = map[string]struct{}{
+	"ya": {}, "yah": {}, "yaa": {}, "kak": {}, "ka": {}, "pak": {}, "bu": {},
+	"sih": {}, "deh": {}, "dong": {}, "doh": {}, "oh": {}, "ooh": {}, "ah": {},
+	"wah": {}, "nih": {}, "tuh": {}, "loh": {}, "toh": {}, "nah": {}, "hmm": {},
+	"hm": {}, "hehe": {}, "haha": {}, "wkwk": {}, "bang": {}, "gan": {}, "bos": {},
+}
+
+// isPureSmallTalk reports whether the message is small talk that needs NO
+// retrieved context (docs/my_concern_greetings.md Opsi B): well-being
+// questions ("apa kabar?", "bagaimana kabarmu?"), thanks, short
+// acknowledgments ("oke", "sip"), and cancel/acknowledgment fragments
+// ("belum ada", "nggak jadi") are answered conversationally on ANY turn,
+// without the window-citations requirement. Every phrase is matched as the
+// WHOLE message (softeners stripped) — never as a substring — so "apa
+// kabar cuti saya" (a knowledge question) never matches. Contextual
+// continuation phrases ("ada lagi", "itu saja", "topik lain", "selain
+// itu") deliberately stay OUT of this list — they refer to a prior RAG
+// answer, so they keep the citations gate of isConversationalFollowUp
+// (docs/my_concern_greetings.md §6: jangan menghapus syarat sitasi untuk
+// frasa lanjutan kontekstual).
+func isPureSmallTalk(message string) bool {
+	normalized := normalizeLettersOnly(message)
+	if normalized == "" || len(normalized) > 40 {
+		return false
+	}
+	words := strings.Split(normalized, " ")
+	if len(words) > 4 {
+		return false
+	}
+	substantive := make([]string, 0, len(words))
+	for _, word := range words {
+		if _, filler := smallTalkFillerTokens[word]; filler {
+			continue
+		}
+		substantive = append(substantive, word)
+	}
+	joined := strings.Join(substantive, " ")
+	for _, phrase := range smallTalkWellBeingPhrases {
+		if joined == phrase {
+			return true
+		}
+	}
+	for _, phrase := range smallTalkPhrases {
+		if joined == phrase {
+			return true
+		}
+	}
+	if len(substantive) == 0 {
+		return false
+	}
+	for _, word := range substantive {
+		if _, ok := smallTalkTokens[word]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// fragmentFillerWords are the non-substantive vocabulary of the short
+// fragment guard (docs/my_concern_greetings.md Opsi C): negations,
+// existence verbs, pronouns, bot names, and discourse particles. A message
+// built ENTIRELY from them ("belum ada civa", "udah dong", "gitu aja")
+// cannot be a knowledge question. Domain nouns ("cuti", "gaji", "absensi")
+// are deliberately absent — a short message carrying one keeps the
+// retrieval flow (DROID.md fix-list behaviour FAQ: "cuti"/"gaji" tetap ke
+// retrieval, bukan balasan basa-basi).
+var fragmentFillerWords = map[string]struct{}{
+	"belum": {}, "sudah": {}, "ada": {}, "tidak": {}, "nggak": {}, "ngak": {},
+	"gak": {}, "ga": {}, "enggak": {}, "engga": {}, "udah": {}, "dah": {},
+	"iya": {}, "ya": {}, "yaa": {}, "ok": {}, "oke": {}, "okeh": {}, "sip": {},
+	"siap": {}, "noted": {}, "baik": {}, "benar": {}, "bener": {}, "paham": {},
+	"mengerti": {}, "mantap": {}, "bagus": {}, "good": {}, "done": {},
+	"selesai": {}, "sekian": {}, "cukup": {}, "terima": {}, "kasih": {},
+	"makasih": {}, "mksh": {}, "thanks": {}, "thank": {}, "thx": {}, "trims": {},
+	"kamu": {}, "mu": {}, "aku": {}, "ku": {}, "saya": {}, "dia": {}, "kita": {},
+	"mereka": {}, "bot": {}, "robot": {}, "ai": {}, "cilo": {}, "civa": {},
+	"gitu": {}, "gini": {}, "begini": {}, "begitu": {}, "aja": {}, "saja": {},
+	"jadi": {}, "nya": {}, "sih": {}, "kok": {}, "deh": {}, "dong": {}, "kak": {},
+	"ka": {}, "pak": {}, "bu": {}, "oh": {}, "ooh": {}, "ah": {}, "wah": {},
+	"nih": {}, "tuh": {}, "loh": {}, "toh": {}, "nah": {}, "emang": {},
+	"memang": {}, "kayak": {}, "kek": {}, "gpp": {}, "gapapa": {}, "yaudah": {},
+	"hmm": {}, "hm": {}, "hehe": {}, "haha": {}, "wkwk": {}, "bang": {},
+	"gan": {}, "bos": {}, "banyak": {}, "cuma": {}, "doang": {}, "lagi": {},
+	"mau": {}, "pengen": {}, "batal": {}, "cancel": {},
+}
+
+// isShortNonKnowledgeFragment reports whether the message is a short
+// fragment built ENTIRELY of non-substantive words
+// (docs/my_concern_greetings.md Opsi C): "< 3 kata substantif tanpa kata
+// tanya" implemented conservatively — every word must come from the filler
+// vocabulary, so unknown/domain words ("cuti tahunan") keep the retrieval
+// flow (status quo) while pure fragments ("belum ada civa", "udah dong")
+// are answered conversationally instead of being embedded, failing the
+// threshold, and echoed by the fallback as a missing "data topic".
+func isShortNonKnowledgeFragment(message string) bool {
+	normalized := normalizeLettersOnly(message)
+	if normalized == "" || len(normalized) > 30 {
+		return false
+	}
+	words := strings.Split(normalized, " ")
+	if len(words) > 4 {
+		return false
+	}
+	for _, word := range words {
+		if _, ok := fragmentFillerWords[word]; !ok {
+			return false
+		}
+	}
+	return len(words) > 0
+}
+
+// knowledgeQuestionWords are the question/intent words that make a message
+// look like KNOWLEDGE seeking (docs/my_concern_greetings.md Opsi D/E):
+// Indonesian question words plus the knowledge-intent verbs. The fallback
+// echoes the subject only for messages carrying one of these
+// ("pesan ber-kata-tanya substantif"); the LLM intent classifier skips
+// messages carrying one (already clearly knowledge).
+var knowledgeQuestionWords = map[string]struct{}{
+	"apa": {}, "apakah": {}, "berapa": {}, "berapakah": {}, "bagaimana": {},
+	"gimana": {}, "gimanakah": {}, "kapan": {}, "kapankah": {}, "siapa": {},
+	"siapakah": {}, "kenapa": {}, "kenapakah": {}, "mengapa": {}, "dimana": {},
+	"kemana": {}, "tolong": {}, "mohon": {}, "jelaskan": {}, "jelasin": {},
+	"sebutkan": {}, "list": {}, "daftar": {}, "tanya": {}, "nanya": {},
+	"bertanya": {}, "cara": {}, "caranya": {}, "syarat": {}, "prosedur": {},
+	"alur": {}, "aturan": {}, "ketentuan": {}, "kebijakan": {}, "definisi": {},
+	"arti": {}, "artinya": {}, "bedanya": {}, "perbedaan": {}, "batas": {},
+	"jatah": {}, "biaya": {}, "nominal": {}, "sanksi": {}, "hukuman": {},
+	"hak": {}, "kewajiban": {}, "tunjangan": {}, "potongan": {}, "rumus": {},
+	"hitung": {}, "mau": {}, "ingin": {}, "minta": {}, "butuh": {}, "bisa": {},
+	"boleh": {}, "ada": {}, "punya": {}, "tersedia": {}, "kirim": {},
+	"baca": {}, "lihat": {}, "buka": {}, "download": {}, "unduh": {},
+	"share": {}, "bagikan": {}, "cari": {}, "bantu": {}, "bantuan": {},
+	"jam": {}, "tanggal": {}, "manfaat": {}, "keuntungan": {}, "risiko": {},
+}
+
+// isNonKnowledgeMessage reports whether a message that FAILED retrieval
+// is a non-knowledge message after all (docs/my_concern_greetings.md Opsi
+// D): small talk / fragments / identity shapes that slipped past the
+// gates, or a short message without a single question word. Such messages
+// get the generic "belum menangkap maksud" apology instead of the
+// data-topic echo — the echo stays reserved for substantive
+// question-worded messages ("berapa hari cuti tahunan").
+func isNonKnowledgeMessage(message string) bool {
+	normalized := normalizeLettersOnly(message)
+	if normalized == "" {
+		return true
+	}
+	if len(normalized) > 60 {
+		return false
+	}
+	if isBotIdentityQuestion(message) || isPureSmallTalk(message) || isShortNonKnowledgeFragment(message) {
+		return true
+	}
+	words := strings.Split(normalized, " ")
+	if len(words) > 4 {
+		return false
+	}
+	for _, word := range words {
+		if _, ok := knowledgeQuestionWords[word]; ok {
+			return false
+		}
+	}
+	return true
+}
+
 var conversationalFollowUpTokens = map[string]struct{}{
 	"hai": {}, "hi": {}, "halo": {}, "hello": {}, "hey": {},
 	"makasih": {}, "mksh": {}, "thanks": {}, "thank": {}, "thx": {}, "trims": {},
@@ -5875,6 +6215,86 @@ func isCheckProbe(message string) bool {
 	return len(words) > 0
 }
 
+// docs/my_concern_greetings.md Opsi E (klasifikasi intent via LLM): pesan
+// pendek ambigu — lolos semua gate deterministik, tanpa satu pun kata
+// tanya — diklasifikasi ulang oleh SATU panggilan LLM kecil sebelum
+// embedding dijalankan. Batas-batasnya:
+const (
+	// intentClassifierMaxWords bounds which messages get classified: only
+	// short ones (the doc's "pesan pendek") — longer messages are
+	// substantive enough to keep the retrieval flow.
+	intentClassifierMaxWords = 4
+	// intentClassifierMaxTokens is the classification answer budget: the
+	// model must answer a single word (PENGETAHUAN/OBROLAN).
+	intentClassifierMaxTokens = 16
+)
+
+// intentClassifierSystemInstruction asks for the single-word verdict.
+const intentClassifierSystemInstruction = "Kamu pengklasifikasi pesan untuk chatbot kepegawaian internal bernama Cilo. " +
+	"Tentukan apakah pesan pengguna perlu dicari di basis pengetahuan kepegawaian " +
+	"(dokumen kebijakan, SOP, atau FAQ — misalnya cuti, absensi, gaji, lembur, klaim, kontrak, perjalanan dinas, atau permintaan dokumen) " +
+	"atau tidak perlu (basa-basi, sapaan, kabar, identitas bot, fragmen acknowledgment seperti \"belum ada\" atau \"nggak jadi\", atau obrolan umum di luar kepegawaian). " +
+	"Jawab HANYA satu kata: PENGETAHUAN bila pesan perlu pencarian basis pengetahuan, atau OBROLAN bila tidak perlu. Jangan menulis kata lain."
+
+// intentClassifyEligible reports whether the message should be classified
+// by the LLM intent classifier before embedding
+// (docs/my_concern_greetings.md Opsi E): short, and carrying NO question
+// word (a question word already marks it as knowledge — classifying it
+// again only wastes a call), and not a document/file intent (those have
+// their own dedicated paths). The eligible zone is exactly the ambiguous
+// short fragment: "gaji saya" → classified; "berapa jatah cuti" → straight
+// to RAG.
+func intentClassifyEligible(message string) bool {
+	if wordCount(message) > intentClassifierMaxWords {
+		return false
+	}
+	normalized := normalizeLettersOnly(message)
+	if normalized == "" {
+		return false
+	}
+	if documentPresenceIntent(message) || fileRequestIntent(message) {
+		return false
+	}
+	for _, word := range strings.Split(normalized, " ") {
+		if _, ok := knowledgeQuestionWords[word]; ok {
+			return false
+		}
+	}
+	return true
+}
+
+// messageNeedsKnowledge classifies a short ambiguous message via one tiny
+// LLM call (docs/my_concern_greetings.md Opsi E) BEFORE the embedding
+// runs: "PENGETAHUAN" → the RAG pipeline continues; "OBROLAN" → the
+// conversational path. FAIL-OPEN by design — an error, timeout, or
+// ambiguous answer keeps the knowledge flow (status quo), so the
+// classifier can only ever REDUCE wasted retrieval, never break a real
+// question.
+func (u *chatUseCase) messageNeedsKnowledge(ctx context.Context, message string, settings helper.AppSettings, sessionID string, module string) bool {
+	module += " - CLASSIFY INTENT"
+	prompt := "Pesan pengguna: " + strings.TrimSpace(message)
+	u.logLLMRequest(sessionID, module, "intent", intentClassifierSystemInstruction, prompt)
+	if u.Gemini == nil {
+		return true
+	}
+	classifyCtx, cancel := context.WithTimeout(ctx, generationTimeout(settings))
+	defer cancel()
+	gen, err := u.Gemini.GenerateAnswer(classifyCtx, intentClassifierSystemInstruction, prompt, 0, intentClassifierMaxTokens)
+	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "klasifikasi intent gagal, pesan diproses sebagai pertanyaan pengetahuan",
+			"error":   err.Error(),
+		})).Warn("")
+		return true
+	}
+	if strings.Contains(strings.ToUpper(strings.TrimSpace(gen.Text)), "OBROLAN") {
+		u.logLLMAnswer(sessionID, module, "intent", gen.Text, "OBROLAN", fiber.Map{"intent": "OBROLAN"})
+		return false
+	}
+	u.logLLMAnswer(sessionID, module, "intent", gen.Text, "PENGETAHUAN", fiber.Map{"intent": "PENGETAHUAN"})
+	return true
+}
+
 // conversationalSystemInstruction guides LLM-1 for the mild follow-ups
 // (DROID.md chat item 3) and the greetings (fix-list terbaru: "kalau sapaan
 // atau hal yang berkaitan seperti selamat pagi, siang, sore, malam, sampai
@@ -5882,12 +6302,20 @@ func isCheckProbe(message string) bool {
 // a short, warm, conversational answer — returning a greeting, acknowledging
 // thanks, or offering the available quick-chat topics — without inventing
 // policy details.
+// docs/my_concern_greetings.md Opsi B/C/E: jalur ini kini juga menerima
+// kabar ("apa kabar?"), fragmen acknowledgment ("belum ada", "nggak
+// jadi"), dan parafrase basa-basi hasil klasifikasi intent — instruksinya
+// diperluas supaya bentuk-bentuk itu dibalas konfirmasi singkat yang ramah,
+// bukan pertanyaan klarifikasi.
 const conversationalSystemInstruction = "Kamu adalah Cilo, asisten kepegawaian internal. " +
 	"Pengguna mengirim pesan basa-basi atau pertanyaan lanjutan di luar dokumen " +
 	"(misalnya menyapa seperti selamat pagi/siang/sore/malam atau sampai jumpa, " +
-	"berterima kasih, menyepakati, atau menanyakan topik apa lagi yang tersedia). " +
+	"berterima kasih, menyepakati, menanyakan kabar seperti \"apa kabar?\" atau \"bagaimana kabarmu?\", " +
+	"mengirim fragmen singkat seperti \"belum ada\", \"sudah tidak ada\", atau \"nggak jadi\", " +
+	"atau menanyakan topik apa lagi yang tersedia). " +
 	"Pesan cek koneksi seperti \"test\"/\"tes\"/\"cek\" atau ketikan acak tanpa makna dibalas dengan pembukaan singkat yang ramah dan menawarkan bantuan " +
 	"(misalnya \"Halo! Ada yang bisa saya bantu seputar kepegawaian?\"), bukan dengan pertanyaan klarifikasi. " +
+	"Fragmen acknowledgment dibalas konfirmasi singkat (misalnya \"oke, sudah dicatat ya!\") lalu menawarkan bantuan — jangan bertanya klarifikasi atas fragmen sesingkat itu. " +
 	"Bila pesan pengguna memuat kata kasar atau tidak sopan, balas tetap tenang dan sopan tanpa membalas ataupun mengulangi kata-kasarnya. " +
 	"Balas singkat, hangat, dan sopan dalam Bahasa Indonesia; sapaan dibalas sapaan " +
 	"yang senada dan perpisahan ditutup dengan hangat. " +
@@ -6057,6 +6485,101 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		Citations:           []CitationData{},
 		CreatedAt:           assistantMessage.CreatedAt,
 	})
+}
+
+// identityIntroText is the deterministic bot introduction
+// (docs/my_concern_greetings.md Opsi A): a branding question ("kamu
+// siapa?") gets a static, instant, consistent answer — mirroring the
+// welcome intro's voice ("Aku Cilo, asisten kepegawaianmu") and stating
+// the answer's grounding (basis pengetahuan + sitasi) so the identity
+// reply matches what the bot actually does.
+const identityIntroText = "Aku Cilo, asisten kepegawaian internal. Aku menjawab dari basis pengetahuan kepegawaian — dokumen kebijakan, SOP, dan FAQ — lengkap dengan sitasi sumbernya, jadi jawabannya bukan karangan. Ada yang bisa aku bantu seputar kepegawaian hari ini? 😊"
+
+// replyIdentity serves the deterministic bot-identity answer
+// (docs/my_concern_greetings.md Opsi A): no LLM call, no retrieval, no
+// cache — instant (milliseconds), identical on every ask, and the turn
+// counts as ANSWERED so the unanswered metric is not polluted by identity
+// questions. The quick-chat groups chip rides along so the user can pick
+// a topic immediately. Persisted and logged like every other turn.
+func (u *chatUseCase) replyIdentity(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message) error {
+	// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+	// mencatat request/response-nya sendiri (modul anak + induk).
+	module += " - REPLY IDENTITY"
+	started := time.Now()
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversation.ID,
+		"message":         userMessage.Text,
+	})).Info("")
+	// An identity question is a NEW question — any pending clarification
+	// expires here like every other non-ask path.
+	u.clearPendingAsk(conversation.ID, sessionID, module)
+
+	reply := cachedAnswer{
+		Answer:   identityIntroText,
+		Answered: true,
+		Source:   entity.SourceRAG,
+		// Fully deterministic — both confidence components are 1 (the same
+		// convention as the shortcut template replies).
+		Confidence:          1,
+		ConfidenceEmbedding: 1,
+		ConfidenceAnswer:    1,
+		Bubbles:             textBubbles(identityIntroText),
+	}
+	// The quick-chat groups chip after the introduction text, mirroring
+	// the neutral branch of replyConversational.
+	reply.Bubbles = append(reply.Bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups(sessionID, module)})
+
+	assistantMessage := &entity.Message{
+		ConversationID: conversation.ID,
+		Sender:         entity.SenderBot,
+		Text:           reply.Answer,
+		Source:         reply.Source,
+		Confidence:     reply.Confidence,
+		Unanswered:     !reply.Answered,
+		LatencyMs:      int(time.Since(started).Milliseconds()),
+		APICall:        false,
+	}
+	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
+		return fiber.NewError(fiber.StatusInternalServerError, "Gagal menyimpan jawaban")
+	}
+
+	if err := u.Repo.MarkUserMessageUnanswered(userMessage.ID, false); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal menandai pesan terjawab",
+			"error":   err.Error(),
+		})).Warn("")
+	}
+	if err := u.Repo.UpdateConversationStats(conversation.ID, 2, true); err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "gagal memperbarui statistik percakapan",
+			"error":   err.Error(),
+		})).Warn("")
+	}
+
+	response := ChatResponse{
+		ConversationID: strconv.FormatInt(conversation.ID, 10),
+		MessageID:      strconv.FormatInt(assistantMessage.ID, 10),
+		Sender:         entity.SenderBot,
+		Answer:         reply.Answer,
+		Text:           reply.Answer,
+		Answered:       reply.Answered,
+		Unanswered:     !reply.Answered,
+		Source:         reply.Source,
+		Confidence:     reply.Confidence,
+		// Deterministic turn: both components mirror each other at 1.
+		ConfidenceEmbedding: reply.ConfidenceEmbedding,
+		ConfidenceAnswer:    reply.ConfidenceAnswer,
+		Bubbles:             reply.Bubbles,
+		Citations:           []CitationData{},
+		CreatedAt:           assistantMessage.CreatedAt,
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"conversation_id": response.ConversationID,
+		"source":          response.Source,
+		"identity":        true,
+	})).Info("")
+	return helper.OK(c, "Jawaban berhasil dibuat", response)
 }
 
 // impoliteRefusalText is the fixed polite refusal for abuse-heavy messages
@@ -6260,7 +6783,18 @@ func (u *chatUseCase) buildFallbackAnswer(message string, conversationCategory *
 	if subject == "" {
 		subject = "gambar yang Anda kirim"
 	}
-	answer, err := u.buildFallbackWithApology(fmt.Sprintf(fallbackApologyFormat, subject), conversationCategory, embeddingConfidence, sessionID, module)
+	// docs/my_concern_greetings.md Opsi D (dua jenis fallback): pesan
+	// non-pengetahuan (small talk/fragmen/identitas yang lolos gate, atau
+	// fragmen pendek tanpa satu pun kata tanya) TIDAK memakai template
+	// maaf yang meng-echo isi pesan sebagai "topik data" — basa-basi
+	// di-framing sebagai pertanyaan data yang gagal justru membingungkan
+	// (docs/my_concern_greetings.md §1). Echo topik tetap dipakai hanya
+	// untuk pesan ber-kata-tanya substantif ("berapa hari cuti tahunan").
+	apology := fmt.Sprintf(fallbackApologyFormat, subject)
+	if isNonKnowledgeMessage(message) {
+		apology = fallbackMisunderstandingApology
+	}
+	answer, err := u.buildFallbackWithApology(apology, conversationCategory, embeddingConfidence, sessionID, module)
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"answered": answer.Answered,
 	})).Info("")

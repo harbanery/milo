@@ -33,8 +33,10 @@ func TestIsGreeting(t *testing.T) {
 		// basa-basi).
 		"halo saya mau tanya cuti",
 		"halo apakah gajian tanggal berapa",
-		// Courtesy follow-ups are NOT greetings (they keep the citations
-		// gate of isConversationalFollowUp).
+		// Courtesy follow-ups are NOT greetings (docs/my_concern_greetings.md
+		// Opsi B: "terima kasih"/"oke" kini dijawab jalur isPureSmallTalk
+		// TANPA syarat sitasi — bukan lagi gate sitasi
+		// isConversationalFollowUp — tetap bukan sapaan isGreeting).
 		"terima kasih", "oke",
 		// Random short words that are neither greeting nor courtesy.
 		"cuti", "gaji",
