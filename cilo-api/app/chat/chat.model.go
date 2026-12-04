@@ -217,6 +217,14 @@ type cachedAnswer struct {
 	// SendMessage records it as the conversation's pending ask in Redis and
 	// the next yes/no answer resolves it.
 	IsAsk bool `json:"is_ask,omitempty"`
+	// RetrievalRan reports that the turn which produced this answer really
+	// executed a retrieval (embedding/vector/keyword search) on the
+	// document store (docs/my_concern_sitasi.md Patch 5 — statistik jujur).
+	// Deterministic replays from stored rows (reference/focus document)
+	// never set it, so the persisted messages.api_call stays false for
+	// them. Runtime flag only — never serialized to the messages table
+	// (mirrors FaqBacked's lifetime).
+	RetrievalRan bool `json:"retrieval_ran,omitempty"`
 	// Tokens consumed by the LLM call that originally produced this answer
 	// (DROID.md chat flow step 5). They are persisted with the cache so the
 	// BOT message of a fresh generation records its own cost; a cache-hit

@@ -882,11 +882,14 @@ func topicName(category *entity.QuickChatCategory) string {
 // builds — instead of running a fresh retrieval over the weak embedding
 // signal of "kirim file-nya", which kept drifting to unrelated documents.
 //
-// It reports handled=false when the conversation has no stored DOCUMENT
-// citation to replay (an opening file request, or only unanswered turns so
-// far): the caller then falls through to the normal RAG flow, whose
-// flag-sitasi machinery (buildFileRequestAnswer / fileRequestCitations)
-// still guarantees a citation answer when retrieval finds the document.
+// It reports handled=false when the window has no stored DOCUMENT
+// citation to replay (an opening file request, a degraded window, or only
+// unanswered turns so far): the caller then resolves the FOCUS document of
+// the last bot turn (focusDocumentOf / resolveCitationsByTitle —
+// docs/my_concern_sitasi.md Patch 2-4), and only a focus-less subject
+// falls through to the normal RAG flow, whose flag-sitasi machinery
+// (buildFileRequestAnswer / fileRequestCitations) still guarantees a
+// citation answer when retrieval finds the document.
 //
 // DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
 // mencatat request/response-nya sendiri (modul anak + induk).
@@ -1037,7 +1040,14 @@ func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string
 	answer := cachedAnswer{
 		Answer:   text,
 		Answered: true,
-		Source:   entity.SourceCache,
+		// docs/my_concern_sitasi.md Patch 5 (source/cache jujur): sitasi
+		// ini berasal dari rows message_citations milik pesan
+		// sumbernya — bukan dari cache jawaban RAG. Menandai SourceCache
+		// + CacheHit=true membuat analitik meyakini cache mengirim
+		// dokumen (padahal cache jawaban tidak pernah menyimpan sitasi),
+		// sehingga insiden seperti ini sulit didiagnosis dari data.
+		// Jawaban di-sajikan ulang secara deterministik atas sumber RAG.
+		Source: entity.SourceRAG,
 		// Deterministic replay of already-delivered citations — no
 		// retrieval ran, so the embedding component mirrors the answer
 		// component (DROID.md fix-list confidence average).
@@ -1063,8 +1073,10 @@ func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string
 		Source:         answer.Source,
 		Confidence:     answer.Confidence,
 		Unanswered:     !answer.Answered,
-		CacheHit:       true,
-		LatencyMs:      int(time.Since(started).Milliseconds()),
+		// docs/my_concern_sitasi.md Patch 5: CacheHit hanya untuk replay
+		// cache jawaban — jalur ini membaca message_citations langsung.
+		CacheHit:  false,
+		LatencyMs: int(time.Since(started).Milliseconds()),
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", helper.MessageLog(fiber.StatusInternalServerError, err))).Error("")
@@ -1115,6 +1127,271 @@ func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string
 		"answer":          response.Answer,
 	})).Info("")
 	return true, helper.OK(c, "Jawaban berhasil dibuat", response)
+}
+
+// lastBotRow returns the LAST bot message of a lookback, newest-first
+// semantics (docs/my_concern_sitasi.md Patch 2): the focus antecedent of a
+// document request is the immediately preceding bot turn, nothing older.
+func lastBotRow(rows []entity.Message) (entity.Message, bool) {
+	for index := len(rows) - 1; index >= 0; index-- {
+		if rows[index].Sender == entity.SenderBot {
+			return rows[index], true
+		}
+	}
+	return entity.Message{}, false
+}
+
+// focusDocument is the document the LAST bot turn was about
+// (docs/my_concern_sitasi.md Patch 2): Citations is set when the focus
+// resolved from STORED message_citations (deterministic), while a
+// narrative-only focus carries just the Title for the title resolution
+// (Patch 3). MessageID is the source bot message.
+type focusDocument struct {
+	MessageID int64
+	Title     string
+	Citations []CitationData
+}
+
+// focusDocumentOf resolves the focus document of a document request from
+// the LAST bot turn only (docs/my_concern_sitasi.md Patch 2 §4.1):
+// (a) stored document citations of the last bot message → enriched
+// CitationData, ready to ship — narrowed by the source text's own
+// references (resolveReferencedCitations: penanda [n] / nama ternarasi /
+// default top-1) unless the request says "semua/daftar" (T3 vs T4: jawaban
+// dari 3 dokumen → permintaan biasa mengirim 1 dokumen paling relevan,
+// "kirim semua dokumennya" mengirim 3); (b) the narrative title
+// ("Menurut <judul>, …") for legacy rows without stored citations — the
+// caller resolves it via resolveCitationsByTitle; (c) neither → ok=false
+// so the caller asks which document instead of guessing
+// (no silent substitution). It never scans older turns, so an old cited
+// message from a different topic can never be substituted for the focus.
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) focusDocumentOf(window topicWindow, userMessage string, sessionID string, module string) (focusDocument, bool) {
+	module += " - FOCUS DOCUMENT"
+	row, ok := lastBotRow(window.RecentRows)
+	if !ok {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"source": "none",
+			"reason": "lookback tanpa pesan BOT",
+		})).Info("")
+		return focusDocument{}, false
+	}
+	stored, err := u.Repo.ListCitationsByMessageIDs([]int64{row.ID})
+	if err != nil {
+		// Degraded-but-continuing (DROID.md fix-list logger #4): sitasi
+		// fokus tidak terbaca — fokus jatuh ke judul narasi/klarifikasi.
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning":    "sitasi pesan BOT terakhir tidak terbaca",
+			"error":      err.Error(),
+			"message_id": row.ID,
+		})).Warn("")
+		stored = nil
+	}
+	chunkIDs := make([]int64, 0, len(stored))
+	for _, citation := range stored {
+		if citation.ChunkID != nil {
+			chunkIDs = append(chunkIDs, *citation.ChunkID)
+		}
+	}
+	refs := map[int64]DocumentRef{}
+	if len(chunkIDs) > 0 {
+		if documentRefs, refErr := u.Repo.DocumentRefsByChunkIDs(chunkIDs); refErr == nil {
+			refs = documentRefs
+		} else {
+			u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+				"warning": "gagal me-resolve dokumen sitasi fokus, chip tanpa pengayaan",
+				"error":   refErr.Error(),
+			})).Warn("")
+		}
+	}
+	data := make([]CitationData, 0, len(stored))
+	for _, citation := range stored {
+		if citation.ChunkID == nil {
+			continue // FAQ/legacy rows are not deliverable documents
+		}
+		item := citationToData(citation)
+		enrichCitationFromDocument(&item, citation.ChunkID, refs)
+		data = append(data, item)
+	}
+	// Citation policy (docs/my_concern_sitasi.md tabel T4 vs T3): tanpa
+	// "semua/daftar", hanya dokumen yang BENAR-BENAR dirujuk teks pesan
+	// sumber (penanda [n] / nama ternarasi / default top-1) yang dikirim —
+	// resolveReferencedCitations tidak pernah mengosongkan input
+	// non-kosong, jadi fokus tidak jatuh ke jalur salah.
+	if !documentEnumerate(userMessage) && len(data) > 1 {
+		total := len(data)
+		data = resolveReferencedCitations(row.Text, data)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"action":     "RESOLVE CITATIONS",
+			"message_id": row.ID,
+			"total":      total,
+			"kept":       len(data),
+		})).Info("")
+	}
+	focus, ok := focusDocumentFromRow(row, data)
+	source := "none"
+	if ok {
+		if len(focus.Citations) > 0 {
+			source = "stored_citations"
+		} else {
+			source = "narrative_title"
+		}
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"source":     source,
+		"message_id": row.ID,
+		"citations":  len(focus.Citations),
+		"title":      focus.Title,
+	})).Info("")
+	return focus, ok
+}
+
+// focusDocumentFromRow is the pure core of focusDocumentOf — the §4.1
+// decision over ONE bot row's already-loaded document citations and text
+// (docs/my_concern_sitasi.md Patch 2): (a) stored document citations →
+// ready-to-ship deterministic focus; (b) narrative title for legacy rows
+// without stored citations (resolved by the caller via Patch 3);
+// (c) neither → ok=false, the caller asks instead of guessing.
+func focusDocumentFromRow(row entity.Message, citations []CitationData) (focusDocument, bool) {
+	if len(citations) > 0 {
+		return focusDocument{MessageID: row.ID, Title: citations[0].DocumentTitle, Citations: citations}, true
+	}
+	if title := narratedDocumentTitle(row.Text); title != "" {
+		return focusDocument{MessageID: row.ID, Title: title}, true
+	}
+	return focusDocument{}, false
+}
+
+// resolveCitationsByTitle turns a narrated document title into ready-to-ship
+// citations WITHOUT any LLM call (docs/my_concern_sitasi.md Patch 3): the
+// title's keyword terms feed SearchDocumentChunks (ILIKE on d.title AND
+// c.content, AKTIF documents only — no new SQL), the best-matching document
+// title wins (bestTitleMatch score gate — a document that merely shares one
+// common word never wins), then buildCitations/merge/narrow produce exactly
+// one chip per document. allowAll honors an explicit "semua/daftar"
+// enumeration (C2). nil when nothing clears the gate — the caller then
+// falls back to the presence flow instead of shipping a wrong document
+// (sabuk pengaman, docs/my_concern_sitasi.md Patch 6).
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) resolveCitationsByTitle(title string, allowAll bool, sessionID string, module string) []CitationData {
+	module += " - RESOLVE CITATIONS BY TITLE"
+	terms := documentTitleTerms(title)
+	if len(terms) == 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"found":  false,
+			"reason": "judul tanpa kata kunci",
+			"title":  title,
+		})).Info("")
+		return nil
+	}
+	chunks, err := u.Repo.SearchDocumentChunks(terms, vectorSearchLimit)
+	if err != nil {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"warning": "pencarian judul dokumen gagal, fokus tanpa sitasi",
+			"error":   err.Error(),
+		})).Warn("")
+		return nil
+	}
+	if len(chunks) == 0 {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"found": false,
+			"title": title,
+		})).Info("")
+		return nil
+	}
+	titles := make([]string, 0, len(chunks))
+	seen := map[string]struct{}{}
+	for _, chunk := range chunks {
+		if _, dup := seen[chunk.DocumentTitle]; !dup {
+			seen[chunk.DocumentTitle] = struct{}{}
+			titles = append(titles, chunk.DocumentTitle)
+		}
+	}
+	best := bestTitleMatch(title, titles)
+	if best == "" {
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"found":   false,
+			"reason":  "tidak ada judul yang mirip cukup",
+			"title":   title,
+			"matches": len(titles),
+		})).Info("")
+		return nil
+	}
+	focused := make([]VectorResult, 0, len(chunks))
+	for _, chunk := range chunks {
+		if chunk.DocumentTitle == best {
+			focused = append(focused, chunk)
+		}
+	}
+	citations, _ := buildCitations(focused, firstCategoryID(focused, nil), title, "")
+	merged, _ := mergeCitationsByDocument(citations)
+	// docs/my_concern_sitasi.md Patch 4: teks tanpa nama/penanda → default
+	// top-1 global (C1: tepat 1 chip) — "semua/daftar" eksplisit (C2)
+	// mempertahankan seluruh dokumen fokus.
+	narrowed, _ := narrowCitations("", merged, allowAll)
+	if len(narrowed) == 0 {
+		narrowed = merged
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"found":     true,
+		"title":     best,
+		"chunks":    len(focused),
+		"citations": len(narrowed),
+	})).Info("")
+	return narrowed
+}
+
+// replyFileRequestForDocument answers a subject-less document request with
+// the FOCUS document deterministically (docs/my_concern_sitasi.md Patch 4):
+// merge per document (exactly one chip per document), presign URLs, and the
+// "Menurut **<judul>**, <lokasi>." narrative — no LLM call, no new
+// retrieval, so the reply can never drift to another document. The pre-merge
+// rows freeze through the SAME persistence path as every presence reply
+// (persistDocumentPresenceReply: messages + message_citations + stats).
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) replyFileRequestForDocument(c *fiber.Ctx, sessionID string, module string, conversation *entity.Conversation, userMessage *entity.Message, focus focusDocument) error {
+	module += " - REPLY FILE REQUEST FOR FOCUS DOCUMENT"
+	started := time.Now()
+	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
+		"conversation_id": conversation.ID,
+		"message":         userMessage.Text,
+		"focus_message":   focus.MessageID,
+		"focus_title":     focus.Title,
+	})).Info("")
+
+	unmerged := focus.Citations
+	citations, _ := mergeCitationsByDocument(unmerged)
+	citations = u.presignCitations(c.Context(), citations, sessionID, module)
+	text := fileCitationNarrative(citations)
+
+	answer := cachedAnswer{
+		Answer:   text,
+		Answered: true,
+		Source:   entity.SourceRAG,
+		// Deterministic replay of the focus document's citations — no
+		// retrieval, no LLM-1, so both components mirror each other
+		// (DROID.md fix-list confidence average).
+		Confidence:          1,
+		ConfidenceEmbedding: 1,
+		ConfidenceAnswer:    1,
+		Bubbles:             textBubbles(text),
+		Citations:           citations,
+		// Pre-merge rows: a repeat request rebuilds the identical combined
+		// location (same FreezeCitations mechanic as every delivery turn).
+		FreezeCitations: unmerged,
+	}
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"citations": len(citations),
+		"title":     focus.Title,
+		"answer":    text,
+	})).Info("")
+	return u.persistDocumentPresenceReply(c, sessionID, module, conversation, userMessage, answer, started)
 }
 
 // documentSubjectStopwords are the words a document request/presence
@@ -1234,11 +1511,12 @@ func (u *chatUseCase) replyDocumentPresence(c *fiber.Ctx, sessionID string, modu
 	threshold := float64(settings.Threshold)
 
 	// docs/my_concern_sitasi.md §5.5 ("Pertanyaan keberadaan yang merujuk
-	// pesan lama"): pertanyaan yang memuat penanda rujukan
-	// (tadi/tersebut/itu/…) TIDAK dijawab retrieval baru — dijawab dari
-	// sitasi pesan BOT bersitasi terakhir di lookback 16 pesan, agar
-	// dokumen yang tidak pernah dikirim tidak bisa muncul; bila tidak ada
-	// pesan bersitasi, jatuh ke alur normal di bawah.
+	// pesan lama") + Patch 2 (fokus giliran BOT terakhir): pertanyaan yang
+	// memuat penanda rujukan (tadi/tersebut/itu/…) TIDAK dijawab retrieval
+	// baru — dijawab dari sitasi pesan BOT TEPAT SEBELUMNYA, agar dokumen
+	// yang tidak pernah dikirim tidak bisa muncul; bila bot terakhir tidak
+	// bersitasi, jatuh ke alur normal di bawah (bukan pindai 16 pesan
+	// mundur yang bisa menukar topik).
 	if documentReferenceIntent(userMessage.Text) {
 		if sourceRow, rowCitations, ok := u.previousBotCitationRow(window, sessionID, module); ok {
 			if handled, err := u.replyDocumentPresenceFromRow(c, sessionID, module, conversation, userMessage, sourceRow, rowCitations, started); err != nil || handled {
@@ -1299,6 +1577,10 @@ func (u *chatUseCase) replyDocumentPresence(c *fiber.Ctx, sessionID string, modu
 			Answer:   text,
 			Answered: true,
 			Source:   entity.SourceRAG,
+			// docs/my_concern_sitasi.md Patch 5: giliran presence yang
+			// MENJAWAB benar-benar menjalankan retrieval (embedding +
+			// pencarian) — dicatat jujur untuk statistik APICall.
+			RetrievalRan: true,
 			// Confidence dari skor retrieval (docs/my_concern_part3.md §8
 			// risiko 6: jalur tanpa LLM mengisi confidence dari skor
 			// retrieval agar tetap bermakna di dashboard/monitoring).
@@ -1331,6 +1613,9 @@ func (u *chatUseCase) replyDocumentPresence(c *fiber.Ctx, sessionID string, modu
 		Answer:   text,
 		Answered: true,
 		Source:   entity.SourceRAG,
+		// docs/my_concern_sitasi.md Patch 5: giliran presence yang
+		// MENJAWAB benar-benar menjalankan retrieval — dicatat jujur.
+		RetrievalRan: true,
 		// Deterministic narrative from the retrieval matches — komponen
 		// answer mengikuti komponen embedding (rata-rata = skor retrieval).
 		Confidence:          confidence,
@@ -1422,7 +1707,10 @@ func (u *chatUseCase) replyDocumentPresenceFromRow(c *fiber.Ctx, sessionID strin
 	answer := cachedAnswer{
 		Answer:   text,
 		Answered: true,
-		Source:   entity.SourceCache,
+		// docs/my_concern_sitasi.md Patch 5 (source jujur): chips berasal
+		// dari rows message_citations pesan sumbernya (jalur RAG), bukan
+		// dari cache jawaban — SourceCache membuat analitik salah baca.
+		Source: entity.SourceRAG,
 		// Deterministic replay of already-delivered citations — no
 		// retrieval ran, so both components mirror each other (DROID.md
 		// fix-list confidence average).
@@ -1470,10 +1758,13 @@ func (u *chatUseCase) persistDocumentPresenceReply(c *fiber.Ctx, sessionID strin
 		Source:         answer.Source,
 		Confidence:     answer.Confidence,
 		Unanswered:     !answer.Answered,
-		// Retrieval ran (embedding + vector search) on every answering
-		// turn of this path; the pure clarification asked nothing — tokens
-		// stay 0 either way (no LLM-1 answer generation).
-		APICall:   !answer.IsAsk,
+		// docs/my_concern_sitasi.md Patch 5 (statistik jujur): APICall
+		// hanya untuk giliran yang benar-benar menjalankan retrieval
+		// (answer.RetrievalRan, mis. jalur presence atas subjek).
+		// Replay deterministik dari rows (reference/focus document) dan
+		// klarifikasi murni tidak menyentuh API — tokens tetap 0 (no
+		// LLM-1 answer generation).
+		APICall:   answer.RetrievalRan,
 		LatencyMs: int(time.Since(started).Milliseconds()),
 	}
 	if err := u.Repo.CreateMessage(assistantMessage); err != nil {
@@ -2059,49 +2350,43 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 				fileSubject = documentRequestSubject(askReplay.Question)
 			}
 			if fileSubject == "" {
-				// docs/my_concern_sitasi.md §5.5 (pengecualian C4): window
-				// topik kosong + tanpa subjek → cek pesan BOT TERAKHIR di
-				// lookback 16 pesan BERTANDA sitasi dokumen; bila ada,
-				// JANGAN bertanya — langsung replay dokumen pesan itu
-				// (window satu pesan), sehingga dokumen di luar pesan
-				// tersebut tidak mungkin ikut keluar. Klarifikasi hanya
-				// lahir bila conversation benar-benar belum pernah
-				// menarasikan dokumen.
-				if sourceRow, _, ok := u.previousBotCitationRow(window, sessionID, module); ok {
-					single := topicWindow{
-						MessageIDs: []int64{sourceRow.ID},
-						Rows:       []entity.Message{sourceRow},
-						RecentRows: []entity.Message{sourceRow},
-						Loaded:     true,
-					}
-					handled, err := u.replyFileRequestFromHistory(c, sessionID, module, conversation, userMessage, single)
-					if err != nil {
-						return err
-					}
-					if handled {
-						return nil
-					}
+				// docs/my_concern_sitasi.md Patch 2 (fokus hanya giliran BOT
+				// terakhir): tanpa subjek, anteseden "dokumennya" adalah
+				// dokumen milik pesan BOT TEPAT SEBELUMNYA (centering
+				// theory: frasa nominal definit merujuk fokus percakapan) —
+				// bukan pindai 16 pesan mundur. Pindai lama diam-diam
+				// menukar anteseden: jawaban terakhir tanpa sitasi tersimpan
+				// membuat lookback menemukan BOT topik LAMA yang bersitasi,
+				// lalu permintaan mengirim dokumen yang tidak berhubungan
+				// (kasus 1874 "Hari Kemerdekaan HUT 81"). Urutan resolusi
+				// fokus (docs/my_concern_sitasi.md §4.1): (a) sitasi
+				// tersimpan pesan BOT terakhir → pakai, deterministik;
+				// (b) judul dari narasi "Menurut <judul>, …" → resolve via
+				// SearchDocumentChunks (Patch 3); (c) tidak ada keduanya →
+				// BERTANYA, jangan menebak (no silent substitution — C4).
+				focus, ok := u.focusDocumentOf(window, userMessage.Text, sessionID, module)
+				if !ok {
+					// C4: conversation benar-benar tanpa dokumen ternarasi
+					// → tanya dulu dokumen/topik apa yang dimaksud.
+					return u.replyDocumentPresence(c, sessionID, module, settings, conversation, userMessage, window, "")
 				}
-				// docs/my_concern_sitasi.md §5.5 (pengecualian C6 — narasi
-				// tanpa chip): jawaban biasa tanpa [[FLAG: sitasi]]
-				// menarasikan "Menurut **X**, …" sambil menyimpan NOL baris
-				// sitasi, sehingga rantai di atas tidak menemukan apa pun —
-				// sinyal "dokumen sudah pernah disebut" dibaca juga dari
-				// TEKS pesan BOT lookback. Judul narasi dipakai sebagai
-				// SUBJEK retrieval: sitasi yang dikirim adalah dokumen yang
-				// persis dinarasikan, bukan tebakan retrieval bebas, dan
-				// klarifikasi tetap tidak muncul (C6).
-				if narratedRow, narratedTitle, ok := lastNarratedBotRowOf(window.RecentRows); ok {
-					u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
-						"action":     "NARRATED DOCUMENT SUBJECT",
-						"message_id": narratedRow.ID,
-						"subject":    narratedTitle,
-					})).Info("")
-					return u.replyDocumentPresence(c, sessionID, module, settings, conversation, userMessage, window, narratedTitle)
+				if len(focus.Citations) == 0 {
+					// docs/my_concern_sitasi.md Patch 3 (data lama tanpa
+					// sitasi tersimpan): judul narasi diresolusi menjadi
+					// sitasi lewat pencarian kata kunci judul; allowAll
+					// mengikuti intent "semua/daftar" pengguna.
+					focus.Citations = u.resolveCitationsByTitle(focus.Title, documentEnumerate(userMessage.Text), sessionID, module)
 				}
-				// C4: conversation benar-benar tanpa dokumen ternarasi →
-				// tanya dulu dokumen/topik apa yang dimaksud.
-				return u.replyDocumentPresence(c, sessionID, module, settings, conversation, userMessage, window, "")
+				if len(focus.Citations) > 0 {
+					// docs/my_concern_sitasi.md Patch 4: balasan
+					// deterministik — merge per dokumen (tepat 1 sitasi per
+					// dokumen), presign URL, TANPA panggilan LLM sama sekali.
+					return u.replyFileRequestForDocument(c, sessionID, module, conversation, userMessage, focus)
+				}
+				// Resolusi judul gagal → jalur presence atas judul itu
+				// (retrieval subjek; jawaban informatif bila tidak
+				// ditemukan), bukan dokumen tebakan.
+				return u.replyDocumentPresence(c, sessionID, module, settings, conversation, userMessage, window, focus.Title)
 			}
 			// Subjek jelas → alur RAG normal di bawah (retrieval atas
 			// subjek; buildFileRequestAnswer mengirim sitasinya).
@@ -3162,6 +3447,104 @@ func keywordTerms(message string) []string {
 	return terms
 }
 
+// titleMatchGate is the minimum similarity a retrieved document title must
+// score against the narrated focus title before it may be shipped
+// (docs/my_concern_sitasi.md Patch 3): a document that merely shares one
+// common word ("Panduan" from a different SOP) must never win — 0.5 keeps
+// "SOP Cuti Karyawan 2026" vs "SOP Cuti Karyawan 2026 (Revisi)" winning
+// while "Panduan Absensi" vs "SOP Cuti Karyawan" (1/4 term, ~0.25) loses.
+const titleMatchGate = 0.5
+
+// documentTitleTerms extracts the search terms of a NARRATED document
+// title for the focus resolution (docs/my_concern_sitasi.md Patch 3):
+// >=4 chars, keyword stopwords dropped, deduped, max 6 — same shape as
+// keywordTerms so SearchDocumentChunks (ILIKE on d.title AND c.content)
+// stays the only query needed.
+func documentTitleTerms(title string) []string {
+	fields := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	seen := map[string]struct{}{}
+	terms := []string{}
+	for _, field := range fields {
+		if len(field) < 4 {
+			continue
+		}
+		if _, stop := keywordStopwords[field]; stop {
+			continue
+		}
+		if _, dup := seen[field]; dup {
+			continue
+		}
+		seen[field] = struct{}{}
+		terms = append(terms, field)
+		if len(terms) >= 6 {
+			break
+		}
+	}
+	return terms
+}
+
+// bestTitleMatch picks the candidate title most similar to the narrated
+// focus title, "" when nothing clears titleMatchGate
+// (docs/my_concern_sitasi.md Patch 3 + Patch 6 sabuk pengaman): the score
+// is the Jaccard similarity of the two titles' term sets — symmetric,
+// cheap, and scale-independent (a narrated title and its exact document
+// title score 1). Ties break toward the FIRST candidate (search order).
+func bestTitleMatch(title string, candidates []string) string {
+	goal := map[string]struct{}{}
+	for _, field := range strings.FieldsFunc(strings.ToLower(title), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		goal[field] = struct{}{}
+	}
+	if len(goal) == 0 {
+		return ""
+	}
+	best := ""
+	bestScore := 0.0
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		score := titleSimilarity(goal, candidate)
+		if score > bestScore {
+			bestScore = score
+			best = candidate
+		}
+	}
+	if bestScore < titleMatchGate {
+		return ""
+	}
+	return best
+}
+
+// titleSimilarity scores a candidate title against an already-lowercased
+// goal term set via Jaccard similarity (|A ∩ B| / |A ∪ B|).
+func titleSimilarity(goal map[string]struct{}, candidate string) float64 {
+	if len(goal) == 0 || candidate == "" {
+		return 0
+	}
+	hits := 0
+	seen := map[string]struct{}{}
+	for _, field := range strings.FieldsFunc(strings.ToLower(candidate), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if _, dup := seen[field]; dup {
+			continue
+		}
+		seen[field] = struct{}{}
+		if _, hit := goal[field]; hit {
+			hits++
+		}
+	}
+	union := len(goal) + len(seen) - hits
+	if union == 0 {
+		return 0
+	}
+	return float64(hits) / float64(union)
+}
+
 // keywordChunkMatch rescues exact-term questions the embedding similarity
 // missed (DROID.md fix-list: citation dokumen belum akurat): when the vector
 // search surfaced nothing above the threshold but the question carries a
@@ -3968,8 +4351,20 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// merenumber marker [n] mengikuti remap-nya, sehingga teks jawaban yang
 	// tersimpan (nomornya sudah posisi-gabungan) tetap sinkron dengan baris
 	// pre-merge saat dibaca ulang.
+	// docs/my_concern_sitasi.md Patch 1 (provenance adalah data kelas
+	// satu — simpan selalu, atur hanya pada lapisan penyajian): sitasi
+	// SELALU dibekukan ke message_citations. Syarat lama
+	// (len(preMergeCitations) > len(citations) && len(citations) > 0)
+	// mustahil terpenuhi saat !wantsSitasi karena citations = nil, akibatnya
+	// jawaban RAG biasa tidak pernah meninggalkan baris sitasi — permintaan
+	// dokumen pada giliran berikutnya ("boleh minta dokumennya") kehilangan
+	// resolusi data dan bisa mengirim dokumen SALAH. Kontrak respons TIDAK
+	// berubah: citations tetap nil pada payload saat pengguna tidak
+	// meminta sitasi (skenario T8) — yang baru hanyalah baris
+	// message_citations, sehingga riwayat chat, replay proven, dan
+	// permintaan dokumen dapat me-resolusi sumber dari data tersimpan.
 	var freezeCitations []CitationData
-	if len(preMergeCitations) > len(citations) && len(citations) > 0 {
+	if len(preMergeCitations) > 0 {
 		freezeCitations = preMergeCitations
 	}
 
@@ -4326,8 +4721,13 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// Sama seperti jalur teks: giliran yang chip-nya digabung membekukan
 	// baris PRE-MERGE (semua posisi utuh) — setiap replay menggabungkan
 	// ulang dengan hasil yang identik.
+	// docs/my_concern_sitasi.md Patch 1: sama seperti jalur teks — sitasi
+	// SELALU dibekukan (simpan selalu, atur hanya di lapisan penyajian)
+	// supaya jawaban ber-gambar pun meninggalkan provenance yang bisa
+	// di-resolusi permintaan dokumen pada giliran berikutnya; payload
+	// respons tetap tanpa sitasi bila pengguna tidak memintanya (T8).
 	var freezeCitations []CitationData
-	if len(preMergeCitations) > len(citations) && len(citations) > 0 {
+	if len(preMergeCitations) > 0 {
 		freezeCitations = preMergeCitations
 	}
 
@@ -4795,11 +5195,10 @@ type topicWindow struct {
 	Rows []entity.Message
 	// RecentRows holds the FULL lookback (topic-uncut, oldest-first,
 	// current user message dropped) — the "window 16 pesan" of
-	// docs/my_concern_sitasi.md §5.5 (pengecualian C4): previousBotCitationRow
-	// scans it for the newest BOT message that carries a document
-	// citation, so a "kirim dokumennya" without subject still replays the
-	// last delivered document instead of asking, and a reference question
-	// ("apakah ada dokumen itu?") is answered from that same message.
+	// docs/my_concern_sitasi.md Patch 2: the focus resolution
+	// (focusDocumentOf) and previousBotCitationRow read ONLY the last BOT
+	// row of it — the antecedent of "dokumennya"/pertanyaan rujukan —
+	// never an older cited row, so a topic-substitution cannot happen.
 	RecentRows []entity.Message
 	// Loaded reports whether the underlying LatestMessages read succeeded
 	// (false = degraded: callers fall back to their own behavior).
@@ -5085,12 +5484,12 @@ func narratedDocumentTitle(text string) string {
 
 // lastNarratedBotRowOf scans the lookback rows NEWEST-FIRST and returns
 // the first BOT message that narrates a document source together with its
-// cleaned title (docs/my_concern_sitasi.md §5.5 pengecualian C6): the
-// "dokumen sudah pernah disebut" signal is read from the BOT TEXT too,
-// not only from stored citation rows — a normal answer without
-// [[FLAG: sitasi]] narrates "Menurut X, …" while storing ZERO
-// message_citations, and a follow-up "kirim dokumennya" must still
-// deliver X instead of asking which document.
+// cleaned title (docs/my_concern_sitasi.md §5.5 pengecualian C6, data
+// LAMA tanpa sitasi tersimpan): the "dokumen sudah pernah disebut" signal
+// is read from the BOT TEXT, not only from stored citation rows. Sejak
+// Patch 2 (fokus giliran BOT terakhir) + Patch 3 (resolusi judul), jalur
+// permintaan dokumen memakai focusDocumentOf atas HANYA bot terakhir —
+// helper ini dipertahankan untuk pembacaan sinyal narasi lookback.
 func lastNarratedBotRowOf(rows []entity.Message) (entity.Message, string, bool) {
 	for index := len(rows) - 1; index >= 0; index-- {
 		if rows[index].Sender != entity.SenderBot {
@@ -5103,48 +5502,48 @@ func lastNarratedBotRowOf(rows []entity.Message) (entity.Message, string, bool) 
 	return entity.Message{}, "", false
 }
 
-// previousBotCitationRow loads the citations of the BOT messages of the
-// FULL 16-message lookback (topic-uncut — window.RecentRows) and picks
-// the newest BOT message that carries a DOCUMENT citation
-// (docs/my_concern_sitasi.md §5.5 pengecualian C4). Urutan jalur file
-// request: window topik → (bila kosong) fungsi ini → (bila tetap kosong)
-// klarifikasi — jadi klarifikasi hanya muncul bila conversation
-// benar-benar belum pernah menarasikan dokumen. Pertanyaan keberadaan
-// yang merujuk ("apakah ada dokumen itu?") juga memakai fungsi ini lebih
-// dulu sebelum retrieval. Satu query ListCitationsByMessageIDs; kegagalan
-// membaca didegradasi ke ok=false (warning terstruktur) agar pemanggilnya
-// jatuh ke klarifikasi/retrieval.
+// previousBotCitationRow loads the citations of the LAST bot message only
+// (topic-uncut window.RecentRows) and returns it when it carries a
+// DOCUMENT citation (docs/my_concern_sitasi.md Patch 2). DULU fungsi ini
+// memindai 16 pesan mundur dan mengambil BOT bersitasi TERBARU yang
+// ditemukan — itulah mekanisme substitusi diam-diam yang mengirim dokumen
+// topik LAMA setelah jawaban terakhir menyimpan sitasi kosong
+// (docs/my_concern_sitasi.md Lapis 2: "apakah topik yang benar adalah
+// topik yang benar-benar terakhir, bukan yang terakhir yang berisi sitasi
+// — 16 pesan yang lalu?"). Sekarang anteseden pertanyaan rujukan
+// ("apakah ada dokumen itu?") adalah pesan BOT TEPAT SEBELUMNYA: bila
+// tidak bersitasi dokumen, ok=false dan pemanggilnya jatuh ke jalur
+// normal (retrieval/klarifikasi) — tidak ada penggantian topik. Satu
+// query ListCitationsByMessageIDs; kegagalan membaca didegradasi ke
+// ok=false (warning terstruktur).
 //
 // DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
 // mencatat request/response-nya sendiri (modul anak + induk).
 func (u *chatUseCase) previousBotCitationRow(window topicWindow, sessionID string, module string) (entity.Message, []entity.MessageCitation, bool) {
 	module += " - PREVIOUS BOT CITATION"
-	botIDs := make([]int64, 0, len(window.RecentRows))
-	for _, row := range window.RecentRows {
-		if row.Sender == entity.SenderBot {
-			botIDs = append(botIDs, row.ID)
-		}
-	}
-	if len(botIDs) == 0 {
+	// docs/my_concern_sitasi.md Patch 2: fokus HANYA pesan BOT terakhir.
+	row, ok := lastBotRow(window.RecentRows)
+	if !ok {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 			"bot_messages": 0,
 			"reason":       "lookback tanpa pesan BOT",
 		})).Info("")
 		return entity.Message{}, nil, false
 	}
-	citations, err := u.Repo.ListCitationsByMessageIDs(botIDs)
+	citations, err := u.Repo.ListCitationsByMessageIDs([]int64{row.ID})
 	if err != nil {
 		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
-			"warning": "sitasi lookback tidak terbaca, dianggap tanpa sitasi",
-			"error":   err.Error(),
+			"warning":    "sitasi pesan BOT terakhir tidak terbaca, dianggap tanpa sitasi",
+			"error":      err.Error(),
+			"message_id": row.ID,
 		})).Warn("")
 		return entity.Message{}, nil, false
 	}
-	sourceRow, rowCitations, ok := lastCitedBotRowOf(window.RecentRows, citations)
+	sourceRow, rowCitations, ok := lastCitedBotRowOf([]entity.Message{row}, citations)
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
-		"bot_messages": len(botIDs),
-		"found":        ok,
-		"citations":    len(rowCitations),
+		"message_id": row.ID,
+		"found":      ok,
+		"citations":  len(rowCitations),
 	})).Info("")
 	return sourceRow, rowCitations, ok
 }
