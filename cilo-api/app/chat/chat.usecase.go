@@ -4466,16 +4466,16 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// refusals (flag no), and the below-threshold fallback.
 	bubbles := textBubbles(gen.Text)
 	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
-	// tidak tampilkan contact card — tidak selalu pujian yang tidak harus
-	// ada contact card"): kartu kontak HANYA untuk giliran kritik —
-	// [[FLAG: kritik]] menandai pengguna kecewa/mengeluh dan diarahkan ke
-	// PIC kategorinya. Jawaban biasa, pujian, maupun pertanyaan yang
-	// sekadar menyebut kanal kontak ("menghubungi", "email", "PIC") tidak
-	// lagi otomatis membawa kartu (jawabannya tetap dari teks LLM-1).
+	// tidak tampilkan contact card, tapi untuk fallback, penolakan dan
+	// user ingin menghubungi kontak tetap muncul contact card"): pada
+	// jawaban terjawab, kartu kontak hanya untuk giliran kritik
+	// ([[FLAG: kritik]] — pengguna kecewa diarahkan ke PIC kategorinya)
+	// ATAU pertanyaan yang memang hendak menghubungi seseorang
+	// (contactIntent). Jawaban biasa dan pujian tidak membawa kartu.
 	// Kategori kartunya tetap: kategori giliran ini bila ada, LALU
 	// kategori yang sudah tercatat di percakapan, terakhir default.
 	contactCard := (*ContactCardData)(nil)
-	if wantsContactCard(feedbackFlag) {
+	if wantsContactCard(feedbackFlag) || contactIntent(message) {
 		contactCard = u.contactCardFor(turnContactCategory(discussedCategory, conversationCategory), sessionID, module)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
 	}
@@ -4509,8 +4509,8 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// (tanpa sitasi dokumen by design) tetap layak masuk cache —
 		// pertanyaan FAQ adalah yang paling sering diulang.
 		FaqBacked: bestActiveFaq(matchedFaqs) != nil,
-		// Contact card of a criticizing turn — [[FLAG: kritik]] only
-		// (DROID.md fix-list terbaru: tanpa flag kritik tidak ada kartu).
+		// Contact card of a criticizing or contact-seeking turn
+		// ([[FLAG: kritik]] / contactIntent — DROID.md fix-list terbaru).
 		ContactCard: contactCard,
 		// Token usage of this LLM-1 call (DROID.md chat flow step 5).
 		TokensIn:  gen.TokensIn,
@@ -4837,14 +4837,15 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// (flag yes) image reply carries NO quick chats / quick chat groups.
 	bubbles := textBubbles(gen.Text)
 	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
-	// tidak tampilkan contact card"): sama seperti jalur teks — kartu
-	// kontak HANYA untuk giliran kritik ([[FLAG: kritik]]); teks penyerta
-	// yang sekadar menyebut kanal kontak ("menghubungi", "email", "PIC")
-	// tidak lagi otomatis membawa kartu.
+	// tidak tampilkan contact card, tapi untuk fallback, penolakan dan
+	// user ingin menghubungi kontak tetap muncul contact card"): sama
+	// seperti jalur teks — kartu kontak hanya untuk giliran kritik
+	// ([[FLAG: kritik]]) ATAU teks penyerta yang memang hendak
+	// menghubungi seseorang (contactIntent).
 	// Kategori kartunya tetap sama seperti jalur teks: kategori giliran →
 	// kategori percakapan → default.
 	contactCard := (*ContactCardData)(nil)
-	if wantsContactCard(feedbackFlag) {
+	if wantsContactCard(feedbackFlag) || contactIntent(message) {
 		contactCard = u.contactCardFor(turnContactCategory(discussedCategory, conversationCategory), sessionID, module)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
 	}
@@ -4883,8 +4884,8 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		// docs/my_concern_answer.md Langkah 2: sama seperti jalur teks —
 		// jawaban yang ditopang FAQ AKTIF tetap layak masuk cache.
 		FaqBacked: bestActiveFaq(matchedFaqs) != nil,
-		// Contact card of a criticizing turn — [[FLAG: kritik]] only
-		// (DROID.md fix-list terbaru: tanpa flag kritik tidak ada kartu).
+		// Contact card of a criticizing or contact-seeking turn
+		// ([[FLAG: kritik]] / contactIntent — DROID.md fix-list terbaru).
 		ContactCard: contactCard,
 		// Token usage of this multimodal LLM-1 call (DROID.md chat flow
 		// step 5).
@@ -5060,16 +5061,34 @@ const (
 // and still matches hints stored before the keyword switch.
 var quickChatHintPrefix = fallbackQuickChatHint[:strings.Index(fallbackQuickChatHint, "{")]
 
-// wantsContactCard is the SINGLE gate for the contact card (DROID.md
-// fix-list terbaru: "apabila tidak ada flag kritik, tolong tidak tampilkan
-// contact card — tidak selalu pujian yang tidak harus ada contact card"):
-// ONLY [[FLAG: kritik]] turns attach one — the user criticizes/complains
-// and is directed to the category's PIC. Praise and neutral turns (and
-// unanswered fallback/refusal turns, which never bear a feedback flag at
-// all) close with quick chats instead; asking about a contact channel in
-// plain words no longer attaches the card either.
+// wantsContactCard is the flag-side gate of the contact-card policy
+// (DROID.md fix-list terbaru: "apabila tidak ada flag kritik, tolong tidak
+// tampilkan contact card, tapi untuk fallback, penolakan dan user ingin
+// menghubungi kontak tetap muncul contact card"): an ANSWERED turn bears
+// the card ONLY when [[FLAG: kritik]] is present — the user
+// criticizes/complains and is directed to the category's PIC. The three
+// other card-bearing turns are decided by their own paths: the below-
+// threshold/error FALLBACK (buildFallbackWithApology), the REFUSAL
+// (buildRefusedAnswer, [[FLAG: no]]), and a contact-SEEKING question
+// (contactIntent). Praise and neutral answered turns close with quick
+// chats instead — the card is never attached just because the answer
+// exists.
 func wantsContactCard(feedbackFlag string) bool {
 	return feedbackFlag == "kritik"
+}
+
+// contactIntentRegex matches the contact-channel wording of a user message
+// that asks WHO to reach (DROID.md fix-list terbaru: "user ingin
+// menghubungi kontak tetap muncul contact card"): hubungi/kontak/telepon/
+// email/PIC and friends. "hubungi" as a substring also covers
+// menghubungi/dihubungi; short labels like "pic" are matched as whole
+// words only.
+var contactIntentRegex = regexp.MustCompile(`(?i)menghubungi|dihubungi|hubungi|kontak|contact|telepon|whatsapp|telp|\bpic\b|nomor hp|no hp`)
+
+// contactIntent reports whether the user message asks to reach someone —
+// such replies carry the contact card of the discussed category.
+func contactIntent(message string) bool {
+	return contactIntentRegex.MatchString(strings.ToLower(message))
 }
 
 // fileRequestDeliveryRegex matches the delivery/attachment wording of a
@@ -6936,11 +6955,10 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		// groups (item 3: "tampilkan quick chat groups nya") — the same
 		// two-level category → quick-chat chips as the fallback, appended
 		// after the conversational text and still without citations.
-		// Fix-list terbaru "flag pujian/kritikan" + fix-list terbaru
-		// "apabila tidak ada flag kritik, tolong tidak tampilkan contact
-		// card": KRITIK mengganti chips dengan kartu kontak (pengguna
-		// kecewa diarahkan ke PIC kategori percakapan, fallback kategori
-		// kontak default); pujian dan nada netral tetap menampilkan chips.
+		// Fix-list terbaru "flag pujian/kritikan": KRITIK mengganti chips
+		// dengan kartu kontak (pengguna kecewa diarahkan ke PIC kategori
+		// percakapan, fallback kategori kontak default); pujian dan nada
+		// netral tetap menampilkan chips.
 		if wantsContactCard(feedbackFlag) {
 			contactCard := u.contactCardFor(conversation.CategoryID, sessionID, module)
 			reply.Bubbles, reply.Answer = appendContactSupport(reply.Bubbles, reply.Answer, contactCard)
@@ -7348,15 +7366,16 @@ func (u *chatUseCase) buildErrorFallbackFor(err error, conversationCategory *int
 	return u.buildErrorFallback(conversationCategory, sessionID, module)
 }
 
-// buildFallbackWithApology assembles the three-part fallback layout
-// (DROID.md item 1): apology, quick-chat hint, quick-chat block. The
-// answer is unanswered, so per the DROID.md fix-list it carries NO
-// citations — and DROID.md fix-list terbaru ("apabila tidak ada flag
-// kritik, tolong tidak tampilkan contact card") drops the contact card
-// too: a fallback turn never bears [[FLAG: kritik]] (there is no LLM-1
-// answer to flag), so it no longer attaches a card — quick chats alone
-// guide the user. conversationCategory stays the picker when a future
-// kritik turn needs the card (contactCardFor).
+// buildFallbackWithApology assembles the four-part fallback layout
+// (DROID.md item 1): apology, quick-chat hint, quick-chat block, contact
+// card. The answer is unanswered, so per the DROID.md fix-list it carries
+// NO citations — the contact card stays available on its own bubble
+// (DROID.md fix-list terbaru: "untuk fallback ... tetap muncul contact
+// card"). conversationCategory (the category the conversation already
+// discussed) picks the fallback contact: that category's own contact when
+// it carries one, otherwise the default contact category (DROID.md
+// fix-list: "kontak yang dihubungi menyesuaikan kategorinya, jika kategori
+// tidak ada atau Umum maka menghubungi nomor default").
 func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCategory *int64, embeddingConfidence float64, sessionID string, module string) (cachedAnswer, error) {
 	// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
 	// mencatat request/response-nya sendiri (modul anak + induk).
@@ -7398,13 +7417,17 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 	}
 
 	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
-	// tidak tampilkan contact card"): fallback tidak pernah ber-[[FLAG:
-	// kritik]] — kartu kontak TIDAK lagi dilampirkan (belum adanya kartu
-	// bukan berarti hint kontak ikut hilang dari jawaban lama: baris
-	// riwayat yang dulu menyimpan paragraf hint tetap diputar ulang
-	// apa adanya oleh buildHistoryBubbles).
+	// tidak tampilkan contact card, tapi untuk fallback, penolakan dan
+	// user ingin menghubungi kontak tetap muncul contact card"): fallback
+	// TETAP membawa kartu — pengguna yang tidak mendapat jawaban perlu
+	// diarahkan ke manusia (PIC). Kartunya mengikuti kategori
+	// percakapan: kontak kategori itu bila ada, selain itu kategori
+	// kontak default (contactCardFor).
+	contactCard := u.contactCardFor(conversationCategory, sessionID, module)
+	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: contactCard})
+
 	answer := cachedAnswer{
-		Answer:   apology + "\n\n" + chatHint,
+		Answer:   apology + "\n\n" + chatHint + "\n\n" + fallbackContactHint,
 		Answered: false,
 		Source:   entity.SourceFallback,
 		// DROID.md fix-list terbaru (confidence average): fallback tidak
@@ -7415,12 +7438,13 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 		ConfidenceAnswer:    0,
 		Bubbles:             bubbles,
 		Citations:           []CitationData{},
+		ContactCard:         contactCard,
 	}
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"answered":     false,
 		"groups":       len(groups),
-		"contact_card": false,
+		"contact_card": contactCard != nil,
 	})).Info("")
 	return answer, nil
 }
@@ -7966,16 +7990,21 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 	}
 	answerText := refusalText + "\n\n" + chatHint
 	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
-	// tidak tampilkan contact card"): penolakan ([[FLAG: no]]) bukan
-	// kritik, jadi kartu kontak TIDAK lagi dilampirkan — teks penolakan +
-	// hint + quick chat saja, sama seperti fallback. Baris riwayat lama
-	// yang menyimpan paragraf hint kontak tetap diputar ulang apa adanya
-	// oleh buildHistoryBubbles.
+	// tidak tampilkan contact card, tapi untuk fallback, penolakan dan
+	// user ingin menghubungi kontak tetap muncul contact card"):
+	// penolakan TETAP membawa kartu — penolakan ([[FLAG: no]]) bukan
+	// kritik, tapi pengguna yang ditolak tetap perlu diarahkan ke PIC.
+	// Kartunya mengikuti kategori giliran (bila retrieval menemukan
+	// konteksnya), LALU kategori yang sudah tercatat di percakapan —
+	// sebelumnya jalur ini langsung jatuh ke default saat giliran tanpa
+	// kandidat, padahal percakapannya punya kategori.
+	contactCard := u.contactCardFor(turnContactCategory(discussedCategory, conversationCategory), sessionID, module)
+	bubbles, answerText = appendContactSupport(bubbles, answerText, contactCard)
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"answered":     false,
 		"groups":       len(groups),
-		"contact_card": false,
+		"contact_card": contactCard != nil,
 	})).Info("")
 	return cachedAnswer{
 		Answer:     answerText,
@@ -7988,6 +8017,7 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 		ConfidenceAnswer:    answerConfidence,
 		Bubbles:             bubbles,
 		Citations:           []CitationData{},
+		ContactCard:         contactCard,
 		TokensIn:            tokensIn,
 		TokensOut:           tokensOut,
 	}
@@ -10094,15 +10124,12 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 
 		// The stored unanswered answer closes with one or two fixed parts:
 		// the rendered quick-chat hint, then the constant contact hint —
-		// OLD rows (before DROID.md fix-list terbaru "apabila tidak ada
-		// flag kritik, tolong tidak tampilkan contact card") stored the
-		// contact part on the template fallback, the error copy, and the
-		// LLM-flagged refusal; the live paths no longer attach it (fallback
-		// and refusal turns never bear [[FLAG: kritik]]), so NEW rows store
-		// only the quick-chat hint. The contact PARAGRAPH of old rows is
-		// still split off here so their replay matches the new shape — only
-		// without a contact card bubble. A refusal ([[FLAG: no]]) may span
-		// MULTIPLE paragraphs (teks generate AI tetap dipakai, flag dibuang
+		// the template fallback, the error copy, AND the LLM-flagged
+		// refusal all carry the contact part (DROID.md fix-list terbaru:
+		// "untuk fallback, penolakan ... tetap muncul contact card"; older
+		// refusals stored without it still replay contact-less via
+		// hasChatHint below). A refusal ([[FLAG: no]]) may span MULTIPLE
+		// paragraphs (teks generate AI tetap dipakai, flag dibuang
 		// sebelum tampil). Split from the END so every leading paragraph of
 		// the AI/template text is replayed as its own text bubble, exactly
 		// like the live reply layout.
@@ -10153,13 +10180,27 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 			bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 		}
 
-		// DROID.md fix-list terbaru ("apabila tidak ada flag kritik,
-		// tolong tidak tampilkan contact card"): baris unanswered
-		// (fallback/error/refusal) tidak pernah ber-[[FLAG: kritik]], jadi
-		// riwayat TIDAK lagi memasang bubble kartu kontak — replay-nya
-		// cukup teks + hint + chip quick chat, sama seperti balasan live
-		// yang baru. Paragraf hint kontak milik baris lama tetap dipotong
-		// oleh cabang hasContactHint di atas (bentuknya rapi tanpa kartu).
+		// Item 10 (DROID.md fix-list terbaru: "untuk fallback, penolakan
+		// dan user ingin menghubungi kontak tetap muncul contact card"):
+		// the history detail carries the same contact card as live chat —
+		// for every unanswered reply that shipped one live (template
+		// fallback, error copy, and the LLM-flagged refusal). The card is
+		// rebuilt from the default contact category, exactly like the live
+		// refused reply. Legacy refusals stored without the contact hint
+		// (hasChatHint only) still replay without a contact bubble.
+		if hasContactHint {
+			var contactCard *ContactCardData
+			if contact, err := u.Repo.FindContactCategory(); err == nil {
+				contactCard = &ContactCardData{
+					CategoryName: contact.Name,
+					ContactName:  contact.ContactName,
+					Phone:        contact.Phone,
+					ServiceHours: contact.ServiceHours,
+					Description:  contact.Description,
+				}
+			}
+			bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: contactCard})
+		}
 		return bubbles
 	}
 
@@ -10196,14 +10237,11 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		}
 	}
 
-	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
-	// tidak tampilkan contact card"): an ANSWERED reply that closed with
-	// the contact hint (appendContactSupport) is now a [[FLAG: kritik]]
-	// turn — replay its contact bubble with the card of the conversation's
-	// discussed category (fallback: default contact category), mirroring
-	// the live reply. Pre-fix contact-seeking rows keep replaying their
-	// card the same way: the stored hint paragraph marks a reply that
-	// genuinely shipped one live.
+	// DROID.md fix-list (contact card): an ANSWERED reply whose user
+	// message asked to reach someone, or a [[FLAG: kritik]] turn, closed
+	// with the contact hint (appendContactSupport) — replay its contact
+	// bubble with the card of the conversation's discussed category
+	// (fallback: default contact category), mirroring the live reply.
 	if body, hasContact := trailingContactHint(message.Text); hasContact {
 		bubbles := textBubbles(body)
 		if card := u.contactCardForConversation(conversationID, sessionID, module); card != nil {
