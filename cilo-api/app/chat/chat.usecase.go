@@ -1035,7 +1035,9 @@ func (u *chatUseCase) replyFileRequestFromHistory(c *fiber.Ctx, sessionID string
 	citations, _ = mergeCitationsByDocument(citations)
 	// DROID.md fix-list minio (bucket private): URL sitasi di-presign segar
 	// per respons seperti setiap jalur baca lainnya.
-	citations = u.presignCitations(c.Context(), citations, sessionID, module)
+	// docs/my_concern_dokumen.md Patch 4: pengiriman berkas = mode
+	// DISTRIBUSI lewat satu pintu presentCitations.
+	citations = u.presentCitations(c.Context(), citations, citationModeDelivery, sessionID, module)
 	text := fileCitationNarrative(citations)
 	answer := cachedAnswer{
 		Answer:   text,
@@ -1367,7 +1369,9 @@ func (u *chatUseCase) replyFileRequestForDocument(c *fiber.Ctx, sessionID string
 
 	unmerged := focus.Citations
 	citations, _ := mergeCitationsByDocument(unmerged)
-	citations = u.presignCitations(c.Context(), citations, sessionID, module)
+	// docs/my_concern_dokumen.md Patch 4: permintaan dokumen = mode
+	// DISTRIBUSI — satu pintu presentCitations yang mem-presign URL.
+	citations = u.presentCitations(c.Context(), citations, citationModeDelivery, sessionID, module)
 	text := fileCitationNarrative(citations)
 
 	answer := cachedAnswer{
@@ -1702,7 +1706,9 @@ func (u *chatUseCase) replyDocumentPresenceFromRow(c *fiber.Ctx, sessionID strin
 	data, _ = mergeCitationsByDocument(data)
 	// DROID.md fix-list minio (bucket private): URL sitasi di-presign segar
 	// per respons seperti setiap jalur baca lainnya.
-	data = u.presignCitations(c.Context(), data, sessionID, module)
+	// docs/my_concern_dokumen.md Patch 4: pengiriman berkas = mode
+	// DISTRIBUSI lewat satu pintu presentCitations.
+	data = u.presentCitations(c.Context(), data, citationModeDelivery, sessionID, module)
 	text := documentPresenceNarrative("", data)
 	answer := cachedAnswer{
 		Answer:   text,
@@ -2668,7 +2674,15 @@ func (u *chatUseCase) SendMessage(c *fiber.Ctx) error {
 		// dokumen saja"): the cited document NEVER travels as a bubble /
 		// file attachment — the `citations` array below is its only
 		// delivery vehicle (document metadata + presigned link).
-		Citations:   withCitations(u.presignCitations(c.Context(), answer.Citations, sessionID, module)),
+		//
+		// docs/my_concern_dokumen.md Patch 4+6 (dua mode sitasi): mode
+		// diputuskan di lapisan penyajian — pertanyaan SUMBER
+		// ("sumbernya apa?") mendapat RUJUKAN (atribusi tanpa URL),
+		// selain itu DISTRIBUSI (presign). Persist ke message_citations
+		// sudah selesai di atas (toCitations memakai FreezeCitations —
+		// tanpa kolom URL), jadi pembatalan URL di sini tidak pernah
+		// menyentuh data tersimpan.
+		Citations:   withCitations(u.presentCitations(c.Context(), answer.Citations, citationModeFor(message, askReplay), sessionID, module)),
 		ContactCard: answer.ContactCard,
 		CreatedAt:   assistantMessage.CreatedAt,
 	}
@@ -4367,6 +4381,36 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	if len(preMergeCitations) > 0 {
 		freezeCitations = preMergeCitations
 	}
+	// DROID.md terbaru (concern docs/my_concern_dokumen.md): giliran
+	// ber-basis FAQ AKTIF menjawab TANPA sitasi dokumen (pengetahuan FAQ
+	// tidak butuh bukti dokumen — payload respons tetap bukan sitasi),
+	// tetapi provenance-nya kini tetap dibekukan sebagai SATU baris FAQ di
+	// message_citations (faq_id + snippet; pertanyaannya menumpang kolom
+	// judul agar baris replay tetap render — konvensi toCitations).
+	// Mekanisme resolusi dokumen (focusDocumentOf, lastCitedBotRowOf)
+	// mengabaikan baris FAQ (chunk_id NULL), jadi baris ini tidak pernah
+	// disalahartikan sebagai dokumen yang bisa dikirim.
+	if len(freezeCitations) == 0 {
+		if faq := bestActiveFaq(matchedFaqs); faq != nil {
+			freezeCitations = []CitationData{faqCitationData(faq)}
+		}
+	}
+	// docs/my_concern_dokumen.md Patch 6 (menanyakan SUMBER jawaban):
+	// "sumbernya apa?" / "dasar hukumnya dari mana?" memunculkan ATRIBUSI
+	// (judul, lokasi, snippet) walau giliran sebelumnya tidak menampilkan
+	// sitasi — data diambil dari baris freeze giliran INI (retrieval query
+	// kaya konteks via buildEmbedQuery, jadi dokumen yang sama muncul).
+	// Mode RUJUKAN (URL dibuang) diputuskan di lapisan penyajian
+	// (citationModeFor), bukan di sini — data dan penyajian dipisah.
+	sourceAsked := !fileRequested && sourceIntent(message)
+	if sourceAsked && len(citations) == 0 && len(freezeCitations) > 0 {
+		citations, _ = mergeCitationsByDocument(freezeCitations)
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"action":        "SOURCE REFERENCE",
+			"citations":     len(citations),
+			"url_available": false,
+		})).Info("")
+	}
 
 	// DROID.md fix-list terbaru ("faq itu source RAG juga, !IMPORTANT"):
 	// jawaban yang disusun LLM-1 selalu berangkat dari jalur RAG —
@@ -4730,6 +4774,15 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	if len(preMergeCitations) > 0 {
 		freezeCitations = preMergeCitations
 	}
+	// DROID.md terbaru (concern docs/my_concern_dokumen.md): paritas
+	// provenance dengan jalur teks — giliran gambar ber-basis FAQ AKTIF
+	// juga membekukan SATU baris FAQ (faq_id + snippet) ke
+	// message_citations; payload respons tetap tanpa sitasi.
+	if len(freezeCitations) == 0 {
+		if faq := bestActiveFaq(matchedFaqs); faq != nil {
+			freezeCitations = []CitationData{faqCitationData(faq)}
+		}
+	}
 
 	// DROID.md fix-list terbaru ("faq itu source RAG juga, !IMPORTANT"):
 	// sama seperti jalur teks — jawaban yang ditopang FAQ AKTIF pun tetap
@@ -5046,6 +5099,25 @@ var documentReferenceRegex = regexp.MustCompile(`(?i)\b(tadi|tersebut|itu|barusa
 // documentReferenceRegex) instead of naming a subject of its own.
 func documentReferenceIntent(message string) bool {
 	return documentReferenceRegex.MatchString(strings.ToLower(message))
+}
+
+// sourceIntentRegex marks a question about the ANSWER'S SOURCE
+// (docs/my_concern_dokumen.md Patch 6 / SumberIntentRegex): pengguna
+// menanyakan asal/dasar jawaban ("sumbernya apa?", "itu dasar hukumnya
+// dari mana?", "menurut peraturan apa?") — BUKAN meminta berkasnya
+// (FileRequestDeliveryRegex/ FileRequestFileRegex menangani itu lebih
+// dulu, jadi "tunjukkan dokumennya" tetap mode DISTRIBUSI). Pertanyaan
+// sumber menampilkan ATRIBUSI (judul, lokasi, snippet) tanpa URL — mode
+// RUJUKAN (docs/my_concern_dokumen.md §8: atribusi selalu boleh,
+// distribusi berkas hanya saat diminta). Bentuk bersuffiks -nya
+// ("rujukannya", "referensinya") ikut tertangkap lewat (?:nya)?.
+var sourceIntentRegex = regexp.MustCompile(`(?i)\b(sumber(?:nya)?|rujukan(?:nya)?|referensi(?:nya)?|dasar(?:nya)?|landasan(?:nya)?|asal(?:nya)?|menurut\s+(?:apa|mana|dokumen|peraturan|sop|surat)|dari\s+mana)\b`)
+
+// sourceIntent reports whether the user asks about the answer's source
+// (see sourceIntentRegex) — the presentation layer then switches the
+// citations to reference mode (docs/my_concern_dokumen.md Patch 4+6).
+func sourceIntent(message string) bool {
+	return sourceIntentRegex.MatchString(strings.ToLower(message))
 }
 
 // narrativeSourceRegex captures the document name a BOT narrative cites
@@ -8020,6 +8092,24 @@ func bestActiveFaq(faqs []FaqVectorResult) *FaqVectorResult {
 	return best
 }
 
+// faqCitationData freezes a FAQ-backed answer's provenance into ONE
+// citation item (DROID.md terbaru, docs/my_concern_dokumen.md): baris
+// message_citations diisi faq_id + snippet (jawaban FAQ) saja — kolom
+// dokumen (chunk_id/halaman/bab/pasal/versi) tetap kosong; pertanyaannya
+// menumpang kolom judul lewat toCitations supaya baris replay tetap
+// render (konvensi DROID.md item 3). Payload respons giliran FAQ tetap
+// TANPA sitasi — baris ini hanya provenance tersimpan.
+func faqCitationData(faq *FaqVectorResult) CitationData {
+	return CitationData{
+		SourceType: "faq",
+		SourceID:   strconv.FormatInt(faq.ID, 10),
+		Title:      faq.Question,
+		// Jawaban FAQ adalah kutipan pendukungnya — potong aman kolom
+		// snippet (sama dengan applyFaqSnippet saat read-time fill).
+		Snippet: helper.TruncateWords(faq.Answer, helper.CitationSnippetMaxRunes),
+	}
+}
+
 // bestConfidence returns the highest similarity score (0-1, 2 decimals).
 func bestConfidence(chunks []VectorResult, faqs []FaqVectorResult) float64 {
 	best := 0.0
@@ -8839,6 +8929,76 @@ func withPageFragment(url string, page int) string {
 // the raw file_url stays in the answer cache and message_citations.
 // DROID.md fix-list terbaru (logger logrus #2): fungsi alur mencatat
 // request/response-nya sendiri (modul anak + induk).
+// citationMode is how the response PRESENTS citations
+// (docs/my_concern_dokumen.md Patch 4 — dua tingkat akses): attribution
+// (judul, halaman, snippet) is always allowed, but the FILE (presigned
+// URL) only travels on an explicit request. The mode is purely a
+// response-layer decision — message_citations never stores URLs, so no
+// schema change is involved.
+type citationMode int
+
+const (
+	// citationModeReference: atribusi saja — url kosong (hilang dari JSON
+	// lewat omitempty), url_available false, url_expires_at kosong.
+	citationModeReference citationMode = iota
+	// citationModeDelivery: pengiriman berkas — url dipresign,
+	// url_available true.
+	citationModeDelivery
+)
+
+// citationModeFor decides the presentation mode of a turn's citations
+// (docs/my_concern_dokumen.md Patch 4/§4.1): permintaan berkas
+// dievaluasi LEBIH DULU (agar "tunjukkan dokumennya" tetap DISTRIBUSI),
+// lalu pertanyaan sumber ("sumbernya apa?") menjadi RUJUKAN; selain
+// keduanya DISTRIBUSI (sitasi biasa tetap membawa tautan). askReplay
+// carries the original question of a pending clarification, so a yes/no
+// follow-up keeps the mode of the question it answers.
+func citationModeFor(message string, askReplay *askReplayContext) citationMode {
+	if fileRequestIntent(message) || (askReplay != nil && fileRequestIntent(askReplay.Question)) {
+		return citationModeDelivery
+	}
+	if sourceIntent(message) || (askReplay != nil && sourceIntent(askReplay.Question)) {
+		return citationModeReference
+	}
+	return citationModeDelivery
+}
+
+// presentCitations is the SINGLE DOOR that prepares citations for a chat
+// response (docs/my_concern_dokumen.md Patch 4): reference mode strips
+// URL/url_available/url_expires_at (atribusi tanpa berkas — T9/T10),
+// delivery mode presigns through presignCitations (T1-T3, T11). The
+// history read (ConversationDetail) keeps calling presignCitations
+// directly — riwayat dipakai untuk membuka dokumen, jadi tetap mode
+// distribusi.
+//
+// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
+// mencatat request/response-nya sendiri (modul anak + induk).
+func (u *chatUseCase) presentCitations(ctx context.Context, citations []CitationData, mode citationMode, sessionID string, module string) []CitationData {
+	module += " - PRESENT CITATIONS"
+	if len(citations) == 0 {
+		return citations
+	}
+	if mode == citationModeReference {
+		for i := range citations {
+			citations[i].URL = ""
+			citations[i].URLAvailable = false
+			citations[i].URLExpiresAt = ""
+		}
+		u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+			"mode":      "reference",
+			"citations": len(citations),
+			"presigned": false,
+		})).Info("")
+		return citations
+	}
+	presented := u.presignCitations(ctx, citations, sessionID, module)
+	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
+		"mode":      "delivery",
+		"citations": len(presented),
+	})).Info("")
+	return presented
+}
+
 func (u *chatUseCase) presignCitations(ctx context.Context, citations []CitationData, sessionID string, module string) []CitationData {
 	module += " - PRESIGN CITATIONS"
 	u.Log.WithFields(helper.LogFields(sessionID, module, "request", fiber.Map{
