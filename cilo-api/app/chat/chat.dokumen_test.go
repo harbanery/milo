@@ -151,6 +151,67 @@ func TestPresentCitationsDelivery(t *testing.T) {
 	}
 }
 
+// docs/my_concern_sitasi.md Patch 5/§4.6 (T13-T17): mode penyajian sitasi di
+// detail chat DITURUNKAN dari pesan USER tepat sebelum baris BOT — balasan
+// "sumbernya apa?" → RUJUKAN (url hilang, T13), balasan "kirim dokumennya"
+// dan jawaban biasa → DISTRIBUSI (T14/T15). Baris tanpa anteseden USER
+// (awal window, T16) atau dipisah batas halaman namun pasangannya utuh di
+// window (T17) tetap deterministik per pasangan.
+func TestHistoryCitationMode(t *testing.T) {
+	history := []entity.Message{
+		{ID: 1871, Sender: entity.SenderUser, Text: "saya mau nanya soal upacara hari pahlawan dong"},
+		{ID: 1872, Sender: entity.SenderBot, Text: "Menurut MAKLUMAT_17 (09-11-2026), Hal. 1."},
+		{ID: 1873, Sender: entity.SenderUser, Text: "sumbernya apa?"},
+		{ID: 1874, Sender: entity.SenderBot, Text: "Menurut MAKLUMAT_17 (09-11-2026), Hal. 1."},
+		{ID: 1875, Sender: entity.SenderUser, Text: "kirim dokumennya"},
+		{ID: 1876, Sender: entity.SenderBot, Text: "Menurut MAKLUMAT_17 (09-11-2026), Hal. 1."},
+		{ID: 1877, Sender: entity.SenderUser, Text: "berapa jatah cuti tahunan?"},
+		{ID: 1878, Sender: entity.SenderBot, Text: "Cuti tahunan 12 hari kerja."},
+	}
+	if got := historyCitationMode(history, 3); got != citationModeReference {
+		t.Errorf("T13: balasan atas \"sumbernya apa?\" harus RUJUKAN, got %v", got)
+	}
+	if got := historyCitationMode(history, 5); got != citationModeDelivery {
+		t.Errorf("T14: balasan atas \"kirim dokumennya\" harus DISTRIBUSI, got %v", got)
+	}
+	if got := historyCitationMode(history, 7); got != citationModeDelivery {
+		t.Errorf("T15: balasan pertanyaan biasa harus DISTRIBUSI, got %v", got)
+	}
+	if got := historyCitationMode(history, 1); got != citationModeDelivery {
+		t.Errorf("balasan atas pertanyaan biasa harus DISTRIBUSI, got %v", got)
+	}
+
+	// T16: window riwayat dimulai dari baris BOT (USER di luar window) —
+	// anteseden tidak tersedia → fallback aman DISTRIBUSI, tidak menebak.
+	page := history[4:]
+	if got := historyCitationMode(page, 0); got != citationModeDelivery {
+		t.Errorf("T16: baris pertama window tanpa anteseden harus DISTRIBUSI, got %v", got)
+	}
+
+	// T17: halaman lanjutan (last_message_id) menurunkan mode konsisten per
+	// pasangan yang utuh di dalam window-nya.
+	if got := historyCitationMode(page, 2); got != citationModeDelivery {
+		t.Errorf("T17: pasangan DISTRIBUSI dalam halaman harus konsisten, got %v", got)
+	}
+	sourcePage := history[2:]
+	if got := historyCitationMode(sourcePage, 1); got != citationModeReference {
+		t.Errorf("T17: pasangan RUJUKAN dalam halaman harus konsisten, got %v", got)
+	}
+
+	// Anteseden bukan USER (BOT beruntun) dan index <= 0 juga fallback
+	// DISTRIBUSI — tidak ada panic, tidak ada tebakan.
+	botThenBot := []entity.Message{
+		{ID: 1, Sender: entity.SenderBot, Text: "a"},
+		{ID: 2, Sender: entity.SenderBot, Text: "b"},
+	}
+	if got := historyCitationMode(botThenBot, 1); got != citationModeDelivery {
+		t.Errorf("anteseden BOT harus DISTRIBUSI, got %v", got)
+	}
+	if got := historyCitationMode(nil, 0); got != citationModeDelivery {
+		t.Errorf("window kosong harus DISTRIBUSI, got %v", got)
+	}
+}
+
 // DROID.md terbaru ("apabila message source faq di chat, tolong simpan di
 // table message_citations juga dengan mengisi faq_id dan snippet saja (namun
 // response di chat tetap bukan di sitasi/citation)"): giliran FAQ membekukan
@@ -195,5 +256,109 @@ func TestFaqFreezeRoundTrip(t *testing.T) {
 	}
 	if id, err := strconv.ParseInt(replayed.SourceID, 10, 64); err != nil || id != 301 {
 		t.Fatalf("replay SourceID = %q, ingin \"301\"", replayed.SourceID)
+	}
+}
+
+// DROID.md terbaru (concern docs/my_concern_dokumen.md, kasus 1882): LLM-1
+// menulis marker GABUNGAN "[[FLAG: yes, sitasi]]" alih-alih dua marker
+// terpisah — regex token-tunggal lama tidak pernah cocok sehingga flag
+// bocor utuh ke text + bubbles respons. Ekstraktor token-aware kini
+// mencabut "yes" untuk flag jawaban, MENYISAKAN "sitasi" bagi ekstraktor
+// sitasi — flag terjawab TERBACA (yes) dan sitasi TAMPIL (true).
+func TestExtractCombinedFlag(t *testing.T) {
+	raw := "Menurut **MAKLUMAT_17 (09-11-2026) - Panduan Mengikuti Upacara Peringatan Hari Pahlawan Tahun 2026**, Hal. 1, kewajiban mengikuti upacara tersebut diatur dalam maklumat direksi nomor 17/MAKLUMAT/CL.105/KCI/XI/2026.\n\n[[FLAG: yes, sitasi]]"
+
+	text, flag := extractAnswerFlag(raw)
+	if flag != "yes" {
+		t.Fatalf("flag gabungan harus terbaca \"yes\", got %q", flag)
+	}
+	if !strings.Contains(text, "[[FLAG: sitasi]]") {
+		t.Fatalf("token sitasi harus tersisa bagi ekstraktor berikutnya, got %q", text)
+	}
+
+	text, wantsSitasi := extractSitasiFlag(text)
+	if !wantsSitasi {
+		t.Fatal("token sitasi pada marker gabungan harus menyalakan sitasi")
+	}
+	if strings.Contains(text, "[[FLAG") {
+		t.Fatalf("teks setelah dua tahap masih memuat marker, got %q", text)
+	}
+	if !strings.Contains(text, "MAKLUMAT_17") || !strings.HasSuffix(text, "XI/2026.") {
+		t.Fatalf("isi jawaban harus utuh tanpa flag, got %q", text)
+	}
+
+	// Urutan terbalik ("sitasi, yes") harus sama hasilnya.
+	reversed, flag := extractAnswerFlag("Jawaban.\n[[FLAG: sitasi, yes]]")
+	if flag != "yes" || !strings.Contains(reversed, "[[FLAG: sitasi]]") {
+		t.Fatalf("urutan token terbalik: flag=%q teks=%q", flag, reversed)
+	}
+}
+
+// DROID.md terbaru ("pastikan flag-flag tersebut seharusnya tidak muncul
+// di response chat (terutama di bubbles), karena itu hanya keperluan dari
+// kodingan saja"): rantai ekstraksi LENGKAP pada teks kasus 1882 tidak
+// menyisakan satu pun marker di text maupun NUL sisa scrub.
+func TestFlagChainNeverLeaks(t *testing.T) {
+	raw := "Menurut **MAKLUMAT_17 (09-11-2026) - Panduan Mengikuti Upacara Peringatan Hari Pahlawan Tahun 2026**, Hal. 1, kewajiban mengikuti upacara tersebut diatur dalam maklumat direksi nomor 17/MAKLUMAT/CL.105/KCI/XI/2026.\n\n[[FLAG: yes, sitasi]]"
+
+	text, flag := extractAnswerFlag(raw)
+	text, _, _ = extractAnswerConf(text)
+	text, wantsSitasi := extractSitasiFlag(text)
+	text, feedback := extractFeedbackFlag(text)
+	text = stripStrayFlags(text)
+
+	if flag != "yes" || !wantsSitasi || feedback != "" {
+		t.Fatalf("sinyal rantai = (%q, %v, %q), ingin (\"yes\", true, \"\")", flag, wantsSitasi, feedback)
+	}
+	if strings.Contains(text, "[[FLAG") || strings.Contains(text, "[[CONF") || strings.Contains(text, "\x00") {
+		t.Fatalf("marker/NUL tidak boleh tersisa di teks respons, got %q", text)
+	}
+	if !strings.HasSuffix(text, "XI/2026.") {
+		t.Fatalf("jawaban harus berakhir bersih, got %q", text)
+	}
+}
+
+// stripStrayFlags adalah jaring pengaman terakhir (DROID.md terbaru kasus
+// 1882): token yang tidak dikenal pipeline mana pun ("ok"), warisan
+// "sitasi_url", dan marker gabungan sisa ikut disapu; teks bersih tidak
+// berubah.
+func TestStripStrayFlags(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		wantText string
+	}{
+		{
+			name:     "token tak dikenal",
+			input:    "Jawaban.\n[[FLAG: ok]]",
+			wantText: "Jawaban.",
+		},
+		{
+			name:     "warisan sitasi_url",
+			input:    "Jawaban.\n[[FLAG: sitasi_url]]",
+			wantText: "Jawaban.",
+		},
+		{
+			name:     "gabungan yang tersisa",
+			input:    "Jawaban.\n[[FLAG: yes, sitasi]]",
+			wantText: "Jawaban.",
+		},
+		{
+			name:     "inline di tengah kalimat",
+			input:    "Cuti 12 hari [[FLAG: ok]] setelah 12 bulan.",
+			wantText: "Cuti 12 hari setelah 12 bulan.",
+		},
+		{
+			name:     "teks bersih tidak berubah",
+			input:    "Cuti tahunan 12 hari kerja.",
+			wantText: "Cuti tahunan 12 hari kerja.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stripStrayFlags(tc.input); got != tc.wantText {
+				t.Errorf("stripStrayFlags(%q) = %q, ingin %q", tc.input, got, tc.wantText)
+			}
+		})
 	}
 }

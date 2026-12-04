@@ -26,38 +26,19 @@ func TestTurnContactCategory(t *testing.T) {
 	}
 }
 
-// DROID.md fix-list (contact card): a user message that asks to REACH
-// someone ("apabila ada response dari user untuk menghubungi ke siapa")
-// makes the reply carry the related category's contact card —
-// contactIntent detects the contact-channel wording of the question.
-func TestContactIntent(t *testing.T) {
-	positive := []string{
-		"Saya mau menghubungi siapa untuk urusan cuti?",
-		"bagaimana cara menghubungi bagian SDM?",
-		"siapa yang bisa dihubungi kalau slip gaji salah?",
-		"nomor telepon HRD apa ya?",
-		"kasih kontak pic gaji dong",
-		"email helpdesk kepegawaian apa?",
-		"no telp bagian kepegawaian",
-		"boleh minta whatsapp SDM?",
-		"Bagaimana cara kontak bagian umum?", // case-insensitive
+// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong tidak
+// tampilkan contact card — tidak selalu pujian yang tidak harus ada contact
+// card"): kartu kontak HANYA milik giliran [[FLAG: kritik]]. Pujian, nada
+// netral, flag tak dikenal, dan giliran tanpa flag (fallback/refusal tidak
+// pernah membawa flag feedback) tidak lagi menampilkan kartu — tidak hanya
+// pujian yang bebas kartu.
+func TestWantsContactCard(t *testing.T) {
+	if !wantsContactCard("kritik") {
+		t.Error("flag kritik harus menampilkan contact card")
 	}
-	for _, message := range positive {
-		if !contactIntent(message) {
-			t.Errorf("harus terdeteksi intent kontak: %q", message)
-		}
-	}
-
-	negative := []string{
-		"Berapa jatah cuti tahunan saya?",
-		"Apa itu CTOD?",
-		"Bagaimana prosedur pengajuan klaim kesehatan?",
-		"Jelaskan teknik Pomodoro",
-		"",
-	}
-	for _, message := range negative {
-		if contactIntent(message) {
-			t.Errorf("bukan intent kontak: %q", message)
+	for _, flag := range []string{"", "pujian", "ok", "yes", "no", "ask", "sitasi"} {
+		if wantsContactCard(flag) {
+			t.Errorf("flag %q tidak boleh menampilkan contact card", flag)
 		}
 	}
 }

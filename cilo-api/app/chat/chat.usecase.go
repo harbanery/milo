@@ -201,6 +201,7 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"[[FLAG: no]] HANYA untuk informasi yang benar-benar tidak terdapat dalam konteks — bila konteks yang diberikan jelas relevan dengan pertanyaan (skor kemiripan tinggi) namun jawabanmu belum lengkap atau belum jelas, JANGAN menolak: jawab bagian yang didukung konteks atau ajukan pertanyaan klarifikasi ([[FLAG: ask]]); " +
 	"jangan tulis [[CONF: 0,00]] untuk jawaban yang didukung konteks — nilai 0 hanya untuk penolakan sungguhan. " +
 	"Jangan menulis flag di tempat lain selain baris terakhir. " +
+	"Tulis setiap marker secara TERPISAH — jangan menggabungkan beberapa nilai ke dalam SATU marker (tulis [[FLAG: yes]] dan [[FLAG: sitasi]] sebagai dua marker berbeda, JANGAN [[FLAG: yes, sitasi]]). " +
 	"Tulis [[FLAG: sitasi]] juga pada baris terakhir HANYA bila pengguna meminta sitasi/dokumen/sumber terkait jawaban " +
 	"(misalnya \"tunjukkan dokumennya\", \"apa sumbernya?\", \"menurut mana?\") — " +
 	"bila pengguna tidak memintanya, jangan tulis flag itu. " +
@@ -225,15 +226,66 @@ const flagInstruction = " Di akhir jawabanmu, tuliskan satu baris terakhir persi
 	"Konteks berlabel [konteks tambahan] hanyalah bahan bacaan pendukung — JANGAN menyitasi atau menyebutnya sebagai sumber pada jawabanmu. " +
 	"Bila konteks memuat beberapa versi dokumen yang sama, gunakan dan sitasi HANYA versi TERBARU-nya. "
 
-// answerFlagRegex matches the trailing [[FLAG: yes]] / [[FLAG: no]] /
-// [[FLAG: ask]] marker.
-var answerFlagRegex = regexp.MustCompile(`(?im)^[\t ]*\[\[FLAG[\t ]*:[\t ]*(yes|no|ask)[\t ]*\]\][\t ]*$`)
+// flagMarkerRegex matches ANY [[FLAG: <body>]] marker with the body
+// captured verbatim (DROID.md terbaru — concern docs/my_concern_dokumen.md
+// kasus 1882): LLM-1 kadang menulis SATU marker berisi beberapa token yang
+// dipisah koma ("[[FLAG: yes, sitasi]]") alih-alih marker terpisah seperti
+// yang instruksi minta, sehingga regex token-tunggal lama tidak pernah
+// cocok dan markernya bocor utuh ke teks + bubble respons. Setiap
+// ekstraktor kini hanya mencabut TOKEN miliknya dari marker itu dan
+// membiarkan token lain bagi ekstraktor berikutnya (yes/no/ask → sitasi →
+// kritik/pujian); marker yang kosong setelah pencabutan dibuang
+// seluruhnya. Token yang tidak dikenal pipeline apa pun disapu
+// stripStrayFlags — tidak ada marker yang sampai ke tampilan.
+var flagMarkerRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*([^\]\n]*)\]\]`)
 
-// inlineAnswerFlagRegex matches the same marker written mid-sentence against
-// the prompt instruction (DROID.md fix-list: "pastikan flagnya tidak muncul
-// saat mau ditampilkan ke response") — scrubbed too so no marker ever leaks
-// into the displayed answer.
-var inlineAnswerFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*(yes|no|ask)[\t ]*\]\]`)
+// flagBodyTokens splits a marker body into its lowercase tokens
+// (comma/semicolon/whitespace separated — "yes, sitasi" → ["yes",
+// "sitasi"]). Underscored legacy names ("sitasi_url") tetap SATU token
+// supaya tidak pernah dihitung sebagai "sitasi".
+func flagBodyTokens(body string) []string {
+	return strings.FieldsFunc(strings.ToLower(body), func(r rune) bool {
+		return r == ',' || r == ';' || unicode.IsSpace(r)
+	})
+}
+
+// stripFlagTokens removes every wanted token from all [[FLAG: ...]]
+// markers and reports the LAST marker's removed token ("" when none rode
+// along). Markers emptied by the removal disappear (gap-collapsed like
+// the inline scrubber below); markers with other tokens remain for the
+// extractor that owns them.
+func stripFlagTokens(text string, wanted map[string]struct{}) (string, string) {
+	value := ""
+	cleaned := flagMarkerRegex.ReplaceAllStringFunc(text, func(marker string) string {
+		body := ""
+		if sub := flagMarkerRegex.FindStringSubmatch(marker); sub != nil {
+			body = sub[1]
+		}
+		removed := ""
+		kept := make([]string, 0, 2)
+		for _, token := range flagBodyTokens(body) {
+			if _, own := wanted[token]; own {
+				removed = token
+				continue
+			}
+			kept = append(kept, token)
+		}
+		if removed != "" {
+			value = removed // marker terakhir yang membawa token menang
+		}
+		if len(kept) == 0 {
+			return "\x00"
+		}
+		return "[[FLAG: " + strings.Join(kept, ", ") + "]]"
+	})
+	cleaned = inlineFlagGapRegex.ReplaceAllStringFunc(cleaned, func(gap string) string {
+		if strings.Contains(gap, " ") {
+			return " "
+		}
+		return ""
+	})
+	return cleaned, value
+}
 
 // inlineFlagGapRegex collapses the spaces left around a scrubbed inline
 // marker ("hari [[FLAG: yes]] setelah" -> "hari setelah", not "hari  setelah"
@@ -289,83 +341,63 @@ func stripNarrativeChunkLabels(text string) string {
 // because the question is unclear but in context — the reply is a
 // clarifying question to the user). The refusal wording is free-form AI
 // text, so the marker is the only reliable signal. A missing marker
-// defaults to "yes" so older cached replies keep working.
+// defaults to "yes" so older cached replies keep working. Marker gabungan
+// ("[[FLAG: yes, sitasi]]") diparse token demi token — token yes/no/ask
+// dicabut, token sisanya dibiarkan bagi ekstraktor berikutnya.
 func extractAnswerFlag(text string) (string, string) {
-	matches := answerFlagRegex.FindAllStringSubmatch(text, -1)
-	if len(matches) == 0 {
-		// No line-anchored marker: honor an inline one (if the model wrote
-		// it mid-text) but still scrub every occurrence below.
-		matches = inlineAnswerFlagRegex.FindAllStringSubmatch(text, -1)
-	}
-	cleaned := answerFlagRegex.ReplaceAllString(text, "")
-	// Scrub any inline remainder: mark it first, then collapse the
-	// surrounding spaces into a single one (dropped when neither side had
-	// a space, e.g. "12 hari[[FLAG: yes]],").
-	cleaned = inlineAnswerFlagRegex.ReplaceAllString(cleaned, "\x00")
-	cleaned = inlineFlagGapRegex.ReplaceAllStringFunc(cleaned, func(gap string) string {
-		if strings.Contains(gap, " ") {
-			return " "
-		}
-		return ""
-	})
+	cleaned, flag := stripFlagTokens(text, map[string]struct{}{"yes": {}, "no": {}, "ask": {}})
 	cleaned = strings.TrimSpace(cleaned)
-	if len(matches) == 0 {
+	if flag == "" {
 		return cleaned, "yes"
 	}
-	// The marker is the LAST line per the prompt; take the final match.
-	return cleaned, strings.ToLower(matches[len(matches)-1][1])
+	return cleaned, flag
 }
 
-// sitasiFlagRegex matches the optional [[FLAG: sitasi]] marker (DROID.md
-// fix-list terbaru "flag sitasi"): sitasi tampil hanya bila pengguna
-// meminta sitasi/dokumen terkait. Like the ask marker it carries no value
-// — presence alone signals the intent.
-var sitasiFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*sitasi[\t ]*\]\]`)
-
-// extractSitasiFlag scrubs every [[FLAG: sitasi]] marker from the LLM-1
-// reply and reports whether the model emitted it. Without the marker the
-// fresh answer ships WITHOUT its citation block (markers stripped from the
-// text too — they would dangle without the chips); with the marker the
-// citations appear and the answer text already narrates the sources
-// ("Menurut <dokumen>, ...") per the prompt ("pastikan flagnya tidak
-// muncul saat mau ditampilkan ke response").
+// extractSitasiFlag scrubs the [[FLAG: sitasi]] token (marker tunggal
+// maupun gabungan "yes, sitasi" — DROID.md terbaru kasus 1882) from the
+// LLM-1 reply and reports whether the model emitted it. Without the
+// token the fresh answer ships WITHOUT its citation block (markers
+// stripped from the text too — they would dangle without the chips);
+// with the token the citations appear and the answer text already
+// narrates the sources ("Menurut <dokumen>, ...") per the prompt
+// ("pastikan flagnya tidak muncul saat mau ditampilkan ke response").
+// Marker warisan sitasi_url tidak dihitung (token utuh, bukan "sitasi").
 func extractSitasiFlag(text string) (string, bool) {
-	present := sitasiFlagRegex.MatchString(text)
-	cleaned := sitasiFlagRegex.ReplaceAllString(text, "\x00")
-	cleaned = inlineFlagGapRegex.ReplaceAllStringFunc(cleaned, func(gap string) string {
-		if strings.Contains(gap, " ") {
-			return " "
-		}
-		return ""
-	})
-	return strings.TrimSpace(cleaned), present
+	cleaned, token := stripFlagTokens(text, map[string]struct{}{"sitasi": {}})
+	return strings.TrimSpace(cleaned), token != ""
 }
 
-// feedbackFlagRegex matches the optional [[FLAG: kritik]] / [[FLAG: pujian]]
-// markers (DROID.md fix-list terbaru "flag pujian/kritikan"): the user's
-// message clearly criticizes/complains (kritik → the reply carries a
-// contact card) or praises/thanks (pujian → the reply carries the quick
-// chat chips). Presence alone signals the tone; no value attached.
-var feedbackFlagRegex = regexp.MustCompile(`(?i)\[\[FLAG[\t ]*:[\t ]*(kritik|pujian)[\t ]*\]\]`)
-
-// extractFeedbackFlag scrubs every [[FLAG: kritik]] / [[FLAG: pujian]]
-// marker from the LLM-1 reply and reports which tone the model detected:
-// "kritik", "pujian", or "" when neither rode along ("pastikan flagnya
-// tidak muncul saat mau ditampilkan ke response"). When both somehow
-// appear, the LAST marker wins (the prompt asks for one last line).
+// extractFeedbackFlag scrubs the [[FLAG: kritik]] / [[FLAG: pujian]]
+// tokens (marker tunggal maupun gabungan) from the LLM-1 reply and
+// reports which tone the model detected: "kritik", "pujian", or "" when
+// neither rode along ("pastikan flagnya tidak muncul saat mau
+// ditampilkan ke response"). When both somehow appear, the LAST marker
+// wins (the prompt asks for one last line).
 func extractFeedbackFlag(text string) (string, string) {
-	matches := feedbackFlagRegex.FindAllStringSubmatch(text, -1)
-	cleaned := feedbackFlagRegex.ReplaceAllString(text, "\x00")
+	cleaned, token := stripFlagTokens(text, map[string]struct{}{"kritik": {}, "pujian": {}})
+	return strings.TrimSpace(cleaned), token
+}
+
+// stripStrayFlags sweeps EVERY remaining [[FLAG: ...]] marker — tokens no
+// extractor knows (mis. "[[FLAG: ok]]", warisan "[[FLAG: sitasi_url]]",
+// atau token sisa bentuk gabungan yang tidak dikenal) — sehingga TIDAK ADA
+// marker yang pernah sampai ke respons chat, terutama ke bubbles
+// (DROID.md terbaru: "tolong pastikan flag-flag tersebut seharusnya tidak
+// muncul di response chat (terutama di bubbles), karena itu hanya
+// keperluan dari kodingan saja"). Diterapkan di akhir rantai ekstraksi
+// tiap jalur LLM dan pada pembacaan data lama (riwayat, replay proven).
+func stripStrayFlags(text string) string {
+	if !strings.Contains(text, "[[FLAG") {
+		return text
+	}
+	cleaned := flagMarkerRegex.ReplaceAllString(text, "\x00")
 	cleaned = inlineFlagGapRegex.ReplaceAllStringFunc(cleaned, func(gap string) string {
 		if strings.Contains(gap, " ") {
 			return " "
 		}
 		return ""
 	})
-	if len(matches) == 0 {
-		return strings.TrimSpace(cleaned), ""
-	}
-	return strings.TrimSpace(cleaned), strings.ToLower(matches[len(matches)-1][1])
+	return strings.TrimSpace(cleaned)
 }
 
 // answerConfRegex matches the [[CONF: 0,85]] self-assessed confidence marker
@@ -2923,8 +2955,10 @@ func (u *chatUseCase) lookupProvenAnswerRow(message string, sessionID string, mo
 	// giliran lama dibersihkan juga — sebutan naratif dokumennya tidak
 	// lagi menyertakan tipe/ekstensi berkas ("Menurut Nama Dokumen
 	// Lengkap.pdf" → "Menurut Nama Dokumen Lengkap"); jawaban baru sudah
-	// bersih dari sanitizer jalur generate.
-	rowText := stripNarrativeFileExtensions(row.Text)
+	// bersih dari sanitizer jalur generate. DROID.md terbaru (kasus 1882):
+	// marker [[FLAG: ...]] yang bocor ke data lama (bentuk gabungan "yes,
+	// sitasi") ikut disapu — replay tidak pernah menayangkannya.
+	rowText := stripStrayFlags(stripNarrativeFileExtensions(row.Text))
 	// DROID.md fix-list terbaru ("apabila dokumen sama maka digabung dan
 	// menggunakan snippets ... (sama seperti send message)"): replay proven
 	// menjalankan penggabungan yang sama dengan pengiriman live — chip
@@ -4230,6 +4264,12 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// jalur manapun (penolakan, klarifikasi, maupun jawaban sukses).
 	var feedbackFlag string
 	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
+	// DROID.md terbaru (concern docs/my_concern_dokumen.md kasus 1882):
+	// jaring pengaman terakhir — token flag yang tidak dikenal pipeline
+	// mana pun (bentuk gabungan, warisan sitasi_url, "[[FLAG: ok]]")
+	// disapu habis supaya marker TIDAK PERNAH muncul di respons chat,
+	// terutama di bubbles.
+	gen.Text = stripStrayFlags(gen.Text)
 	// DROID.md fix-list terbaru (flag sitasi): sebutan naratif dokumen
 	// tidak boleh menyertakan tipe/ekstensi berkasnya ("Menurut Nama
 	// Dokumen Lengkap.pdf" → "Menurut Nama Dokumen Lengkap") — sanitizer
@@ -4425,17 +4465,17 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 	// group tidak muncul"; groups only ride along follow-up replies,
 	// refusals (flag no), and the below-threshold fallback.
 	bubbles := textBubbles(gen.Text)
-	// DROID.md fix-list (contact card): when the user's message asks to
-	// REACH someone ("untuk menghubungi ke siapa"), the reply carries the
-	// contact card as its closing bubble. The [[FLAG: kritik]] marker (fix-
-	// list terbaru "flag pujian/kritikan") attaches the same card when the
-	// user's message criticizes/complains.
-	// DROID.md fix-list terbaru ("tergantung dari kategori di conversation
-	// tersebut (jika tidak ada kategori maka contact card yang default)"):
-	// kartunya mengikuti kategori giliran ini bila ada, LALU kategori yang
-	// sudah tercatat di percakapan (topic seutuhnya), terakhir default.
+	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
+	// tidak tampilkan contact card — tidak selalu pujian yang tidak harus
+	// ada contact card"): kartu kontak HANYA untuk giliran kritik —
+	// [[FLAG: kritik]] menandai pengguna kecewa/mengeluh dan diarahkan ke
+	// PIC kategorinya. Jawaban biasa, pujian, maupun pertanyaan yang
+	// sekadar menyebut kanal kontak ("menghubungi", "email", "PIC") tidak
+	// lagi otomatis membawa kartu (jawabannya tetap dari teks LLM-1).
+	// Kategori kartunya tetap: kategori giliran ini bila ada, LALU
+	// kategori yang sudah tercatat di percakapan, terakhir default.
 	contactCard := (*ContactCardData)(nil)
-	if contactIntent(message) || feedbackFlag == "kritik" {
+	if wantsContactCard(feedbackFlag) {
 		contactCard = u.contactCardFor(turnContactCategory(discussedCategory, conversationCategory), sessionID, module)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
 	}
@@ -4469,8 +4509,8 @@ func (u *chatUseCase) generateAnswer(ctx context.Context, sessionID string, modu
 		// (tanpa sitasi dokumen by design) tetap layak masuk cache —
 		// pertanyaan FAQ adalah yang paling sering diulang.
 		FaqBacked: bestActiveFaq(matchedFaqs) != nil,
-		// Contact card of a contact-seeking or criticizing question
-		// (DROID.md fix-list + fix-list terbaru flag kritik).
+		// Contact card of a criticizing turn — [[FLAG: kritik]] only
+		// (DROID.md fix-list terbaru: tanpa flag kritik tidak ada kartu).
 		ContactCard: contactCard,
 		// Token usage of this LLM-1 call (DROID.md chat flow step 5).
 		TokensIn:  gen.TokensIn,
@@ -4677,6 +4717,10 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// kontak, pujian → quick chat; marker tidak pernah bocor ke teks.
 	var feedbackFlag string
 	gen.Text, feedbackFlag = extractFeedbackFlag(gen.Text)
+	// DROID.md terbaru (concern docs/my_concern_dokumen.md kasus 1882):
+	// jaring pengaman terakhir di jalur gambar — token flag tak dikenal
+	// disapu habis, marker tidak pernah sampai ke respons/bubbles.
+	gen.Text = stripStrayFlags(gen.Text)
 	// DROID.md fix-list terbaru (flag sitasi): sama seperti jalur teks —
 	// sebutan naratif dokumen pada jalur gambar pun tanpa tipe/ekstensi
 	// berkasnya ("Menurut Nama Dokumen Lengkap.pdf" → "Menurut Nama
@@ -4792,15 +4836,15 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 	// Same flag rules as the text path (DROID.md fix-list): an answered
 	// (flag yes) image reply carries NO quick chats / quick chat groups.
 	bubbles := textBubbles(gen.Text)
-	// DROID.md fix-list (contact card): a contact-seeking accompanying
-	// text carries the contact card, exactly like the text path. The
-	// [[FLAG: kritik]] marker (fix-list terbaru "flag pujian/kritikan")
-	// attaches the same card to a criticizing message.
-	// DROID.md fix-list terbaru ("tergantung dari kategori di conversation
-	// tersebut"): sama seperti jalur teks — kategori giliran → kategori
-	// percakapan → default.
+	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
+	// tidak tampilkan contact card"): sama seperti jalur teks — kartu
+	// kontak HANYA untuk giliran kritik ([[FLAG: kritik]]); teks penyerta
+	// yang sekadar menyebut kanal kontak ("menghubungi", "email", "PIC")
+	// tidak lagi otomatis membawa kartu.
+	// Kategori kartunya tetap sama seperti jalur teks: kategori giliran →
+	// kategori percakapan → default.
 	contactCard := (*ContactCardData)(nil)
-	if contactIntent(message) || feedbackFlag == "kritik" {
+	if wantsContactCard(feedbackFlag) {
 		contactCard = u.contactCardFor(turnContactCategory(discussedCategory, conversationCategory), sessionID, module)
 		bubbles, gen.Text = appendContactSupport(bubbles, gen.Text, contactCard)
 	}
@@ -4839,7 +4883,8 @@ func (u *chatUseCase) generateImageAnswer(ctx context.Context, sessionID string,
 		// docs/my_concern_answer.md Langkah 2: sama seperti jalur teks —
 		// jawaban yang ditopang FAQ AKTIF tetap layak masuk cache.
 		FaqBacked: bestActiveFaq(matchedFaqs) != nil,
-		// Contact card of a contact-seeking question (DROID.md fix-list).
+		// Contact card of a criticizing turn — [[FLAG: kritik]] only
+		// (DROID.md fix-list terbaru: tanpa flag kritik tidak ada kartu).
 		ContactCard: contactCard,
 		// Token usage of this multimodal LLM-1 call (DROID.md chat flow
 		// step 5).
@@ -5015,18 +5060,16 @@ const (
 // and still matches hints stored before the keyword switch.
 var quickChatHintPrefix = fallbackQuickChatHint[:strings.Index(fallbackQuickChatHint, "{")]
 
-// contactIntentRegex matches the contact-channel wording of a user message
-// that asks WHO to reach (DROID.md fix-list: "apabila ada response dari user
-// untuk menghubungi ke siapa (untuk kategori terkait) maka muncul contact
-// card"): hubungi/kontak/telepon/email/PIC and friends. "hubungi" as a
-// substring also covers menghubungi/dihubungi; short labels like "pic" are
-// matched as whole words only.
-var contactIntentRegex = regexp.MustCompile(`(?i)menghubungi|dihubungi|hubungi|kontak|contact|telepon|whatsapp|email|telp|\bpic\b|nomor hp|no hp`)
-
-// contactIntent reports whether the user message asks to reach someone —
-// such replies carry the contact card of the discussed category.
-func contactIntent(message string) bool {
-	return contactIntentRegex.MatchString(strings.ToLower(message))
+// wantsContactCard is the SINGLE gate for the contact card (DROID.md
+// fix-list terbaru: "apabila tidak ada flag kritik, tolong tidak tampilkan
+// contact card — tidak selalu pujian yang tidak harus ada contact card"):
+// ONLY [[FLAG: kritik]] turns attach one — the user criticizes/complains
+// and is directed to the category's PIC. Praise and neutral turns (and
+// unanswered fallback/refusal turns, which never bear a feedback flag at
+// all) close with quick chats instead; asking about a contact channel in
+// plain words no longer attaches the card either.
+func wantsContactCard(feedbackFlag string) bool {
+	return feedbackFlag == "kritik"
 }
 
 // fileRequestDeliveryRegex matches the delivery/attachment wording of a
@@ -6857,6 +6900,11 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 	if !hasAnswerConf {
 		answerConf = 1
 	}
+	// DROID.md terbaru (concern docs/my_concern_dokumen.md kasus 1882):
+	// jalur basa-basi tidak memakai extractAnswerFlag/sitasi — jaring
+	// pengaman stripStrayFlags menyapu marker apa pun yang ikut tertulis
+	// supaya tidak pernah sampai ke respons/bubbles.
+	gen.Text = stripStrayFlags(gen.Text)
 	if genErr == nil {
 		u.logLLMAnswer(sessionID, module, "conversational", rawAnswer, gen.Text, fiber.Map{
 			"flag_feedback":     feedbackFlag,
@@ -6888,16 +6936,16 @@ func (u *chatUseCase) replyConversational(c *fiber.Ctx, sessionID string, module
 		// groups (item 3: "tampilkan quick chat groups nya") — the same
 		// two-level category → quick-chat chips as the fallback, appended
 		// after the conversational text and still without citations.
-		// Fix-list terbaru "flag pujian/kritikan": KRITIK mengganti chips
-		// dengan kartu kontak (pengguna kecewa diarahkan ke PIC kategori
-		// percakapan, fallback kategori kontak default); pujian dan nada
-		// netral tetap menampilkan chips.
-		switch feedbackFlag {
-		case "kritik":
+		// Fix-list terbaru "flag pujian/kritikan" + fix-list terbaru
+		// "apabila tidak ada flag kritik, tolong tidak tampilkan contact
+		// card": KRITIK mengganti chips dengan kartu kontak (pengguna
+		// kecewa diarahkan ke PIC kategori percakapan, fallback kategori
+		// kontak default); pujian dan nada netral tetap menampilkan chips.
+		if wantsContactCard(feedbackFlag) {
 			contactCard := u.contactCardFor(conversation.CategoryID, sessionID, module)
 			reply.Bubbles, reply.Answer = appendContactSupport(reply.Bubbles, reply.Answer, contactCard)
 			reply.ContactCard = contactCard
-		default:
+		} else {
 			reply.Bubbles = append(reply.Bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: u.loadQuickChatGroups(sessionID, module)})
 		}
 	}
@@ -7300,15 +7348,15 @@ func (u *chatUseCase) buildErrorFallbackFor(err error, conversationCategory *int
 	return u.buildErrorFallback(conversationCategory, sessionID, module)
 }
 
-// buildFallbackWithApology assembles the four-part fallback layout (DROID.md
-// item 1): apology, quick-chat hint, quick-chat block, contact card. The
+// buildFallbackWithApology assembles the three-part fallback layout
+// (DROID.md item 1): apology, quick-chat hint, quick-chat block. The
 // answer is unanswered, so per the DROID.md fix-list it carries NO
-// citations â€” the contact card stays available on its own bubble.
-// conversationCategory (the category the conversation already discussed)
-// picks the fallback contact: that category's own contact when it carries
-// one, otherwise the default contact category (DROID.md fix-list: "kontak
-// yang dihubungi menyesuaikan kategorinya, jika kategori tidak ada atau
-// Umum maka menghubungi nomor default").
+// citations — and DROID.md fix-list terbaru ("apabila tidak ada flag
+// kritik, tolong tidak tampilkan contact card") drops the contact card
+// too: a fallback turn never bears [[FLAG: kritik]] (there is no LLM-1
+// answer to flag), so it no longer attaches a card — quick chats alone
+// guide the user. conversationCategory stays the picker when a future
+// kritik turn needs the card (contactCardFor).
 func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCategory *int64, embeddingConfidence float64, sessionID string, module string) (cachedAnswer, error) {
 	// DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
 	// mencatat request/response-nya sendiri (modul anak + induk).
@@ -7349,14 +7397,14 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
 
-	// DROID.md fix-list (fallback contact): the card follows the category
-	// the conversation is about — the discussed category's own contact when
-	// it has one, otherwise the default contact category (contactCardFor).
-	contactCard := u.contactCardFor(conversationCategory, sessionID, module)
-	bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: contactCard})
-
+	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
+	// tidak tampilkan contact card"): fallback tidak pernah ber-[[FLAG:
+	// kritik]] — kartu kontak TIDAK lagi dilampirkan (belum adanya kartu
+	// bukan berarti hint kontak ikut hilang dari jawaban lama: baris
+	// riwayat yang dulu menyimpan paragraf hint tetap diputar ulang
+	// apa adanya oleh buildHistoryBubbles).
 	answer := cachedAnswer{
-		Answer:   apology + "\n\n" + chatHint + "\n\n" + fallbackContactHint,
+		Answer:   apology + "\n\n" + chatHint,
 		Answered: false,
 		Source:   entity.SourceFallback,
 		// DROID.md fix-list terbaru (confidence average): fallback tidak
@@ -7367,13 +7415,12 @@ func (u *chatUseCase) buildFallbackWithApology(apology string, conversationCateg
 		ConfidenceAnswer:    0,
 		Bubbles:             bubbles,
 		Citations:           []CitationData{},
-		ContactCard:         contactCard,
 	}
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"answered":     false,
 		"groups":       len(groups),
-		"contact_card": contactCard != nil,
+		"contact_card": false,
 	})).Info("")
 	return answer, nil
 }
@@ -7918,21 +7965,17 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 		bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 	}
 	answerText := refusalText + "\n\n" + chatHint
-	// DROID.md fix-list terbaru ("apabila user ... refusal, atau sesuatu
-	// yang ada contact card, tolong dikirimkan contact card-nya dan
-	// tergantung dari kategori di conversation tersebut (jika tidak ada
-	// kategori maka contact card yang default)"): kartu kontak penolakan
-	// mengikuti kategori giliran (bila retrieval menemukan konteksnya),
-	// LALU kategori yang sudah tercatat di percakapan — sebelumnya jalur
-	// ini langsung jatuh ke default saat giliran tanpa kandidat, padahal
-	// percakapannya punya kategori.
-	contactCard := u.contactCardFor(turnContactCategory(discussedCategory, conversationCategory), sessionID, module)
-	bubbles, answerText = appendContactSupport(bubbles, answerText, contactCard)
+	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
+	// tidak tampilkan contact card"): penolakan ([[FLAG: no]]) bukan
+	// kritik, jadi kartu kontak TIDAK lagi dilampirkan — teks penolakan +
+	// hint + quick chat saja, sama seperti fallback. Baris riwayat lama
+	// yang menyimpan paragraf hint kontak tetap diputar ulang apa adanya
+	// oleh buildHistoryBubbles.
 
 	u.Log.WithFields(helper.LogFields(sessionID, module, "response", fiber.Map{
 		"answered":     false,
 		"groups":       len(groups),
-		"contact_card": contactCard != nil,
+		"contact_card": false,
 	})).Info("")
 	return cachedAnswer{
 		Answer:     answerText,
@@ -7945,7 +7988,6 @@ func (u *chatUseCase) buildRefusedAnswer(refusalText string, discussedCategory *
 		ConfidenceAnswer:    answerConfidence,
 		Bubbles:             bubbles,
 		Citations:           []CitationData{},
-		ContactCard:         contactCard,
 		TokensIn:            tokensIn,
 		TokensOut:           tokensOut,
 	}
@@ -8963,13 +9005,37 @@ func citationModeFor(message string, askReplay *askReplayContext) citationMode {
 	return citationModeDelivery
 }
 
+// historyCitationMode derives the presentation mode of a BOT message's
+// citations at HISTORY read time (docs/my_concern_sitasi.md Patch 5/§4.6 —
+// detail chat). message_citations stores no mode (no schema change is
+// allowed), so the mode is re-derived deterministically per message: the
+// ONLY valid antecedent is the USER message immediately before the BOT
+// row — same one-turn focus as the live replyFileRequest path. Evaluation
+// order matches citationModeFor (file request first, then source intent),
+// so a "boleh minta dokumennya" reply stays DISTRIBUSI in the transcript
+// (T14) while a "sumbernya apa?" reply loses its url (T13). A row whose
+// antecedent is missing (first row of the window, or a BOT/BOT neighbor —
+// e.g. a window page cut mid-pair, T16/T17) falls back to DISTRIBUSI:
+// the system never guesses and the url is rebuilt fresh anyway.
+func historyCitationMode(messages []entity.Message, index int) citationMode {
+	if index <= 0 {
+		return citationModeDelivery
+	}
+	previous := messages[index-1]
+	if previous.Sender != entity.SenderUser {
+		return citationModeDelivery
+	}
+	return citationModeFor(previous.Text, nil)
+}
+
 // presentCitations is the SINGLE DOOR that prepares citations for a chat
 // response (docs/my_concern_dokumen.md Patch 4): reference mode strips
 // URL/url_available/url_expires_at (atribusi tanpa berkas — T9/T10),
 // delivery mode presigns through presignCitations (T1-T3, T11). The
-// history read (ConversationDetail) keeps calling presignCitations
-// directly — riwayat dipakai untuk membuka dokumen, jadi tetap mode
-// distribusi.
+// history read (GetConversation) also routes through this door — every
+// transcript row derives its mode per message via historyCitationMode
+// (docs/my_concern_sitasi.md Patch 5 — T13-T17), so no raw file_url
+// leaks on a RUJUKAN row and no dead url survives a page boundary.
 //
 // DROID.md fix-list terbaru (logger logrus #2): fungsi alur SendMessage
 // mencatat request/response-nya sendiri (modul anak + induk).
@@ -9415,7 +9481,7 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		})).Warn("")
 		feedbacks = map[int64]entity.Feedback{}
 	}
-	for _, message := range messages {
+	for index, message := range messages {
 		messageCitations := citationsByMessage[message.ID]
 		if messageCitations == nil {
 			messageCitations = []CitationData{}
@@ -9425,6 +9491,14 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		// masih menyimpan citation kontak.
 		if message.Sender == entity.SenderBot && message.Unanswered {
 			messageCitations = []CitationData{}
+		}
+		// DROID.md terbaru (concern docs/my_concern_dokumen.md kasus 1882):
+		// flag internal [[FLAG: ...]] tak pernah boleh muncul di riwayat —
+		// baris BOT lama yang bocor (termasuk bentuk gabungan "yes,
+		// sitasi") disapu SEBELUM teks direnumber dan bubble dibangun,
+		// supaya text dan bubbles sama-sama bersih.
+		if message.Sender == entity.SenderBot {
+			message.Text = stripStrayFlags(message.Text)
 		}
 		// DROID.md fix-list terbaru (detail chat — "sitasinya masih
 		// terpisah ... apabila dokumen sama maka digabung dan menggunakan
@@ -9461,7 +9535,16 @@ func (u *chatUseCase) GetConversation(c *fiber.Ctx) error {
 		// The document itself never becomes a bubble (fix-list terbaru
 		// "hanya sitasi dokumen saja") — the citations below are its only
 		// delivery vehicle, same as the live reply.
-		messageCitations = u.presignCitations(c.Context(), messageCitations, sessionID, module)
+		//
+		// docs/my_concern_sitasi.md Patch 5/§4.6 (T13-T17): mode penyajian
+		// sitasi riwayat TIDAK disimpan — diturunkan ulang per pesan dari
+		// pesan USER tepat sebelum baris BOT ini (historyCitationMode),
+		// lalu lewat pintu yang sama dengan jalur live (presentCitations):
+		// balasan "sumbernya apa?" tampil tanpa url (RUJUKAN), balasan
+		// "boleh minta dokumennya"/jawaban biasa tetap presign (DISTRIBUSI).
+		// Bubbles di bawah memakai messageCitations yang sudah dimode, jadi
+		// chip sitasi riwayat konsisten dengan teksnya.
+		messageCitations = u.presentCitations(c.Context(), messageCitations, historyCitationMode(messages, index), sessionID, module)
 		items = append(items, MessageItem{
 			ID:     message.ID,
 			Sender: message.Sender,
@@ -10011,14 +10094,18 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 
 		// The stored unanswered answer closes with one or two fixed parts:
 		// the rendered quick-chat hint, then the constant contact hint —
-		// the template fallback, the error copy, AND the LLM-flagged
-		// refusal all carry the contact part since the "flag no => contact
-		// card muncul" fix-list (older refusals stored without it still
-		// replay contact-less via hasChatHint below). A refusal
-		// ([[FLAG: no]]) may span MULTIPLE paragraphs (teks generate AI
-		// tetap dipakai, flag dibuang sebelum tampil). Split from the END
-		// so every leading paragraph of the AI/template text is replayed as
-		// its own text bubble, exactly like the live reply layout.
+		// OLD rows (before DROID.md fix-list terbaru "apabila tidak ada
+		// flag kritik, tolong tidak tampilkan contact card") stored the
+		// contact part on the template fallback, the error copy, and the
+		// LLM-flagged refusal; the live paths no longer attach it (fallback
+		// and refusal turns never bear [[FLAG: kritik]]), so NEW rows store
+		// only the quick-chat hint. The contact PARAGRAPH of old rows is
+		// still split off here so their replay matches the new shape — only
+		// without a contact card bubble. A refusal ([[FLAG: no]]) may span
+		// MULTIPLE paragraphs (teks generate AI tetap dipakai, flag dibuang
+		// sebelum tampil). Split from the END so every leading paragraph of
+		// the AI/template text is replayed as its own text bubble, exactly
+		// like the live reply layout.
 		parts := splitParagraphs(message.Text)
 		hasContactHint := len(parts) >= 2 && parts[len(parts)-1] == fallbackContactHint
 		hasChatHint := len(parts) >= 1 && strings.HasPrefix(parts[len(parts)-1], quickChatHintPrefix)
@@ -10066,26 +10153,13 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 			bubbles = append(bubbles, Bubble{Type: BubbleQuickChatGroups, QuickChatGroups: groups})
 		}
 
-		// Item 10: the history detail carries the same contact card as live
-		// chat — for every unanswered reply that shipped one live (template
-		// fallback, error copy, and the LLM-flagged refusal since the
-		// "flag no => contact card muncul" fix-list). The card is rebuilt
-		// from the default contact category, exactly like the live refused
-		// reply. Legacy refusals stored without the contact hint
-		// (hasChatHint only) still replay without a contact bubble.
-		if hasContactHint {
-			var contactCard *ContactCardData
-			if contact, err := u.Repo.FindContactCategory(); err == nil {
-				contactCard = &ContactCardData{
-					CategoryName: contact.Name,
-					ContactName:  contact.ContactName,
-					Phone:        contact.Phone,
-					ServiceHours: contact.ServiceHours,
-					Description:  contact.Description,
-				}
-			}
-			bubbles = append(bubbles, Bubble{Type: BubbleContact, Text: fallbackContactHint, Contact: contactCard})
-		}
+		// DROID.md fix-list terbaru ("apabila tidak ada flag kritik,
+		// tolong tidak tampilkan contact card"): baris unanswered
+		// (fallback/error/refusal) tidak pernah ber-[[FLAG: kritik]], jadi
+		// riwayat TIDAK lagi memasang bubble kartu kontak — replay-nya
+		// cukup teks + hint + chip quick chat, sama seperti balasan live
+		// yang baru. Paragraf hint kontak milik baris lama tetap dipotong
+		// oleh cabang hasContactHint di atas (bentuknya rapi tanpa kartu).
 		return bubbles
 	}
 
@@ -10122,11 +10196,14 @@ func (u *chatUseCase) buildHistoryBubbles(message entity.Message, citations []Ci
 		}
 	}
 
-	// DROID.md fix-list (contact card): an ANSWERED reply whose user
-	// message asked to reach someone closed with the contact hint
-	// (appendContactSupport) — replay its contact bubble with the card of
-	// the conversation's discussed category (fallback: default contact
-	// category), mirroring the live reply.
+	// DROID.md fix-list terbaru ("apabila tidak ada flag kritik, tolong
+	// tidak tampilkan contact card"): an ANSWERED reply that closed with
+	// the contact hint (appendContactSupport) is now a [[FLAG: kritik]]
+	// turn — replay its contact bubble with the card of the conversation's
+	// discussed category (fallback: default contact category), mirroring
+	// the live reply. Pre-fix contact-seeking rows keep replaying their
+	// card the same way: the stored hint paragraph marks a reply that
+	// genuinely shipped one live.
 	if body, hasContact := trailingContactHint(message.Text); hasContact {
 		bubbles := textBubbles(body)
 		if card := u.contactCardForConversation(conversationID, sessionID, module); card != nil {

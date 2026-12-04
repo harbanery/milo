@@ -219,12 +219,13 @@ type cachedAnswer struct {
 	IsAsk bool `json:"is_ask,omitempty"`
 	// RetrievalRan reports that the turn which produced this answer really
 	// executed a retrieval (embedding/vector/keyword search) on the
-	// document store (docs/my_concern_sitasi.md Patch 5 — statistik jujur).
+	// document store (docs/my_concern_sitasi.md Patch 7 — statistik jujur).
 	// Deterministic replays from stored rows (reference/focus document)
 	// never set it, so the persisted messages.api_call stays false for
-	// them. Runtime flag only — never serialized to the messages table
-	// (mirrors FaqBacked's lifetime).
-	RetrievalRan bool `json:"retrieval_ran,omitempty"`
+	// them. Runtime flag only — never serialized at all (json:"-"):
+	// a cache HIT is not a retrieval, so the flag must not round-trip
+	// through Redis with the cached answer (docs/my_concern_sitasi.md §6).
+	RetrievalRan bool `json:"-"`
 	// Tokens consumed by the LLM call that originally produced this answer
 	// (DROID.md chat flow step 5). They are persisted with the cache so the
 	// BOT message of a fresh generation records its own cost; a cache-hit
