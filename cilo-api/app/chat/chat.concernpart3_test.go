@@ -406,9 +406,10 @@ func TestDocumentRequestSubjectReferenceMarkers(t *testing.T) {
 	}
 }
 
-// docs/my_concern_sitasi.md §5.5 (pengecualian C4): lastCitedBotRowOf
-// memilih pesan BOT bersitasi DOKUMEN (chunk_id ≠ NULL) yang paling akhir
-// dari lookback — FAQ/nondokumen tidak dihitung.
+// docs/my_concern_sitasi.md §5.5 (pengecualian C4) + Patch D5:
+// lastCitedBotRowOf memilih pesan BOT bersitasi (chunk_id ≠ NULL dokumen
+// ATAU faq_id ≠ NULL FAQ) yang paling akhir dari lookback — FAQ kini
+// dihitung sebagai sumber (dinarasikan, bukan chip — Patch F1).
 func TestLastCitedBotRowOf(t *testing.T) {
 	chunk := func(id int64) *int64 { return &id }
 	faq := func(id int64) *int64 { return &id }
@@ -426,13 +427,16 @@ func TestLastCitedBotRowOf(t *testing.T) {
 	}
 	sourceRow, rowCitations, ok := lastCitedBotRowOf(rows, citations)
 	if !ok || sourceRow.ID != 4 {
-		t.Fatalf("harus memilih pesan BOT bersitasi dokumen terakhir (ID 4), got ID=%d ok=%v", sourceRow.ID, ok)
+		t.Fatalf("harus memilih pesan BOT bersitasi terakhir (ID 4), got ID=%d ok=%v", sourceRow.ID, ok)
 	}
 	if len(rowCitations) != 2 {
 		t.Fatalf("sitasi pesan sumber harus 2 baris, got %d", len(rowCitations))
 	}
-	if _, _, ok := lastCitedBotRowOf(rows, []entity.MessageCitation{{MessageID: 3, FaqID: faq(7)}}); ok {
-		t.Fatal("sitasi FAQ saja tidak boleh dianggap pesan BOT bersitasi dokumen")
+	// docs/my_concern_sitasi.md Patch D5: sitasi FAQ juga dihitung sebagai
+	// sumber — baris FAQ murni menjawab pertanyaan rujukan lewat narasi
+	// (faqPresenceNarrative), bukan chip (Patch F1).
+	if _, _, ok := lastCitedBotRowOf(rows, []entity.MessageCitation{{MessageID: 3, FaqID: faq(7)}}); !ok {
+		t.Fatal("sitasi FAQ saja kini dihitung sebagai sumber (Patch D5)")
 	}
 	if _, _, ok := lastCitedBotRowOf(nil, citations); ok {
 		t.Fatal("lookback kosong harus ok=false")

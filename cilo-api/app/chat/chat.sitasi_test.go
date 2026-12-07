@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/cilo-chatbot/cilo-api/entity"
@@ -145,5 +146,169 @@ func TestBestTitleMatch(t *testing.T) {
 				t.Errorf("bestTitleMatch(%q, %v) = %q, ingin %q", tc.title, tc.candidates, got, tc.want)
 			}
 		})
+	}
+}
+
+// docs/my_concern_sitasi.md Patch D1: pertanyaan rujukan/kata tanya tidak
+// lagi menghasilkan "subjek sampah" — pembersihan leksikal kini benar-benar
+// bisa kosong sehingga keputusan tanya-vs-jawab bergantung pada ada/
+// tidaknya sumber di riwayat (Patch D2), bukan kualitas string.
+func TestDocumentRequestSubjectEmpty(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"maaf mana", "Mohon maaf, dokumennya mana ya?", ""},
+		{"dokumen apa tadi", "dokumen apa yang tadi kamu sebut?", ""},
+		{"yang tadi dokumen apa", "yang tadi itu dokumen apa?", ""},
+		{"sumber dari dokumen apa", "sumbernya dari dokumen apa?", ""},
+		{"menurut dokumen berapa", "menurut dokumen sebelumnya, berapa harinya?", ""},
+		{"minta dokumennya", "boleh minta dokumennya?", ""},
+		{"kirim file tadi", "kirimkan file tadi", ""},
+		{"subjek cuti tahunan", "apakah ada dokumen tentang cuti tahunan?", "cuti tahunan"},
+		{"subjek sop absensi", "tolong tampilkan file SOP absensi", "sop absensi"},
+		{"subjek reimburse", "ada dokumen tentang reimburse parkir?", "reimburse parkir"},
+		{"satu kata isi sah", "dokumen cuti?", "cuti"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := documentRequestSubject(tc.in); got != tc.want {
+				t.Errorf("documentRequestSubject(%q) = %q, ingin %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// docs/my_concern_sitasi.md Patch D3: documentReferenceRegex mengenali
+// permintaan dokumen GENERIK (kata kerja minta/kirim + kata benda berkas,
+// atau kata benda berkas + kata tanya) — bukan hanya kata tunjuk lama.
+func TestDocumentReferenceRegexGenericRequests(t *testing.T) {
+	positive := []string{
+		"boleh minta dokumennya?",
+		"tunjukkan dokumen sumbernya",
+		"kirimkan dokumennya dong",
+		"dokumen apa yang tadi kamu sebut?",
+		"sumbernya dari dokumen mana?",
+		"file mana yang tadi kamu kirim?",
+		"buka lampirannya ya",
+	}
+	for _, message := range positive {
+		if !documentReferenceIntent(message) {
+			t.Errorf("permintaan dokumen generik harus terdeteksi rujukan: %q", message)
+		}
+	}
+	negative := []string{
+		"apakah ada dokumen tentang absensi?",
+		"berapa hari cuti tahunan?",
+		"",
+	}
+	for _, message := range negative {
+		if documentReferenceIntent(message) {
+			t.Errorf("bukan rujukan dokumen: %q", message)
+		}
+	}
+}
+
+// docs/my_concern_sitasi.md Patch D4: lastBotRows mengembalikan maksimal
+// `limit` balasan BOT terakhir dalam urutan KRONOLOGIS — kandidat jawaban
+// pertanyaan rujukan; baris USER tidak pernah ikut.
+func TestLastBotRows(t *testing.T) {
+	rows := []entity.Message{
+		{ID: 1, Sender: entity.SenderBot, Text: "bot1"},
+		{ID: 2, Sender: entity.SenderUser, Text: "user"},
+		{ID: 3, Sender: entity.SenderBot, Text: "bot2"},
+		{ID: 4, Sender: entity.SenderUser, Text: "user"},
+		{ID: 5, Sender: entity.SenderBot, Text: "bot3"},
+		{ID: 6, Sender: entity.SenderBot, Text: "bot4"},
+		{ID: 7, Sender: entity.SenderUser, Text: "user"},
+	}
+	got := lastBotRows(rows, 3)
+	if len(got) != 3 || got[0].ID != 3 || got[1].ID != 5 || got[2].ID != 6 {
+		t.Fatalf("harus 3 BOT terakhir berurutan kronologis (3, 5, 6), got %v", messageIDs(got))
+	}
+	// Lebih sedikit BOT dari limit → semuanya, tetap kronologis.
+	got = lastBotRows(rows[:5], 3)
+	if len(got) != 3 || got[0].ID != 1 || got[1].ID != 3 || got[2].ID != 5 {
+		t.Fatalf("semua BOT harus dikembalikan kronologis (1, 3, 5), got %v", messageIDs(got))
+	}
+	if got = lastBotRows(rows, 0); got != nil {
+		t.Fatalf("limit 0 harus nil, got %v", messageIDs(got))
+	}
+	if got = lastBotRows(nil, 3); len(got) != 0 {
+		t.Fatalf("lookback kosong harus kosong, got %v", messageIDs(got))
+	}
+}
+
+// messageIDs is the test-side shortcut listing row IDs for failure
+// messages.
+func messageIDs(rows []entity.Message) []int64 {
+	ids := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	return ids
+}
+
+// docs/my_concern_sitasi.md Patch D5 (skenario D4) + Patch F1: sumber
+// riwayat FAQ murni dijawab NARASI — judul FAQ (pertanyaannya) plus
+// potongan jawaban (snippet beku, baris lama diisi ulang saat baca),
+// tanpa chip sitasi sama sekali.
+func TestFaqPresenceNarrative(t *testing.T) {
+	faqID := int64(301)
+	rows := []entity.MessageCitation{
+		{MessageID: 7, FaqID: &faqID, DocumentTitle: "Bagaimana prosedur klaim kesehatan?", Snippet: "Serahkan kuitansi ke HR dalam 30 hari."},
+	}
+	narrative := faqPresenceNarrative(rows, map[int64]string{})
+	if !strings.HasPrefix(narrative, "Jawaban sebelumnya bersumber dari FAQ") {
+		t.Fatalf("narasi harus membuka dengan kalimat sumber FAQ, got %q", narrative)
+	}
+	if !strings.Contains(narrative, "**Bagaimana prosedur klaim kesehatan?**") {
+		t.Errorf("narasi harus memuat judul FAQ ter-bold, got %q", narrative)
+	}
+	if !strings.Contains(narrative, "Serahkan kuitansi") {
+		t.Errorf("narasi harus memuat snippet FAQ, got %q", narrative)
+	}
+
+	// Baris lama tanpa snippet — diisi ulang dari jawaban FAQ AKTIF saat baca.
+	legacy := []entity.MessageCitation{{MessageID: 8, FaqID: &faqID, DocumentTitle: "Cara mengajukan cuti tahunan?"}}
+	narrative = faqPresenceNarrative(legacy, map[int64]string{301: "Ajukan lewat portal SDM paling lambat H-3."})
+	if !strings.Contains(narrative, "Ajukan lewat portal SDM") {
+		t.Fatalf("snippet kosong harus diisi jawaban FAQ saat baca, got %q", narrative)
+	}
+
+	// Judul kosong semua → fallback informatif tanpa mengarang judul.
+	if got := faqPresenceNarrative([]entity.MessageCitation{{MessageID: 9, FaqID: &faqID}}, nil); !strings.Contains(got, "FAQ") {
+		t.Fatalf("fallback narasi harus tetap menyebut FAQ, got %q", got)
+	}
+
+	// Dua FAQ → daftar Indonesia ("A dan B").
+	two := []entity.MessageCitation{
+		{MessageID: 7, FaqID: &faqID, DocumentTitle: "Bagaimana prosedur klaim kesehatan?", Snippet: "Serahkan kuitansi ke HR."},
+		{MessageID: 10, FaqID: &faqID, DocumentTitle: "Cara mengajukan cuti tahunan?", Snippet: "Ajukan lewat portal SDM."},
+	}
+	if got := faqPresenceNarrative(two, nil); !strings.Contains(got, " dan ") {
+		t.Fatalf("dua FAQ harus digabung daftar Indonesia, got %q", got)
+	}
+}
+
+// docs/my_concern_sitasi.md Patch F1: displayCitations adalah pintu
+// penyajian — baris FAQ (persistensi) tidak pernah menjadi chip; chip
+// dokumen lolos apa adanya.
+func TestDisplayCitations(t *testing.T) {
+	mixed := []CitationData{
+		{SourceType: "document", SourceID: "101", DocumentTitle: "SOP Cuti"},
+		{SourceType: "faq", SourceID: "301", Title: "Cara klaim kesehatan?"},
+		{SourceType: "document", SourceID: "102", DocumentTitle: "Panduan Absensi"},
+	}
+	got := displayCitations(mixed)
+	if len(got) != 2 || got[0].SourceID != "101" || got[1].SourceID != "102" {
+		t.Fatalf("chip FAQ harus tersaring, got %+v", got)
+	}
+	if got := displayCitations([]CitationData{{SourceType: "faq", SourceID: "301"}}); len(got) != 0 {
+		t.Fatalf("daftar FAQ murni harus kosong, got %+v", got)
+	}
+	if got := displayCitations(nil); len(got) != 0 {
+		t.Fatalf("input kosong harus tetap kosong, got %+v", got)
 	}
 }
