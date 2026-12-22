@@ -1,37 +1,37 @@
-# Infrastruktur lokal untuk development Cilo (database + cache saja).
-# cilo-api / cilo-worker / cilo-admin / cilo-portal dijalankan terpisah
+# Infrastruktur lokal untuk development Milo (database + cache saja).
+# milo-api / milo-worker / milo-portal / milo-chat dijalankan terpisah
 # (go run / air / npm run dev) agar hot-reload tetap bekerja.
 
 services:
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: cilo-postgres
+    container_name: milo-postgres
     environment:
-      POSTGRES_USER: cilo
-      POSTGRES_PASSWORD: cilo
+      POSTGRES_USER: milo
+      POSTGRES_PASSWORD: milo
       POSTGRES_DB: postgredevdb
       # DROID.md fix-list: timezone konsisten Asia/Jakarta di semua kontainer.
       TZ: Asia/Jakarta
     ports:
       - "5432:5432"
     volumes:
-      - cilo-pgdata:/var/lib/postgresql/data
+      - milo-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cilo -d postgredevdb"]
+      test: ["CMD-SHELL", "pg_isready -U milo -d postgredevdb"]
       interval: 5s
       timeout: 3s
       retries: 10
 
   redis:
     image: redis:7-alpine
-    container_name: cilo-redis
+    container_name: milo-redis
     command: ["redis-server", "--appendonly", "yes"]
     environment:
       TZ: Asia/Jakarta
     ports:
       - "6379:6379"
     volumes:
-      - cilo-redisdata:/data
+      - milo-redisdata:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -39,5 +39,5 @@ services:
       retries: 10
 
 volumes:
-  cilo-pgdata:
-  cilo-redisdata:
+  milo-pgdata:
+  milo-redisdata:
